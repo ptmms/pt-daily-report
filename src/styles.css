@@ -187,12 +187,13 @@ body {
 :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
 code, kbd, pre, samp, .mono { font-family: var(--font-mono); }
 /* Field defaults from the density + field tokens; checkbox/radio/range/file/color keep native size. */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
-  background: var(--color-field); color: var(--color-ink); border: 1px solid var(--color-line);
-  border-radius: var(--radius-control); min-height: var(--spacing-control);
+@layer base {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
+    background: var(--color-field); color: var(--color-ink); border: 1px solid var(--color-line);
+    border-radius: var(--radius-control);
+  }
+  :is(input, select, textarea):focus-visible { outline-offset: 0; }
 }
-:is(input, select, textarea):hover { border-color: var(--color-line-strong); }
-:is(input, select, textarea):focus-visible { border-color: var(--color-line-strong); outline-offset: 0; }
 ::placeholder { color: var(--color-ink-3); }
 
 /* --- type helpers (plain classes; Tailwind utilities cover the rest) ------------------- */

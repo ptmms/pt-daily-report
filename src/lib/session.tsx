@@ -1,0 +1,75 @@
+import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { type Config, DEFAULT_CONFIG, type Part, mergeConfig, todayKst } from "../domain";
+import { ApiError, api, token } from "./api";
+
+export type Me = { id: number; name: string; part: Part; role: "leader" | "member"; must_change: number };
+type State = { me: Me | null; admin: boolean; leader: boolean; viewer: boolean; today: string; loading: boolean };
+type Session = State & {
+  config: Config; skipPin: boolean;
+  login: (t: string) => Promise<void>; logout: () => void; refresh: () => Promise<void>; setConfig: (c: Config) => void; laterPin: () => void;
+};
+
+const Ctx = createContext<Session | null>(null);
+export const useSession = () => use(Ctx)!;
+
+// 새로고침해도 빈 화면 없이 바로 그리도록, 마지막 로그인 정보를 이 브라우저에 둔다.
+const CACHE = "pt.session";
+const SKIP = "pt.skipPin";
+const read = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
+const write = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* 막힌 저장소 */ } };
+
+const signedOut: State = { me: null, admin: false, leader: false, viewer: false, today: todayKst(), loading: false };
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<State>(() => {
+    const c = token.get() ? read<{ state: State }>(CACHE) : null;
+    return c ? { ...c.state, today: todayKst(), loading: false } : { ...signedOut, loading: !!token.get() };
+  });
+  const [config, setConfigState] = useState<Config>(() => mergeConfig(read<{ config: Config }>(CACHE)?.config ?? DEFAULT_CONFIG));
+  const [skipPin, setSkip] = useState(() => !!token.get() && read<string>(SKIP) === token.get());
+
+  const out = useCallback(() => { token.set(""); write(CACHE, null); setState(signedOut); }, []);
+
+  const refresh = useCallback(async () => {
+    if (!token.get()) { setState(signedOut); return; }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const [r, c] = await Promise.all([
+          api<Omit<State, "loading">>("/api/me"),
+          api<{ config: Config }>("/api/config"),
+        ]);
+        const next = { ...r, loading: false };
+        const cfg = mergeConfig(c.config);
+        setState(next); setConfigState(cfg);
+        write(CACHE, { state: next, config: cfg });
+        return;
+      } catch (e) {
+        // 로그인이 풀린 경우만 내보낸다. 잠깐 연결이 끊긴 것이면 보던 화면을 두고 다시 시도한다.
+        if (e instanceof ApiError && e.status === 403) { out(); return; }
+        await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+      }
+    }
+    setState(s => ({ ...s, loading: false }));
+  }, [out]);
+
+  const logout = useCallback(() => {
+    api("/api/me/logout", { method: "POST" }).catch(() => {});
+    out();
+  }, [out]);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener("pt:logout", out);
+    return () => window.removeEventListener("pt:logout", out);
+  }, [refresh, out]);
+
+  const login = useCallback(async (t: string) => { token.set(t); setSkip(false); write(SKIP, null); await refresh(); }, [refresh]);
+  const laterPin = useCallback(() => { write(SKIP, token.get()); setSkip(true); }, []);
+  const setConfig = useCallback((c: Config) => {
+    setConfigState(c);
+    const cached = read<{ state: State }>(CACHE);
+    if (cached) write(CACHE, { ...cached, config: c });
+  }, []);
+
+  return <Ctx value={{ ...state, config, setConfig, login, logout, refresh, skipPin, laterPin }}>{children}</Ctx>;
+}

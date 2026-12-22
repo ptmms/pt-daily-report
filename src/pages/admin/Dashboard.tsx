@@ -1,0 +1,425 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import EndReportForm from "../../components/EndReportForm";
+import ExcelTools from "../../components/ExcelTools";
+import VoicePopup from "../../components/VoicePopup";
+import { inputCls } from "../../components/fields";
+import ScheduleEditor from "../../components/ScheduleEditor";
+import {
+  type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
+  type StartReport, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, timeKo, won,
+} from "../../domain";
+import { api } from "../../lib/api";
+import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
+import { useSession } from "../../lib/session";
+import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../lib/extraStats";
+
+type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow };
+const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
+
+export default function Dashboard() {
+  const { today, admin } = useSession();
+  const [period, setPeriod] = useState<Period>("day");
+  const [base, setBase] = useState(today);
+  const [custom, setCustom] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
+  const [from, to] = periodRange(period, base, custom.from, custom.to);
+  const single = from === to;
+  const { data, error, reload, busy, stale } = useRange(from, to, 20);
+  const [open, setOpen] = useState<{ key: string; memberId: number } | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [more, setMore] = useState(false);
+  // 지시사항은 하루 단위: 일별이면 그날, 기간이면 오늘로 보낸다.
+  const sendDate = single ? from : today;
+  const togglePick = (id: number) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
+
+  const view = useMemo(() => {
+    if (!data) return null;
+    const idx = dayIndex(data);
+    const members = reportingMembers(data.members, data.reports).filter(m => !data.config.boardHidden.includes(m.id));
+    const groups = [...PARTS, "관리"].map(p => ({ part: p, list: members.filter(m => m.part === p) })).filter(g => g.list.length);
+    const ordered = groups.flatMap(g => g.list);
+    const dates = datesBetween(from, to);
+    const per = new Map(ordered.map(m => {
+      const days = dates.map(d => ({ date: d, day: idx.get(d, m.id) as Day }));
+      const sum: Record<string, number> = {};
+      const base: Record<string, number> = {};
+      let f = 0, s = 0, started = 0, ended = 0;
+      for (const { day } of days) {
+        if (day.startRow) started++;
+        if (day.endRow) ended++;
+        if (!day.start && !day.end && day.attendance == null) continue;
+        for (const [k, v] of Object.entries(metrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
+        addBase(base, baseCounts(day, data.config));
+        f += fee(day, data.config); s += score(day, data.config);
+      }
+      return [m.id, { days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
+    }));
+    return { groups, ordered, per, config: data.config, idx };
+  }, [data, from, to]);
+
+  async function saveAttendance(memberId: number, raw: string) {
+    await api(`/api/admin/attendance/${memberId}/${from}`, { method: "PUT", json: { score: raw === "" ? null : Number(raw) } });
+    reload();
+  }
+
+  const rows: { key: string; label: string; no?: string }[] = [
+    ...ITEM_KEYS.filter(k => k !== "attendance").map(k => ({ key: k as string, label: view ? itemLabel(view.config, k) : ITEM_LABEL[k], no: ITEM_NO[k] })),
+    ...(view?.config.items ?? []).map(it => ({ key: `custom:${it.id}`, label: it.label })),
+  ].filter(r => !view || !isHidden(view.config, r.key));
+  const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
+  const cols = (view?.ordered.length ?? 0) + 3;
+
+  const th = "sticky left-0 z-10 bg-white px-3 py-1.5 text-left font-medium whitespace-nowrap";
+  const td = "border-l border-[#E6ECF0] px-3 py-1.5 text-right tabular-nums";
+  const muted = <span className="text-[#C2CFD7]">0</span>;
+
+  return (
+    <main className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
+      {busy && data && <span className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="text-[22px] font-bold tracking-[-0.02em]">통합 현황판</h1>
+        <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+          {PERIODS.map(([k, l]) => <button key={k} onClick={() => { setPeriod(k); setOpen(null); }} className={seg(period === k)}>{l}</button>)}
+        </div>
+        {period === "custom" ? (
+          <div className="flex items-center gap-1.5">
+            <input type="date" aria-label="시작일" value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} className={inputCls} />~
+            <input type="date" aria-label="종료일" value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} className={inputCls} />
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <button onClick={() => setBase(shiftBase(period, base, -1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="이전">‹</button>
+            <input type="date" aria-label="기준 날짜" value={base} onChange={e => e.target.value && setBase(e.target.value)} className={inputCls} />
+            <button onClick={() => setBase(shiftBase(period, base, 1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="다음">›</button>
+            {base !== today && <button onClick={() => setBase(today)} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[14px]">오늘</button>}
+          </div>
+        )}
+        <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">
+        <b>{dateKo(from)}{!single && ` ~ ${dateKo(to)}`}</b>
+        {view && single && <>
+          <span>시작 전 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.started).length}</b>/{view.ordered.length}명</span>
+          <span>마감 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.ended).length}</b>/{view.ordered.length}명</span>
+        </>}
+        {!single && <span className="text-[#5B7180]">기간 합계예요.</span>}
+        {view && data && <VoicePopup reports={data.reports} members={data.members} />}
+        {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
+        <span className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
+      </div>
+      {error && !data && <p className="mt-4 text-[#A42A22]">{error}</p>}
+      {admin && view && (
+        <InstructionPanel date={sendDate} members={view.ordered} picked={picked} setPicked={setPicked}
+          sent={(data?.instructions ?? []).filter(i => i.work_date === sendDate)} onSent={reload} />
+      )}
+
+      {!view ? <div className="mt-3 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : (
+        <div className={`mt-3 overflow-x-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA] transition-opacity ${stale ? "opacity-60" : ""}`}>
+          <table className="w-full min-w-[960px] border-collapse text-[15px]">
+            <thead>
+              <tr>
+                <th rowSpan={2} className="sticky left-0 z-10 bg-[#10263A] px-3 py-2 text-left text-sm font-medium text-white">보고 항목</th>
+                {view.groups.map(g => (
+                  <th key={g.part} colSpan={g.list.length} className="border-l border-white/30 px-3 py-1.5 text-sm font-semibold text-white" style={{ background: PART_COLOR[g.part] }}>{g.part}</th>
+                ))}
+                <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">합계</th>
+                <th rowSpan={2} className="bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">평균</th>
+              </tr>
+              <tr>
+                {view.ordered.map(m => {
+                  const p = view.per.get(m.id)!, d = p.days[0]?.day;
+                  return (
+                    <th key={m.id} className="border-l border-[#E6ECF0] px-3 py-1.5 text-right align-bottom" style={{ boxShadow: `inset 0 3px 0 ${PART_COLOR[m.part]}` }}>
+                      {admin ? (
+                        <button type="button" aria-pressed={picked.includes(m.id)} onClick={() => togglePick(m.id)} title="눌러서 지시사항 받을 사람으로 고르기"
+                          className={`-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 text-[15px] font-semibold underline decoration-dotted underline-offset-4 ${picked.includes(m.id) ? "bg-[#FCE7A8] text-[#5E4500]" : "hover:bg-[#FFF4D0]"}`}>
+                          {picked.includes(m.id) && <span aria-hidden>✓</span>}{m.name}
+                        </button>
+                      ) : <span className="block text-[15px] font-semibold">{m.name}</span>}
+                      <span className={`block text-xs font-normal ${p.ended ? "text-[#0B6B4F]" : "text-[#9AACB8]"}`}>
+                        {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : "마감 전") : `마감 ${p.ended}일`}
+                      </span>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => {
+                const vals = view.ordered.map(m => view.per.get(m.id)!.m[r.key] ?? 0);
+                const sum = vals.reduce((a, b) => a + b, 0);
+                const openHere = open?.key === r.key ? view.ordered.find(m => m.id === open.memberId) : undefined;
+                return (
+                  <Fragment key={r.key}>
+                    <tr className={`border-t border-[#E6ECF0] ${openHere ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
+                      <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{r.no}</span>{r.label}</th>
+                      {view.ordered.map((m, i) => {
+                        const d = view.per.get(m.id)!.days[0]?.day;
+                        let shown: React.ReactNode = vals[i] ? num(vals[i]) : muted;
+                        if (r.key === "am830" && single) shown = d?.end ? (normalizeEnd(d.end).am830 || <span className="text-[#C2CFD7]">—</span>) : <span className="text-[#C2CFD7]">—</span>;
+                        if (r.key === "incident" && view.per.get(m.id)!.days.some(x => x.day.end?.incidents?.some(y => SEVERE_INCIDENTS.includes(y.kind))))
+                          shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
+                        if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
+                          shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
+                        const on = openHere?.id === m.id;
+                        return (
+                          <td key={m.id} className="border-l border-[#E6ECF0] p-0">
+                            <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : { key: r.key, memberId: m.id })}
+                              className={`block w-full px-3 py-1.5 text-right tabular-nums hover:bg-[#D3E8EC] ${on ? "bg-[#0E6B78] font-semibold text-white" : ""}`}>{shown}</button>
+                          </td>
+                        );
+                      })}
+                      <td className={`${td} font-semibold`}>{num(sum)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{num(sum / Math.max(1, vals.length))}</td>
+                    </tr>
+                    {openHere && (
+                      <tr className="border-t border-[#0E6B78]/30 bg-[#F2F8F9]">
+                        <td colSpan={cols} className="p-0">
+                          <div className="sticky left-0 max-w-[min(100%,calc(100vw-3rem))] px-4 py-3">
+                            <ItemDetail member={openHere} itemKey={r.key} label={r.label} config={view.config} canEdit={admin}
+                              days={view.per.get(openHere.id)!.days} single={single} onSaved={reload} onClose={() => setOpen(null)} />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+              <tr className="border-t border-[#E6ECF0] bg-[#FBF8EF]">
+                <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">11</span>근태확인 <span className="text-sm text-[#8A7A4A]">{single && admin ? "팀장 입력" : ""}</span></th>
+                {view.ordered.map(m => {
+                  const p = view.per.get(m.id)!, att = p.days[0]?.day.attendance;
+                  return single && admin ? (
+                    <td key={m.id} className="border-l border-[#E6ECF0] px-2 py-1">
+                      <input key={`${from}-${m.id}-${att ?? ""}`} aria-label={`${m.name} 근태 점수`} inputMode="decimal"
+                        defaultValue={att ?? ""} placeholder="점수"
+                        onBlur={e => { if (e.target.value.trim() !== String(att ?? "")) saveAttendance(m.id, e.target.value.trim()); }}
+                        onKeyDown={e => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                        className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
+                    </td>
+                  ) : <td key={m.id} className={td}>{num(p.m.attendance ?? 0)}</td>;
+                })}
+                {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / Math.max(1, view.ordered.length))}</td></>; })()}
+              </tr>
+            </tbody>
+            {more && (
+              <tbody>
+                <tr className="border-t-2 border-[#C9D6DE] bg-[#F5F8FA]">
+                  <th colSpan={cols} className="px-3 py-1.5 text-left text-sm font-semibold text-[#5B7180]">
+                    <span className="sticky left-3">더보기 · 보고 내용으로 계산한 통계 <span className="font-normal">(비율의 합계 칸은 모두 더해서 낸 비율이에요)</span></span>
+                  </th>
+                </tr>
+                {EXTRA_STATS.map(x => {
+                  const vals = view.ordered.map(m => extraValue(x.key, view.per.get(m.id)!.base));
+                  const all = view.ordered.reduce((a, m) => addBase(a, view.per.get(m.id)!.base), {} as Record<string, number>);
+                  const total = extraValue(x.key, all);
+                  return (
+                    <tr key={x.key} className="border-t border-[#E6ECF0] hover:bg-[#F7FAFB]">
+                      <th scope="row" className={th} title={x.note}><span className="mr-2 inline-block w-5" />{x.label}{x.note && <span className="ml-1.5 text-[13px] font-normal text-[#7C93A2]">{x.note}</span>}</th>
+                      {vals.map((v, i) => <td key={i} className={td}>{v ? fmtExtra(x.key, v) : muted}</td>)}
+                      <td className={`${td} font-semibold`}>{fmtExtra(x.key, total)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{(() => { const use = x.den ? vals.filter((_, i) => view.per.get(view.ordered[i].id)!.base[x.den!]) : vals; return fmtExtra(x.key, use.reduce((a, b) => a + b, 0) / Math.max(1, use.length)); })()}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            )}
+            <tfoot>
+              {([["환산 수가", (id: number) => view.per.get(id)!.fee, won], ["총 평가 점수", (id: number) => view.per.get(id)!.score, num]] as const).map(([label, get, fmt]) => {
+                const vals = view.ordered.map(m => get(m.id));
+                const sum = vals.reduce((a, b) => a + b, 0);
+                return (
+                  <tr key={label} className="border-t-2 border-[#10263A] bg-[#EEF4F7] font-semibold">
+                    <th scope="row" className={`${th} bg-[#EEF4F7]`}>{label}</th>
+                    {vals.map((v, i) => <td key={i} className={td}>{fmt(v)}</td>)}
+                    <td className={td}>{fmt(sum)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmt(sum / Math.max(1, vals.length))}</td>
+                  </tr>
+                );
+              })}
+            </tfoot>
+          </table>
+          <button type="button" aria-expanded={more} onClick={() => setMore(v => !v)}
+            className="sticky left-0 block w-full max-w-[calc(100vw-2rem)] border-t border-[#E6ECF0] px-4 py-2.5 text-center text-[15px] font-semibold text-[#0E6B78] hover:bg-[#EEF6F7]">
+            {more ? "접기 ▲" : `더보기 ▼ 계산한 통계 ${EXTRA_STATS.length}개`}
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+/** 펼친 줄: 한 사람의 한 항목을 날짜별로 보여 주고, 관리자는 그 자리에서 고친다. */
+function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onSaved, onClose }: {
+  member: Member; itemKey: string; label: string; config: Config; canEdit: boolean;
+  days: { date: string; day: Day }[]; single: boolean; onSaved: () => void; onClose: () => void;
+}) {
+  const kind = itemKey === "schedule" ? "start" : "end";
+  const shown = single ? days : days.filter(({ day }) => (metrics(day, config)[itemKey] ?? 0) !== 0 || (itemKey === "am830" && day.end && normalizeEnd(day.end).am830));
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-3">
+        <h3 className="text-[16px] font-semibold"><span style={{ color: PART_COLOR[member.part] }}>{member.name}</span> · {label}</h3>
+        {!single && <span className="text-[14px] text-[#5B7180]">값이 있는 날 {shown.length}일</span>}
+        <button onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
+      </div>
+      {!shown.length && <p className="text-[15px] text-[#5B7180]">이 기간에는 적힌 내용이 없어요.</p>}
+      <div className="grid gap-2">
+        {shown.slice(0, 31).map(({ date, day }) => {
+          const row = kind === "start" ? day.startRow : day.endRow;
+          return <DayItem key={`${date}-${row?.updated_at ?? "none"}`} {...{ member, itemKey, config, canEdit, date, day, kind, onSaved }} showDate={!single} />;
+        })}
+      </div>
+    </div>
+  );
+}
+
+function clearItem(e: EndReport, key: string): EndReport {
+  const x = { ...e, custom: { ...e.custom } };
+  if (key === "am830") x.am830 = "";
+  else if (key === "d3" || key === "tetrax") x[key] = 0;
+  else if (key === "praise") x.feedback = e.feedback.filter(f => f.kind !== "칭찬");
+  else if (key === "complaint") x.feedback = e.feedback.filter(f => f.kind !== "불만");
+  else if (key === "incident") x.incidents = [];
+  else if (key === "consult" || key === "experience") x.consults = [];
+  else if (key === "missed" || key === "extra" || key === "saturday" || key === "lunch") x[key] = [];
+  else if (key.startsWith("custom:")) delete x.custom[key.slice(7)];
+  return x;
+}
+
+function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, showDate }: {
+  member: Member; itemKey: string; config: Config; canEdit: boolean; date: string; day: Day; kind: "start" | "end"; onSaved: () => void; showDate: boolean;
+}) {
+  const [start, setStart] = useState<StartReport>(day.start ? normalizeStart(day.start) : emptyStart());
+  const [end, setEnd] = useState<EndReport>(day.end ? normalizeEnd(day.end) : emptyEnd());
+  const [dirty, setDirty] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const row = kind === "start" ? day.startRow : day.endRow;
+
+  async function save(data: StartReport | EndReport, ok: string) {
+    setBusy(true); setMsg({});
+    try {
+      await api(`/api/admin/reports/${member.id}/${date}/${kind}`, { method: "PUT", json: { data } });
+      setMsg({ ok }); setDirty(false); onSaved();
+    } catch (e) { setMsg({ error: (e as Error).message }); }
+    finally { setBusy(false); }
+  }
+  const clear = () => {
+    if (!confirm(`${member.name}님 ${dateKo(date)}의 이 항목 내용을 비울까요?`)) return;
+    if (kind === "start") { const s = { ...emptyStart(), interval: start.interval }; setStart(s); save(s, "이 항목을 비웠어요"); }
+    else { const e = clearItem(end, itemKey); setEnd(e); save(e, "이 항목을 비웠어요"); }
+  };
+
+  return (
+    <div className="rounded-md bg-white px-3 py-2 shadow-[0_0_0_1px_#DCE5EA]">
+      <p className="mb-1 flex flex-wrap items-center gap-x-3 text-[13px] text-[#5B7180]">
+        {showDate && <b className="text-[14px] text-[#10263A]">{dateKo(date)}</b>}
+        <span>{row ? `${timeKo(row.updated_at)} 저장${row.edited_by ? ` · ${row.edited_by} 수정` : ""}` : "아직 보고 없음"}</span>
+      </p>
+      <fieldset disabled={!canEdit || busy}>
+        {kind === "start"
+          ? <ScheduleEditor value={start} onChange={v => { setStart(v); setDirty(true); }} config={config} />
+          : <EndReportForm value={end} onChange={v => { setEnd(v); setDirty(true); }} config={config} only={itemKey} />}
+      </fieldset>
+      {canEdit && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span aria-live="polite" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? (dirty ? "고친 내용이 있어요" : "")}</span>
+          {row && <button onClick={clear} disabled={busy} className="ml-auto rounded-md border border-[#E3C3C0] bg-white px-3 py-1.5 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]">이 항목 비우기</button>}
+          <button onClick={() => save(kind === "start" ? start : end, "저장했어요")} disabled={busy || !dirty}
+            className={`${row ? "" : "ml-auto"} rounded-md bg-[#0E6B78] px-5 py-1.5 text-[14px] font-semibold text-white disabled:opacity-40`}>저장</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 팀장 지시사항 보내기. 현황판의 이름을 눌러 받을 사람을 고르거나 「전체 선택」. 보낸 것과 회신도 여기서 본다. */
+function InstructionPanel({ date, members, picked, setPicked, sent, onSent }: {
+  date: string; members: Member[]; picked: number[]; setPicked: (ids: number[]) => void; sent: InstructionRow[]; onSent: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const [showSent, setShowSent] = useState(false);
+  // 이 브라우저에서 이미 본 회신(id:회신시각). 처음 보는 회신이 있으면 목록을 펼치고 「새 회신」 표시를 붙인다.
+  const [seen] = useState(readSeen);
+  const fresh = sent.filter(i => i.reply && i.reply_at && !seen.has(`${i.id}:${i.reply_at}`));
+  const freshKey = fresh.map(i => i.id).join(",");
+  useEffect(() => {
+    if (!fresh.length) return;
+    setShowSent(true);
+    writeSeen([...readSeen(), ...fresh.map(i => `${i.id}:${i.reply_at}`)]);
+  }, [freshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = members.length > 0 && members.every(m => picked.includes(m.id));
+  const nameOf = (id: number) => members.find(m => m.id === id)?.name ?? "(명단에 없음)";
+  const replied = sent.filter(i => i.reply).length;
+
+  async function send() {
+    setBusy(true); setMsg({});
+    try {
+      const r = await api<{ count: number }>("/api/admin/instructions", { method: "POST", json: { date, memberIds: picked, text } });
+      setMsg({ ok: `${r.count}명에게 보냈어요` }); setText(""); setPicked([]); setShowSent(true); onSent();
+    } catch (e) { setMsg({ error: (e as Error).message }); }
+    finally { setBusy(false); }
+  }
+  async function remove(i: InstructionRow) {
+    if (!confirm(`${nameOf(i.member_id)}님에게 보낸 지시사항을 지울까요?`)) return;
+    await api(`/api/admin/instructions/${i.id}`, { method: "DELETE" }).catch(e => setMsg({ error: (e as Error).message }));
+    onSent();
+  }
+
+  return (
+    <section aria-label="팀장 지시사항 보내기" className="mt-3 overflow-hidden rounded-lg border border-[#E8C86A] bg-[#FFF8E1]">
+      <div className="flex flex-wrap items-center gap-2 bg-[#FCE7A8] px-3 py-1.5">
+        <h2 className="text-[15px] font-bold text-[#5E4500]">팀장 지시사항 · {dateKo(date)}</h2>
+        <button type="button" aria-pressed={all} onClick={() => setPicked(all ? [] : members.map(m => m.id))}
+          className={`rounded-md border px-2.5 py-0.5 text-[13px] font-semibold ${all ? "border-[#5E4500] bg-[#5E4500] text-white" : "border-[#C9A646] bg-white text-[#5E4500]"}`}>
+          {all ? "전체 선택 풀기" : "전체 선택"}
+        </button>
+        <span className="text-[13px] text-[#7A5E12]">
+          {picked.length ? `받는 사람: ${members.filter(m => picked.includes(m.id)).map(m => m.name).join(", ")}` : "표 위쪽 이름을 누르면 받을 사람으로 골라져요"}
+        </span>
+        {sent.length > 0 && (
+          <button type="button" onClick={() => setShowSent(s => !s)} className="ml-auto text-[13px] font-semibold text-[#5E4500] underline underline-offset-2">
+            {fresh.length > 0 && <span className="mr-1.5 rounded-full bg-[#D93025] px-2 py-0.5 text-[12px] text-white no-underline">새 회신 {fresh.length}</span>}
+            보낸 지시사항 {sent.length}건 · 회신 {replied}건 {showSent ? "접기" : "보기"}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-start gap-2 p-2.5">
+        <textarea aria-label="지시사항 내용" rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="지시사항을 적어 주세요"
+          className="min-w-[16rem] flex-1 resize-y rounded-md border border-[#E0CD8F] bg-white px-2.5 py-1.5 text-[15px] outline-none focus:border-[#0E6B78]" />
+        <div className="grid gap-1">
+          <button type="button" onClick={send} disabled={busy || !text.trim() || !picked.length}
+            className="rounded-md bg-[#0E6B78] px-4 py-2 text-[15px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-40">
+            {busy ? "보내는 중…" : picked.length ? `${picked.length}명에게 보내기` : "보내기"}
+          </button>
+          <span aria-live="polite" className={`text-[13px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
+        </div>
+      </div>
+      {showSent && sent.length > 0 && (
+        <ul className="grid gap-1.5 border-t border-[#F0DFA8] p-2.5">
+          {sent.map(i => (
+            <li key={i.id} className={`grid gap-0.5 rounded-md bg-white px-3 py-2 text-[14px] ${fresh.includes(i) ? "shadow-[0_0_0_2px_#D93025]" : "shadow-[0_0_0_1px_#F0DFA8]"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <b>{nameOf(i.member_id)}</b>
+                {fresh.includes(i) && <span className="rounded-full bg-[#D93025] px-2 text-[12px] font-semibold text-white">새 회신</span>}
+                <span className="text-[12px] text-[#8A7A4A]">{timeKo(i.sent_at)}</span>
+                <button type="button" onClick={() => remove(i)} className="ml-auto text-[12px] text-[#A42A22] hover:underline">지우기</button>
+              </div>
+              <p className="whitespace-pre-wrap text-[#10263A] [word-break:keep-all]">{i.text}</p>
+              <p className={`whitespace-pre-wrap rounded px-2 py-1 [word-break:keep-all] ${i.reply ? "bg-[#E4F5EA] text-[#1F4D33]" : "bg-[#F5F8FA] text-[#8A9BA6]"}`}>
+                {i.reply ? `회신 (${timeKo(i.reply_at ?? "")}): ${i.reply}` : "아직 회신 없음"}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const SEEN = "pt.seenReplies";
+function readSeen() { try { return new Set<string>(JSON.parse(localStorage.getItem(SEEN) ?? "[]")); } catch { return new Set<string>(); } }
+function writeSeen(l: string[]) { try { localStorage.setItem(SEEN, JSON.stringify([...new Set(l)].slice(-300))); } catch { /* 막힌 저장소 */ } }

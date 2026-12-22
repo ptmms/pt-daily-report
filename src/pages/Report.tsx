@@ -1,0 +1,168 @@
+import { useEffect, useState } from "react";
+import EndReportForm from "../components/EndReportForm";
+import InstructionBox from "../components/InstructionBox";
+import ScheduleEditor from "../components/ScheduleEditor";
+import { type EndReport, type StartReport, dateKo, emptyEnd, emptyStart, normalizeEnd, normalizeStart, timeKo } from "../domain";
+import { api } from "../lib/api";
+import { useSession } from "../lib/session";
+
+type Row = { kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
+type Kind = "start" | "end";
+
+const draftKey = (id: number, d: string, k: Kind) => `pt.draft.${id}.${d}.${k}`;
+const readDraft = <T,>(key: string): T | null => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; } };
+const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch { /* 저장소가 막힌 브라우저 */ } };
+
+export default function Report() {
+  const { me, today, config, admin } = useSession();
+  const [date, setDate] = useState(today);
+  const [tab, setTab] = useState<Kind>(() => (new Date().getHours() >= 13 ? "end" : "start"));
+  const [saved, setSaved] = useState<Partial<Record<Kind, Row>>>({});
+  const [start, setStart] = useState<StartReport>(emptyStart());
+  const [end, setEnd] = useState<EndReport>(emptyEnd());
+  const [dirty, setDirty] = useState<Record<Kind, boolean>>({ start: false, end: false });
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const editable = date === today || admin;
+
+  useEffect(() => {
+    if (!me) return;
+    let live = true;
+    setLoaded(false); setMsg({}); setNote("");
+    (async () => {
+      const r = await api<{ reports: Row[] }>(`/api/reports?date=${date}`);
+      if (!live) return;
+      const map: Partial<Record<Kind, Row>> = {};
+      for (const x of r.reports) map[x.kind] = x;
+      setSaved(map);
+      const dsRaw = readDraft<StartReport>(draftKey(me.id, date, "start"));
+      const ds = dsRaw ? normalizeStart(dsRaw) : null;
+      const de = readDraft<EndReport>(draftKey(me.id, date, "end"));
+      setEnd(de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd()));
+      if (ds) setStart(ds);
+      else if (map.start) setStart(normalizeStart(map.start.data));
+      else {
+        const last = await api<{ report: Row | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
+        if (!live) return;
+        if (last.report && date === today) {
+          setStart(normalizeStart(last.report.data));
+          setNote(`지난번에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. 오늘 일정에 맞게 고쳐 주세요.`);
+        } else setStart(emptyStart());
+      }
+      setDirty({ start: !!ds, end: !!de });
+      setLoaded(true);
+    })().catch(e => live && setMsg({ error: (e as Error).message }));
+    return () => { live = false; };
+  }, [date, me, today]);
+
+  if (!me) return null;
+
+  const update = <T,>(k: Kind, set: (v: T) => void) => (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me.id, date, k), v); setMsg({}); };
+
+  async function loadPrevious() {
+    const r = await api<{ report: (Row & { work_date: string }) | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
+    const prev = r.report;
+    if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
+    update<StartReport>("start", setStart)(normalizeStart(prev.data));
+    setNote(`${dateKo(prev.work_date)}에 보낸 스케줄을 불러왔어요.`);
+  }
+
+  async function submit() {
+    setBusy(true); setMsg({});
+    try {
+      const r = await api<{ report: Row }>(`/api/reports/${date}/${tab}`, { method: "PUT", json: { data: tab === "start" ? start : end } });
+      setSaved(s => ({ ...s, [tab]: r.report }));
+      setDirty(d => ({ ...d, [tab]: false }));
+      writeDraft(draftKey(me!.id, date, tab), null);
+      setMsg({ ok: saved[tab] ? "수정한 내용을 다시 보냈어요" : "보고를 제출했어요" });
+    } catch (e) { setMsg({ error: (e as Error).message }); }
+    finally { setBusy(false); }
+  }
+
+  const cur = saved[tab];
+  return (
+    <main className="mx-auto max-w-[1200px] px-4 pb-24 pt-4 sm:px-6">
+      <div className="flex flex-wrap items-center gap-4">
+        <div>
+          <h1 className="text-[22px] font-bold tracking-[-0.02em]">{dateKo(date)}</h1>
+          <p className="mt-1 text-[15px] text-[#5B7180]">{me.part} {me.name}</p>
+        </div>
+        <div className="order-last w-full min-w-0 md:order-none md:w-auto md:flex-1">
+          <InstructionBox date={date} canReply={editable} />
+        </div>
+        <label className="ml-auto grid gap-1 text-sm font-medium text-[#3B5566] md:ml-0">
+          날짜
+          <input type="date" value={date} max={today} onChange={e => e.target.value && setDate(e.target.value)} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px]" />
+        </label>
+        {date !== today && <button onClick={() => setDate(today)} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px]">오늘로</button>}
+      </div>
+
+      <div role="tablist" className="mt-3 grid grid-cols-2 border-b border-[#C9D6DE]">
+        {(["start", "end"] as Kind[]).map(k => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`-mb-px flex flex-col items-start gap-0.5 border-b-[3px] px-2 pb-2 pt-1.5 text-left ${tab === k ? "border-[#0E6B78] bg-white text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`}>
+            <span className="inline-flex items-center gap-1.5 text-[17px] font-semibold">
+              {k === "start" ? "업무 시작 전 보고" : "업무 마감 보고"}
+              {k === "start" ? <SunIcon /> : <MoonIcon />}
+            </span>
+            <span className="text-sm">
+              {saved[k] ? <span className="text-[#0B6B4F]">제출함 {timeKo(saved[k]!.updated_at)}</span> : "아직 안 냄"}
+              {dirty[k] && <span className="ml-2 text-[#A86A00]">고친 내용 있음</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {!editable && <p className="mt-3 rounded-md bg-[#EEF3F6] px-4 py-2 text-[15px] text-[#3B5566]">지난 날짜 보고서는 보기만 할 수 있어요. 고칠 내용은 팀장에게 알려 주세요.</p>}
+      {note && tab === "start" && <p className="mt-3 rounded-md bg-[#E3F0F2] px-4 py-2 text-[15px] text-[#0B5862]">{note}</p>}
+
+      <fieldset disabled={!editable || !loaded} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
+        {tab === "start"
+          ? <div className="py-3"><ScheduleEditor value={start} onChange={update("start", setStart)} config={config} onLoadPrevious={editable ? loadPrevious : undefined} /></div>
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} />}
+      </fieldset>
+
+      {editable && (
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
+          <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+            <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
+              {msg.error ?? msg.ok ?? (cur ? `${timeKo(cur.submitted_at)}에 처음 제출${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
+            </p>
+            <button onClick={submit} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
+              {busy ? "보내는 중…" : cur ? "수정해서 다시 제출" : tab === "start" ? "시작 전 보고 제출" : "마감 보고 제출"}
+            </button>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+/** 작고 동글동글한 해. 시작 전 보고 탭 옆. */
+function SunIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px]">
+      <g stroke="#F5A623" strokeWidth="1.8" strokeLinecap="round">
+        {[0, 45, 90, 135, 180, 225, 270, 315].map(a => <line key={a} x1="12" y1="2.6" x2="12" y2="4.6" transform={`rotate(${a} 12 12)`} />)}
+      </g>
+      <circle cx="12" cy="12" r="5.4" fill="#FFCF4A" stroke="#F5A623" strokeWidth="1" />
+      <circle cx="10.1" cy="11.4" r="0.75" fill="#7A4B00" /><circle cx="13.9" cy="11.4" r="0.75" fill="#7A4B00" />
+      <path d="M10.5 13.6q1.5 1.2 3 0" stroke="#7A4B00" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+      <circle cx="9" cy="13.2" r="0.7" fill="#FF9AA2" opacity="0.8" /><circle cx="15" cy="13.2" r="0.7" fill="#FF9AA2" opacity="0.8" />
+    </svg>
+  );
+}
+
+/** 졸린 초승달. 마감 보고 탭 옆. */
+function MoonIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="h-[22px] w-[22px]">
+      <path d="M15.5 3.5a8.5 8.5 0 1 0 5 14.6A7 7 0 0 1 15.5 3.5z" fill="#FFE08A" stroke="#E0B640" strokeWidth="1" />
+      <path d="M8.2 12.2q.8.7 1.6 0M11.6 13.6q.8.7 1.6 0" stroke="#7A5B00" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+      <circle cx="9.6" cy="15.6" r="0.7" fill="#FF9AA2" opacity="0.8" />
+      <path d="M19.5 4.5l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4z" fill="#9DB7FF" />
+    </svg>
+  );
+}

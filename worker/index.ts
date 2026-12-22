@@ -1,11 +1,15 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
-import { Hono } from "hono";
-import { inquiryStatus, settings } from "../src/content";
-import { canMove } from "../src/lib/status";
-import { type Bindings, bad, clean, describeError, ownerOnly, rateLimited } from "./lib";
-import { mountSettings } from "./settings";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { DEFAULT_PIN, PARTS, SEED_MEMBERS, mergeConfig, todayKst } from "../src/domain";
+import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
-const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
+type Me = { id: number; name: string; part: string; role: string; must_change: number };
+type Env = { Bindings: Bindings; Variables: { me: Me; admin: boolean; leader: boolean; viewer: boolean } };
+
+const app = new Hono<Env>().basePath("/api");
+const now = () => new Date().toISOString();
+const KINDS = ["start", "end"];
+const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 app.use("*", async (c, next) => {
   await next();
@@ -13,40 +17,339 @@ app.use("*", async (c, next) => {
   c.header("x-robots-tag", "noindex");
 });
 
+// 첫 요청 때 팀원 명단을 만든다(팀원이 하나도 없을 때만).
+let seeded = false;
+app.use("*", async (c, next) => {
+  if (!seeded) {
+    const row = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM members").first<{ n: number }>();
+    if (!row?.n) {
+      const stmts = [];
+      for (const [i, m] of SEED_MEMBERS.entries())
+        stmts.push(c.env.DB.prepare("INSERT INTO members (name, part, role, pin_hash, sort) VALUES (?, ?, ?, ?, ?)").bind(m.name, m.part, m.role, await hashSecret(DEFAULT_PIN), i));
+      await c.env.DB.batch(stmts);
+    }
+    seeded = true;
+  }
+  await next();
+});
+
 app.get("/health", c => c.json({ ok: true }));
 
-app.get("/admin/summary", ownerOnly, c => c.json({ ok: true }));
+async function isDelegate(db: D1Database, memberId: number) {
+  const t = todayKst();
+  const r = await db.prepare("SELECT id FROM delegations WHERE member_id = ? AND revoked_at IS NULL AND start_date <= ? AND (end_date IS NULL OR end_date >= ?) LIMIT 1").bind(memberId, t, t).first();
+  return !!r;
+}
 
-mountSettings(app, settings);
+const auth: MiddlewareHandler<Env> = async (c, next) => {
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token) return bad(c, "로그인이 필요해요", 403);
+  const me = await c.env.DB.prepare("SELECT m.id, m.name, m.part, m.role, m.must_change FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token = ? AND s.expires_at > ? AND m.active = 1")
+    .bind(token, Date.now()).first<Me>();
+  if (!me) return bad(c, "로그인이 필요해요", 403);
+  const leader = me.role === "leader";
+  c.set("me", me);
+  c.set("leader", leader);
+  const admin = leader || (await isDelegate(c.env.DB, me.id));
+  c.set("admin", admin);
+  c.set("viewer", admin || (await readViewers(c.env.DB)).includes(me.id));
+  await next();
+};
+const adminOnly: MiddlewareHandler<Env> = async (c, next) => {
+  // 현황판·통계 읽기(range)는 보기 권한만 있어도 된다.
+  if (c.req.method === "GET" && (c.req.path === "/api/admin/range" || c.req.path === "/api/admin/version")) return c.get("viewer") ? next() : bad(c, "관리자만 볼 수 있어요", 403);
+  return c.get("admin") ? next() : bad(c, "관리자만 볼 수 있어요", 403);
+};
 
-// --- _base 견본: 문의 하나 → 소유자 목록 → 상태·담당자 변경. 새 템플릿은 자기 표로 바꾼다. ---
-const code6 = () => [...crypto.getRandomValues(new Uint8Array(6))].map(b => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("");
+async function readViewers(db: D1Database): Promise<number[]> {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'viewers'").first<{ value: string }>();
+  try { const v = r ? JSON.parse(r.value) : []; return Array.isArray(v) ? v.map(Number) : []; } catch { return []; }
+}
+const leaderOnly: MiddlewareHandler<Env> = async (c, next) => (c.get("leader") ? next() : bad(c, "팀장만 바꿀 수 있어요", 403));
 
-app.post("/inquiries", async c => {
-  const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-  const name = clean(b.name, 40), contact = clean(b.contact, 80), message = clean(b.message, 1000);
-  if (!name || !contact || !message) return bad(c, "이름·연락처·내용을 모두 적어 주세요");
-  if (await rateLimited(c, "inquiry", 10, 600)) return bad(c, "잠시 뒤 다시 보내 주세요", 429);
-  const code = code6();
-  await c.env.DB.prepare("INSERT INTO inquiry (code, name, contact, message) VALUES (?, ?, ?, ?)").bind(code, name, contact, message).run();
-  return c.json({ code }, 201);
+const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+
+async function readConfig(db: D1Database) {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>();
+  return mergeConfig(r ? JSON.parse(r.value) : null);
+}
+
+// --- 로그인 ---------------------------------------------------------------------------------
+app.get("/members", async c => {
+  const { results } = await c.env.DB.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id").all();
+  return c.json({ members: results });
 });
 
-app.get("/admin/inquiries", ownerOnly, async c => {
-  const { results } = await c.env.DB.prepare("SELECT * FROM inquiry ORDER BY id DESC LIMIT 1000").all();
-  return c.json({ rows: results });
+app.post("/login", async c => {
+  const b = await body(c);
+  const id = Number(b.memberId), pin = clean(b.pin, 20);
+  if (await rateLimited(c, `login:${id}`, 10, 600)) return bad(c, "비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 해 주세요", 429);
+  const m = await c.env.DB.prepare("SELECT id, pin_hash FROM members WHERE id = ? AND active = 1").bind(id).first<{ id: number; pin_hash: string }>();
+  if (!m || !pin || !(await checkSecret(m.pin_hash, pin))) return bad(c, "비밀번호가 맞지 않아요", 403);
+  const token = [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, "0")).join("");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()),
+    c.env.DB.prepare("INSERT INTO sessions (token, member_id, expires_at) VALUES (?, ?, ?)").bind(token, m.id, Date.now() + 14 * 3600e3),
+  ]);
+  return c.json({ token });
 });
 
-app.patch("/admin/inquiries/:id", ownerOnly, async c => {
+app.use("/me/*", auth);
+app.use("/me", auth);
+app.use("/config", auth);
+app.use("/reports/*", auth);
+app.use("/reports", auth);
+app.use("/instructions", auth);
+app.use("/instructions/*", auth);
+app.use("/admin/*", auth, adminOnly);
+
+app.get("/me", c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), viewer: c.get("viewer"), today: todayKst() }));
+
+app.post("/me/logout", async c => {
+  await c.env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(bearerToken(c.req.header("authorization"))).run();
+  return c.json({ ok: true });
+});
+
+app.post("/me/pin", async c => {
+  const b = await body(c), me = c.get("me");
+  const current = clean(b.current, 20), next = clean(b.next, 20);
+  if (!/^\d{4,8}$/.test(next)) return bad(c, "비밀번호는 숫자 4~8자리로 정해 주세요");
+  if (next === DEFAULT_PIN) return bad(c, "처음 비밀번호와 다른 번호로 정해 주세요");
+  const m = await c.env.DB.prepare("SELECT pin_hash FROM members WHERE id = ?").bind(me.id).first<{ pin_hash: string }>();
+  if (!m || !(await checkSecret(m.pin_hash, current))) return bad(c, "지금 비밀번호가 맞지 않아요", 403);
+  await c.env.DB.prepare("UPDATE members SET pin_hash = ?, must_change = 0 WHERE id = ?").bind(await hashSecret(next), me.id).run();
+  return c.json({ ok: true });
+});
+
+app.get("/config", async c => c.json({ config: await readConfig(c.env.DB) }));
+
+// --- 내 보고서 ------------------------------------------------------------------------------
+const parseRow = (r: Record<string, unknown>) => ({ ...r, data: JSON.parse(String(r.data)) });
+
+app.get("/reports", async c => {
+  const date = c.req.query("date");
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  const { results } = await c.env.DB.prepare("SELECT * FROM reports WHERE member_id = ? AND work_date = ?").bind(c.get("me").id, date).all();
+  return c.json({ reports: results.map(parseRow) });
+});
+
+app.get("/reports/last-start", async c => {
+  const before = c.req.query("before");
+  if (!isDate(before)) return bad(c, "날짜를 골라 주세요");
+  const r = await c.env.DB.prepare("SELECT * FROM reports WHERE member_id = ? AND kind = 'start' AND work_date < ? ORDER BY work_date DESC LIMIT 1").bind(c.get("me").id, before).first();
+  return c.json({ report: r ? parseRow(r) : null });
+});
+
+app.get("/reports/history", async c => {
+  const { results } = await c.env.DB.prepare("SELECT work_date, kind, data, submitted_at, updated_at, edited_by FROM reports WHERE member_id = ? ORDER BY work_date DESC LIMIT 120").bind(c.get("me").id).all();
+  const att = await c.env.DB.prepare("SELECT work_date, score FROM attendance WHERE member_id = ? ORDER BY work_date DESC LIMIT 120").bind(c.get("me").id).all();
+  return c.json({ reports: results.map(parseRow), attendance: att.results });
+});
+
+async function saveReport(db: D1Database, date: string, memberId: number, kind: string, data: unknown, editor: string) {
+  const json = JSON.stringify(data ?? {});
+  if (json.length > 100_000) throw new Error("too large");
+  const t = now();
+  await db.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
+    .bind(date, memberId, kind, json, t, t, editor).run();
+  return db.prepare("SELECT * FROM reports WHERE work_date = ? AND member_id = ? AND kind = ?").bind(date, memberId, kind).first();
+}
+
+app.put("/reports/:date/:kind", async c => {
+  const { date, kind } = c.req.param();
+  if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
+  if (!c.get("admin") && date !== todayKst()) return bad(c, "지난 날짜 보고서는 팀장만 고칠 수 있어요", 403);
+  const b = await body(c);
+  const row = await saveReport(c.env.DB, date, c.get("me").id, kind, b.data, "");
+  return c.json({ report: row ? parseRow(row) : null });
+});
+
+app.get("/instructions", async c => {
+  const date = c.req.query("date");
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  const { results } = await c.env.DB.prepare("SELECT id, work_date, text, sent_by, sent_at, reply, reply_at FROM instructions WHERE member_id = ? AND work_date = ? ORDER BY id").bind(c.get("me").id, date).all();
+  return c.json({ instructions: results });
+});
+
+app.put("/instructions/:id/reply", async c => {
+  const reply = clean((await body(c)).reply, 2000), t = now();
+  const r = await c.env.DB.prepare("UPDATE instructions SET reply = ?, reply_at = ?, updated_at = ? WHERE id = ? AND member_id = ?")
+    .bind(reply, reply ? t : null, t, Number(c.req.param("id")), c.get("me").id).run();
+  if (!r.meta.changes) return bad(c, "지시사항을 찾지 못했어요", 404);
+  return c.json({ ok: true, reply_at: reply ? t : null });
+});
+
+// --- 관리자 ---------------------------------------------------------------------------------
+app.get("/admin/range", async c => {
+  const from = c.req.query("from"), to = c.req.query("to");
+  if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
+  const [m, r, a, i] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id, name, part, role, sort, active FROM members ORDER BY sort, id"),
+    c.env.DB.prepare("SELECT * FROM reports WHERE work_date BETWEEN ? AND ? ORDER BY work_date").bind(from, to),
+    c.env.DB.prepare("SELECT * FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    c.env.DB.prepare("SELECT * FROM instructions WHERE work_date BETWEEN ? AND ? ORDER BY id").bind(from, to),
+  ]);
+  return c.json({
+    members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results,
+    config: await readConfig(c.env.DB), version: await rangeVersion(c.env.DB, from, to),
+  });
+});
+
+/** 기간 안의 무엇이든 바뀌면 달라지는 짧은 표식. 화면은 이것만 자주 묻고, 달라졌을 때만 전체를 다시 읽는다. */
+async function rangeVersion(db: D1Database, from: string, to: string) {
+  const rows = await db.batch([
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM app_config"),
+    db.prepare("SELECT COUNT(*) n, GROUP_CONCAT(name || part || active || sort) t FROM members"),
+  ]);
+  return rows.map(r => { const x = (r.results[0] ?? {}) as { n?: number; t?: string }; return `${x.n ?? 0}:${x.t ?? ""}`; }).join("|");
+}
+
+app.get("/admin/version", async c => {
+  const from = c.req.query("from"), to = c.req.query("to");
+  if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
+  return c.json({ version: await rangeVersion(c.env.DB, from, to) });
+});
+
+// --- 팀장 지시사항 ---
+app.post("/admin/instructions", async c => {
+  const b = await body(c);
+  const date = String(b.date ?? ""), text = clean(b.text, 2000);
+  const ids = Array.isArray(b.memberIds) ? [...new Set(b.memberIds.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100) : [];
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  if (!text) return bad(c, "지시사항을 적어 주세요");
+  if (!ids.length) return bad(c, "받을 사람을 골라 주세요");
+  const t = now(), by = c.get("me").name;
+  await c.env.DB.batch(ids.map(id => c.env.DB.prepare("INSERT INTO instructions (work_date, member_id, text, sent_by, sent_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(date, id, text, by, t, t)));
+  return c.json({ ok: true, count: ids.length }, 201);
+});
+
+app.delete("/admin/instructions/:id", async c => {
+  await c.env.DB.prepare("DELETE FROM instructions WHERE id = ?").bind(Number(c.req.param("id"))).run();
+  return c.json({ ok: true });
+});
+
+app.put("/admin/reports/:memberId/:date/:kind", async c => {
+  const { date, kind } = c.req.param(), memberId = Number(c.req.param("memberId"));
+  if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
+  const row = await saveReport(c.env.DB, date, memberId, kind, (await body(c)).data, c.get("me").name);
+  return c.json({ report: row ? parseRow(row) : null });
+});
+
+app.delete("/admin/reports/:memberId/:date/:kind", async c => {
+  const { date, kind } = c.req.param();
+  await c.env.DB.prepare("DELETE FROM reports WHERE member_id = ? AND work_date = ? AND kind = ?").bind(Number(c.req.param("memberId")), date, kind).run();
+  return c.json({ ok: true });
+});
+
+app.put("/admin/attendance/:memberId/:date", async c => {
+  const date = c.req.param("date"), memberId = Number(c.req.param("memberId"));
+  if (!isDate(date)) return bad(c, "날짜가 잘못됐어요");
+  const b = await body(c);
+  if (b.score === null || b.score === "") {
+    await c.env.DB.prepare("DELETE FROM attendance WHERE member_id = ? AND work_date = ?").bind(memberId, date).run();
+    return c.json({ ok: true });
+  }
+  const score = Number(b.score);
+  if (!Number.isFinite(score) || Math.abs(score) > 1000) return bad(c, "근태 점수는 숫자로 적어 주세요");
+  await c.env.DB.prepare("INSERT INTO attendance (work_date, member_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(work_date, member_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at")
+    .bind(date, memberId, score, now()).run();
+  return c.json({ ok: true });
+});
+
+app.post("/admin/import", async c => {
+  const b = await body(c);
+  const reports = Array.isArray(b.reports) ? b.reports.slice(0, 3000) : [];
+  const attendance = Array.isArray(b.attendance) ? b.attendance.slice(0, 3000) : [];
+  const editor = `${c.get("me").name}(엑셀)`, t = now();
+  const stmts: D1PreparedStatement[] = [];
+  for (const r of reports as Record<string, unknown>[]) {
+    if (!isDate(r.date) || !KINDS.includes(String(r.kind))) continue;
+    stmts.push(c.env.DB.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
+      .bind(r.date, Number(r.memberId), r.kind, JSON.stringify(r.data ?? {}), t, t, editor));
+  }
+  for (const a of attendance as Record<string, unknown>[]) {
+    if (!isDate(a.date) || !Number.isFinite(Number(a.score))) continue;
+    stmts.push(c.env.DB.prepare("INSERT INTO attendance (work_date, member_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(work_date, member_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at")
+      .bind(a.date, Number(a.memberId), Number(a.score), t));
+  }
+  for (let i = 0; i < stmts.length; i += 50) await c.env.DB.batch(stmts.slice(i, i + 50));
+  return c.json({ saved: stmts.length });
+});
+
+app.get("/admin/viewers", async c => c.json({ viewers: await readViewers(c.env.DB) }));
+
+app.put("/admin/viewers", leaderOnly, async c => {
+  const b = await body(c);
+  const ids = Array.isArray(b.viewers) ? [...new Set(b.viewers.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200) : [];
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('viewers', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(ids), now()).run();
+  return c.json({ viewers: ids });
+});
+
+// --- 팀장 전용 설정 ---------------------------------------------------------------------------
+app.put("/admin/config", leaderOnly, async c => {
+  const cfg = mergeConfig((await body(c)).config as never);
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(cfg), now()).run();
+  return c.json({ config: cfg });
+});
+
+const validPart = (p: string) => (PARTS as readonly string[]).includes(p) || p === "관리";
+
+app.post("/admin/members", leaderOnly, async c => {
+  const b = await body(c);
+  const name = clean(b.name, 20), part = clean(b.part, 20);
+  if (!name || !validPart(part)) return bad(c, "이름과 파트를 골라 주세요");
+  const max = await c.env.DB.prepare("SELECT COALESCE(MAX(sort), 0) AS s FROM members").first<{ s: number }>();
+  await c.env.DB.prepare("INSERT INTO members (name, part, role, pin_hash, sort) VALUES (?, ?, 'member', ?, ?)").bind(name, part, await hashSecret(DEFAULT_PIN), (max?.s ?? 0) + 1).run();
+  return c.json({ ok: true }, 201);
+});
+
+app.patch("/admin/members/:id", leaderOnly, async c => {
+  const id = Number(c.req.param("id")), b = await body(c);
+  const m = await c.env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first<{ name: string; part: string; sort: number; active: number; role: string }>();
+  if (!m) return bad(c, "없는 팀원이에요", 404);
+  const name = b.name === undefined ? m.name : clean(b.name, 20);
+  const part = b.part === undefined ? m.part : clean(b.part, 20);
+  const sort = b.sort === undefined ? m.sort : Number(b.sort) || 0;
+  const active = b.active === undefined ? m.active : b.active ? 1 : 0;
+  if (!name || !validPart(part)) return bad(c, "이름과 파트를 확인해 주세요");
+  if (m.role === "leader" && !active) return bad(c, "팀장 계정은 뺄 수 없어요");
+  await c.env.DB.prepare("UPDATE members SET name = ?, part = ?, sort = ?, active = ? WHERE id = ?").bind(name, part, sort, active, id).run();
+  if (!active) await c.env.DB.prepare("DELETE FROM sessions WHERE member_id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/admin/members/:id/reset-pin", leaderOnly, async c => {
   const id = Number(c.req.param("id"));
-  const row = await c.env.DB.prepare("SELECT * FROM inquiry WHERE id = ?").bind(id).first<{ status: string; assignee: string }>();
-  if (!row) return bad(c, "없는 문의예요", 404);
-  const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-  const status = b.status === undefined ? row.status : String(b.status);
-  if (status !== row.status && !canMove(inquiryStatus, row.status, status)) return bad(c, "지금 상태에서는 바꿀 수 없어요", 409);
-  const assignee = b.assignee === undefined ? row.assignee : clean(b.assignee, 40);
-  await c.env.DB.prepare("UPDATE inquiry SET status = ?, assignee = ? WHERE id = ?").bind(status, assignee, id).run();
-  return c.json({ row: await c.env.DB.prepare("SELECT * FROM inquiry WHERE id = ?").bind(id).first() });
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE members SET pin_hash = ?, must_change = 1 WHERE id = ?").bind(await hashSecret(DEFAULT_PIN), id),
+    c.env.DB.prepare("DELETE FROM sessions WHERE member_id = ?").bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.get("/admin/delegations", async c => {
+  const { results } = await c.env.DB.prepare("SELECT d.*, m.name FROM delegations d JOIN members m ON m.id = d.member_id ORDER BY d.id DESC LIMIT 200").all();
+  return c.json({ delegations: results, today: todayKst() });
+});
+
+app.post("/admin/delegations", leaderOnly, async c => {
+  const b = await body(c);
+  const memberId = Number(b.memberId), start = b.start, end = b.end || null;
+  if (!memberId || !isDate(start) || (end !== null && (!isDate(end) || end < start))) return bad(c, "위임할 사람과 기간을 확인해 주세요");
+  await c.env.DB.prepare("INSERT INTO delegations (member_id, start_date, end_date) VALUES (?, ?, ?)").bind(memberId, start, end).run();
+  return c.json({ ok: true }, 201);
+});
+
+app.delete("/admin/delegations/:id", leaderOnly, async c => {
+  await c.env.DB.prepare("UPDATE delegations SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(c.req.param("id"))).run();
+  return c.json({ ok: true });
 });
 
 app.notFound(c => c.json({ error: "not found" }, 404));

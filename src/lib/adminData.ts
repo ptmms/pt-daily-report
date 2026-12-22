@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type Config, type DayInput, type EndReport, type Member, type StartReport, mergeConfig, normalizeStart } from "../domain";
+import { api } from "./api";
+
+export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
+export type InstructionRow = { id: number; work_date: string; member_id: number; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
+export type RangeData = {
+  members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
+  instructions: InstructionRow[]; version?: string;
+};
+
+// 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
+const memo = new Map<string, RangeData>();
+
+/**
+ * 기간의 보고서를 불러온다. poll 초마다 「바뀐 게 있는지」만 짧게 묻고, 바뀌었을 때만 전체를 다시 읽는다.
+ * 새로 읽는 동안에도 보던 내용은 그대로 둔다.
+ */
+export function useRange(from: string, to: string, poll = 0) {
+  const key = `${from}|${to}`;
+  const [data, setData] = useState<RangeData | null>(() => memo.get(key) ?? null);
+  const [shownKey, setShownKey] = useState(key);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(key);
+  latest.current = key;
+
+  const load = useCallback(async (onlyIfChanged = false) => {
+    const k = `${from}|${to}`, have = memo.get(k);
+    if (onlyIfChanged && have?.version) {
+      const v = await api<{ version: string }>(`/api/admin/version?from=${from}&to=${to}`).catch(() => null);
+      if (!v || v.version === have.version) return;
+    }
+    setBusy(true);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
+        const d = { ...r, instructions: r.instructions ?? [], config: mergeConfig(r.config) };
+        memo.set(`${from}|${to}`, d);
+        if (latest.current === `${from}|${to}`) { setData(d); setShownKey(`${from}|${to}`); setError(""); }
+        break;
+      } catch (e) {
+        if (attempt === 2 && latest.current === `${from}|${to}`) setError((e as Error).message);
+        else await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+      }
+    }
+    setBusy(false);
+  }, [from, to]);
+
+  useEffect(() => {
+    const m = memo.get(`${from}|${to}`);
+    if (m) { setData(m); setShownKey(`${from}|${to}`); }
+    load(!!m);
+    if (!poll) return;
+    const check = () => { if (document.visibilityState === "visible") load(true); };
+    const t = setInterval(check, poll * 1000);
+    // 다른 창에 있다가 돌아오면 바로 한 번 확인한다.
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, [load, poll, from, to]);
+
+  const reload = useCallback(() => load(false), [load]);
+  return { data, error, reload, busy, stale: shownKey !== key };
+}
+
+/** (날짜, 사람) 별 하루 입력. */
+export function dayIndex(d: RangeData) {
+  const map = new Map<string, DayInput & { startRow?: ReportRow; endRow?: ReportRow }>();
+  const key = (date: string, id: number) => `${date}|${id}`;
+  const get = (date: string, id: number) => { const k = key(date, id); if (!map.has(k)) map.set(k, {}); return map.get(k)!; };
+  for (const r of d.reports) {
+    const x = get(r.work_date, r.member_id);
+    if (r.kind === "start") { x.start = normalizeStart(r.data); x.startRow = r; } else { x.end = r.data as EndReport; x.endRow = r; }
+  }
+  for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
+  return { get: (date: string, id: number) => map.get(key(date, id)) ?? {}, entries: map };
+}
+
+/** 현황판·통계에 나오는 사람. 팀장은 그 기간에 보고를 낸 경우에만 넣는다. */
+export const reportingMembers = (members: Member[], reports: { member_id: number }[] = []) => {
+  const wrote = new Set(reports.map(r => r.member_id));
+  return members.filter(m => m.active !== 0 && (m.role !== "leader" || wrote.has(m.id)));
+};
+
+/** 화면 위쪽에 잠깐 뜨는 「새로 읽는 중」 표시. 내용은 지우지 않는다. */
+export const refreshingCls = "pointer-events-none fixed right-4 top-16 z-40 rounded-full bg-[#10263A]/85 px-3 py-1 text-[13px] text-white transition-opacity";

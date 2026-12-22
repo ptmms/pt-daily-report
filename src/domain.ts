@@ -1,0 +1,331 @@
+// 보고 항목의 모양, 기본 설정, 점수·수가 계산. 화면과 서버가 같이 쓴다(컴포넌트를 import 하지 않는다).
+
+export const PARTS = ["운동치료실", "통증물리실", "작업치료실"] as const;
+export type Part = (typeof PARTS)[number] | "관리";
+export const PART_COLOR: Record<string, string> = {
+  운동치료실: "#0E6B78",
+  통증물리실: "#2D5596",
+  작업치료실: "#6A4C9C",
+  관리: "#475569",
+};
+
+export const SEED_MEMBERS: { name: string; part: Part; role: "leader" | "member" }[] = [
+  { name: "팀장", part: "관리", role: "leader" },
+  { name: "이영민", part: "운동치료실", role: "member" },
+  { name: "양은숙", part: "운동치료실", role: "member" },
+  { name: "김민규", part: "운동치료실", role: "member" },
+  { name: "고유진", part: "통증물리실", role: "member" },
+  { name: "지용헌", part: "통증물리실", role: "member" },
+  { name: "서예준", part: "통증물리실", role: "member" },
+  { name: "오장환", part: "작업치료실", role: "member" },
+  { name: "최성창", part: "작업치료실", role: "member" },
+];
+export const DEFAULT_PIN = "0000";
+
+export type Member = { id: number; name: string; part: Part; role: "leader" | "member"; sort: number; active?: number };
+
+export const INCIDENT_KINDS = ["아차사고", "무해사건", "위해사건", "적신호사건"] as const;
+export const SEVERE_INCIDENTS = ["위해사건", "적신호사건"];
+
+export type CustomItem = { id: string; label: string; type: "ox" | "number" | "list"; weight: number };
+export type Fee = { name: string; price: number };
+export type Weights = {
+  schedule: number; am830O: number; am830X: number; missed: number; extra: number;
+  d3: number; tetrax: number; praise: number; complaint: number;
+  incident: Record<string, number>; saturday: number; lunch: number; consult: number; experience: number; attendance: number;
+};
+export type RxGroup = { name: string; items: string[] };
+export type Config = {
+  items: CustomItem[]; fees: Fee[]; weights: Weights; lunch: { from: string; to: string };
+  missedReasons: string[]; lunchItems: string[]; consultTopics: string[];
+  /** 추가처방·토요외래에서 고르는 치료항목 묶음 */
+  rxGroups: RxGroup[];
+  /** 기본 항목 이름 바꾸기 (항목 키 → 새 이름) */
+  itemLabels: Record<string, string>;
+  /** 감춘 항목 키 (기본 항목, custom:<id>) */
+  hidden: string[];
+  /** 현황판에서 뺀 사람 id. 비어 있으면 모두 보인다(새 팀원은 기본으로 보임). */
+  boardHidden: number[];
+};
+
+export const OTHER = "기타";
+export const PATIENT_TYPES = ["외래", "입원"] as const;
+export type PatientType = (typeof PATIENT_TYPES)[number] | "";
+export const MAIN_TX = ["NDT", "SO", "SS", "CPT"];
+
+export const DEFAULT_CONFIG: Config = {
+  items: [],
+  fees: [
+    { name: "예시) 도수치료", price: 50000 },
+    { name: "예시) 체외충격파", price: 70000 },
+    { name: "예시) 운동치료", price: 15000 },
+    { name: "예시) 작업치료", price: 12000 },
+  ],
+  weights: {
+    schedule: 0, am830O: 2, am830X: 0, missed: 0, extra: 1, d3: 1, tetrax: 1, praise: 5, complaint: -3,
+    incident: { 아차사고: 0, 무해사건: 0, 위해사건: 0, 적신호사건: 0 }, saturday: 1, lunch: 1, consult: 1, experience: 1, attendance: 1,
+  },
+  lunch: { from: "12:30", to: "13:30" },
+  missedReasons: ["컨디션저하", "격리", "치료거부", "검사시술", "회진", "외출", "퇴원준비", "보호자부재", "잊어버림", "노쇼", "지각"],
+  lunchItems: ["Cryo", "IR", "US", "TENS", "EST", "Sim", "Com", "C-T", "L-T", "SO", "SS", "SE", "ESWT", "WP", "TTS", "ICP"],
+  consultTopics: ["재활/치료상담", "퇴원상담", "보호자교육", "심리지지", "고충상담"],
+  rxGroups: [
+    { name: "운동치료", items: ["NDT", "Mat", "Gait", "FES", "TTS", "Com", "평가"] },
+    { name: "작업치료", items: ["ALD", "DysP", "연FES", "Com", "Comp", "평가"] },
+    { name: "통증물리", items: ["Cryo", "IR", "US", "TENS", "EST", "Sim", "Com", "C-T", "L-T", "SO", "SS", "SE", "ESWT", "WP", "TTS", "ICP"] },
+  ],
+  itemLabels: {},
+  hidden: [],
+  boardHidden: [],
+};
+/** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
+export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
+
+const strList = (v: unknown, d: string[]) => {
+  if (!Array.isArray(v)) return d;
+  const l = [...new Set(v.map(String).map(s => s.trim()).filter(s => s && s !== OTHER))];
+  // 처음에 넣어 둔 「예시)」 목록만 있으면 새 기본 목록으로 바꾼다.
+  return l.length && l.every(s => s.startsWith("예시)")) ? d : l;
+};
+const groups = (v: unknown): RxGroup[] =>
+  Array.isArray(v) ? v.map(g => ({ name: String(g?.name ?? "").trim(), items: strList(g?.items, []) })).filter(g => g.name) : DEFAULT_CONFIG.rxGroups;
+
+export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
+  const c = raw ?? {};
+  return {
+    items: Array.isArray(c.items) ? c.items : DEFAULT_CONFIG.items,
+    fees: Array.isArray(c.fees) ? c.fees : DEFAULT_CONFIG.fees,
+    weights: { ...DEFAULT_CONFIG.weights, ...(c.weights ?? {}), incident: { ...DEFAULT_CONFIG.weights.incident, ...(c.weights?.incident ?? {}) } },
+    lunch: { ...DEFAULT_CONFIG.lunch, ...(c.lunch ?? {}) },
+    missedReasons: strList(c.missedReasons, DEFAULT_CONFIG.missedReasons),
+    lunchItems: strList(c.lunchItems, DEFAULT_CONFIG.lunchItems),
+    consultTopics: strList(c.consultTopics, DEFAULT_CONFIG.consultTopics),
+    rxGroups: groups(c.rxGroups),
+    itemLabels: c.itemLabels && typeof c.itemLabels === "object" ? Object.fromEntries(Object.entries(c.itemLabels).filter(([, v]) => typeof v === "string" && v.trim())) : {},
+    hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
+    boardHidden: Array.isArray(c.boardHidden) ? c.boardHidden.map(Number).filter(n => Number.isInteger(n) && n > 0) : [],
+  };
+}
+
+// --- 보고서 모양 ---------------------------------------------------------------------------
+export type Patient = { name: string; type: PatientType; tx: string[] };
+export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
+export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string };
+/** 추가처방·토요외래 한 줄: 묶음(운동/작업/통증) 안에서 여러 치료항목을 고른다. */
+export type RxRow = { name: string; type: PatientType; bid: boolean; group: string; items: string[]; etc: string };
+export type IncidentRow = { kind: string; type: PatientType; reported: boolean; reason: string };
+export type LunchRow = { name: string; staff: boolean; type: PatientType; items: string[]; etc: string };
+export type ConsultRow = { name: string; type: PatientType; topics: string[]; etc: string; always: boolean };
+export type EndReport = {
+  am830: "O" | "X" | "";
+  missed: MissedRow[];
+  extra: RxRow[];
+  d3: number;
+  tetrax: number;
+  feedback: { name: string; kind: "칭찬" | "불만"; reason: string }[];
+  incidents: IncidentRow[];
+  saturday: RxRow[];
+  lunch: LunchRow[];
+  consults: ConsultRow[];
+  custom: Record<string, string | number | string[]>;
+};
+
+export const emptyEnd = (): EndReport => ({
+  am830: "", missed: [], extra: [], d3: 0, tetrax: 0, feedback: [], incidents: [], saturday: [], lunch: [], consults: [], custom: {},
+});
+export const emptyStart = (): StartReport => ({ interval: 30, halfAm: false, halfPm: false, lunchOn: false, slots: {} });
+export const blankPatient = (): Patient => ({ name: "", type: "", tx: [] });
+export const blankRx = (group = ""): RxRow => ({ name: "", type: "", bid: false, group, items: [], etc: "" });
+
+const ptype = (v: unknown): PatientType => (v === "외래" || v === "입원" ? v : "");
+const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+const str = (v: unknown) => (v == null ? "" : String(v));
+
+/** 예전 모양(칸마다 글자 한 줄)도 새 모양으로 바꾼다. */
+export function normalizeStart(d: unknown): StartReport {
+  const raw = (d ?? {}) as Record<string, unknown>;
+  const slots: Record<string, Patient[]> = {};
+  for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: arr(p?.tx).map(x => (x === "OS" ? "SO" : String(x))) }));
+    else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
+  }
+  return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
+}
+
+export function normalizeEnd(d: Partial<EndReport> | null | undefined): EndReport {
+  const r = (d ?? {}) as Record<string, unknown>;
+  const e = { ...emptyEnd(), ...(d ?? {}), custom: { ...(d?.custom ?? {}) } } as EndReport;
+  e.missed = arr(r.missed).map(x => ({ name: str(x?.name), type: x?.bid ? "입원" : ptype(x?.type), bid: !!x?.bid, reason: str(x?.reason), etc: str(x?.etc) }));
+  // 예전 모양: { name, type, item } / { name, item }
+  const rx = (x: Record<string, unknown>): RxRow => ({
+    name: str(x?.name), type: x?.bid ? "입원" : ptype(x?.type), bid: !!x?.bid, group: str(x?.group),
+    items: Array.isArray(x?.items) ? x.items.map(String) : x?.item ? [str(x.item)] : [], etc: str(x?.etc),
+  });
+  e.extra = arr(r.extra).map(rx);
+  e.saturday = arr(r.saturday).map(rx);
+  e.incidents = arr(r.incidents).map(x => ({ kind: str(x?.kind) || "아차사고", type: ptype(x?.type), reported: !!x?.reported, reason: str(x?.reason) }));
+  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), kind: x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
+  e.lunch = arr(r.lunch).map(x => ({
+    name: str(x?.name), staff: !!x?.staff, type: ptype(x?.type),
+    items: Array.isArray(x?.items) ? x.items.map(String) : x?.item ? [str(x.item)] : [], etc: str(x?.etc),
+  }));
+  e.consults = arr(r.consults).map(x => ({
+    name: str(x?.name), type: ptype(x?.type), topics: arr(x?.topics).map(String), etc: str(x?.etc ?? x?.note), always: !!x?.always,
+  }));
+  return e;
+}
+
+const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const toHm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+export type SlotPart = "am" | "lunch" | "pm";
+/** 08:30~17:30 시간표를 오전·점심·오후로 나눈다. */
+export function makeSlots(interval: number, lunch: { from: string; to: string }) {
+  const out: { time: string; part: SlotPart }[] = [];
+  const lf = toMin(lunch.from), lt = toMin(lunch.to);
+  for (let m = toMin("08:30"); m < toMin("17:30"); m += interval) out.push({ time: toHm(m), part: m < lf ? "am" : m < lt ? "lunch" : "pm" });
+  return out;
+}
+
+/** 반휴로 막힌 칸과 닫힌 점심 칸을 뺀, 실제로 센 환자. */
+export function schedulePatients(s: StartReport, lunch: Config["lunch"]) {
+  const out: (Patient & { time: string })[] = [];
+  for (const slot of makeSlots(s.interval, lunch)) {
+    if ((slot.part === "am" && s.halfAm) || (slot.part === "pm" && s.halfPm) || (slot.part === "lunch" && !s.lunchOn)) continue;
+    for (const p of s.slots[slot.time] ?? []) if (p.name.trim()) out.push({ ...p, time: slot.time });
+  }
+  return out;
+}
+
+export const choiceText = (picked: string[] | string, etc: string) =>
+  (Array.isArray(picked) ? picked : picked ? [picked] : []).map(x => (x === OTHER ? `기타(${etc.trim()})` : x)).join(", ");
+
+const filled = <T extends { name: string }>(rows: T[]) => rows.filter(r => r.name.trim());
+/** BID(하루 두 번)는 두 명으로 센다. */
+const heads = (rows: { name: string; bid?: boolean }[]) => filled(rows).reduce((n, r) => n + (r.bid ? 2 : 1), 0);
+
+/** 보고 항목 1~12. 현황판의 행, 통계의 항목. */
+export const ITEM_KEYS = [
+  "schedule", "am830", "missed", "extra", "d3", "tetrax", "praise", "complaint", "incident", "saturday", "lunch", "consult", "experience", "attendance",
+] as const;
+export type ItemKey = (typeof ITEM_KEYS)[number];
+export const ITEM_LABEL: Record<ItemKey, string> = {
+  schedule: "시간별 환자 스케줄", am830: "08:30 환자 치료", missed: "미실시 환자", extra: "추가처방", d3: "업무자동화 (3D)",
+  tetrax: "업무자동화 (TETRAX)", praise: "칭찬", complaint: "불만", incident: "환자사건", saturday: "토요외래",
+  lunch: "점심시간 치료", consult: "환자상담", experience: "환자경험 설명", attendance: "근태확인",
+};
+export const ITEM_NO: Record<ItemKey, string> = {
+  schedule: "1", am830: "2", missed: "3", extra: "4", d3: "5", tetrax: "5", praise: "6", complaint: "6",
+  incident: "7", saturday: "8", lunch: "9", consult: "10", experience: "10", attendance: "11",
+};
+export const ITEM_UNIT: Record<ItemKey, string> = {
+  schedule: "명", am830: "회", missed: "명", extra: "명", d3: "건", tetrax: "건", praise: "건", complaint: "건",
+  incident: "건", saturday: "명", lunch: "명", consult: "건", experience: "명", attendance: "점",
+};
+
+export type DayInput = { start?: StartReport | null; end?: EndReport | null; attendance?: number | null };
+export type Metrics = Record<string, number>;
+
+/** 하루 한 사람의 항목별 수치(건수). 추가 항목은 custom:<id>. */
+export function metrics(day: DayInput, cfg: Config): Metrics {
+  const e = day.end ? normalizeEnd(day.end) : null;
+  const m: Metrics = {
+    schedule: day.start ? schedulePatients(normalizeStart(day.start), cfg.lunch).length : 0,
+    am830: e?.am830 === "O" ? 1 : 0,
+    missed: e ? heads(e.missed) : 0,
+    extra: e ? heads(e.extra) : 0,
+    d3: e ? Number(e.d3) || 0 : 0,
+    tetrax: e ? Number(e.tetrax) || 0 : 0,
+    praise: e ? e.feedback.filter(f => f.kind === "칭찬" && (f.name || f.reason)).length : 0,
+    complaint: e ? e.feedback.filter(f => f.kind === "불만" && (f.name || f.reason)).length : 0,
+    incident: e ? e.incidents.filter(i => i.kind).length : 0,
+    saturday: e ? filled(e.saturday).length : 0,
+    lunch: e ? filled(e.lunch).length : 0,
+    consult: e ? filled(e.consults).length : 0,
+    experience: e ? filled(e.consults).filter(c => c.always).length : 0,
+    attendance: Number(day.attendance) || 0,
+  };
+  for (const it of cfg.items) {
+    const v = e?.custom[it.id];
+    m[`custom:${it.id}`] = it.type === "ox" ? (v === "O" ? 1 : 0) : it.type === "number" ? Number(v) || 0 : Array.isArray(v) ? v.filter(x => x.trim()).length : 0;
+  }
+  return m;
+}
+
+export function score(day: DayInput, cfg: Config) {
+  const m = metrics(day, cfg), w = cfg.weights, e = day.end ? normalizeEnd(day.end) : null;
+  let s = m.schedule * w.schedule + m.missed * w.missed + m.extra * w.extra + m.d3 * w.d3 + m.tetrax * w.tetrax
+    + m.praise * w.praise + m.complaint * w.complaint + m.saturday * w.saturday + m.lunch * w.lunch + m.consult * w.consult
+    + m.experience * w.experience + m.attendance * w.attendance;
+  if (e?.am830 === "O") s += w.am830O;
+  if (e?.am830 === "X") s += w.am830X;
+  for (const i of e?.incidents ?? []) s += w.incident[i.kind] ?? 0;
+  for (const it of cfg.items) s += (m[`custom:${it.id}`] ?? 0) * it.weight;
+  return Math.round(s * 10) / 10;
+}
+
+/** 추가처방·토요외래·점심치료의 치료항목을 단가로 환산한 금액. */
+export function fee(day: DayInput, cfg: Config) {
+  if (!day.end) return 0;
+  const e = normalizeEnd(day.end);
+  const price = new Map(cfg.fees.map(f => [f.name.trim(), f.price]));
+  let sum = 0;
+  for (const r of [...e.extra, ...e.saturday]) if (r.name.trim())
+    for (const it of r.items) sum += (price.get(it === OTHER ? r.etc.trim() : it.trim()) ?? 0) * (r.bid ? 2 : 1);
+  for (const r of e.lunch) if (r.name.trim()) for (const it of r.items) sum += price.get(it === OTHER ? r.etc.trim() : it.trim()) ?? 0;
+  return sum;
+}
+
+export const hasSevere = (end: EndReport | null | undefined) => !!end?.incidents?.some(i => SEVERE_INCIDENTS.includes(i.kind));
+
+export type Period = "day" | "week" | "month" | "quarter" | "custom";
+export const PERIODS: [Period, string][] = [["day", "일별"], ["week", "주별"], ["month", "월별"], ["quarter", "분기"], ["custom", "기간 지정"]];
+export function periodRange(period: Period, base: string, from: string, to: string): [string, string] {
+  if (period === "day") return [base, base];
+  if (period === "week") {
+    const dow = new Date(`${base}T00:00:00Z`).getUTCDay();
+    const mon = addDays(base, -((dow + 6) % 7));
+    return [mon, addDays(mon, 6)];
+  }
+  if (period === "month" || period === "quarter") {
+    const y = Number(base.slice(0, 4)), mo = Number(base.slice(5, 7));
+    const startM = period === "month" ? mo : Math.floor((mo - 1) / 3) * 3 + 1, len = period === "month" ? 1 : 3;
+    const first = `${y}-${String(startM).padStart(2, "0")}-01`;
+    const next = new Date(Date.UTC(y, startM - 1 + len, 1)).toISOString().slice(0, 10);
+    return [first, addDays(next, -1)];
+  }
+  return from <= to ? [from, to] : [to, from];
+}
+/** 기간 단위로 한 칸 앞뒤로 옮긴 기준 날짜. */
+export function shiftBase(period: Period, base: string, dir: 1 | -1) {
+  if (period === "day") return addDays(base, dir);
+  if (period === "week") return addDays(base, dir * 7);
+  const n = period === "month" ? 1 : 3;
+  const t = new Date(`${base.slice(0, 7)}-01T00:00:00Z`); t.setUTCMonth(t.getUTCMonth() + dir * n);
+  return t.toISOString().slice(0, 10);
+}
+export const datesBetween = (from: string, to: string) => { const out: string[] = []; for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) out.push(d); return out; };
+
+// --- 날짜·숫자 -----------------------------------------------------------------------------
+export const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+export const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+export const addDays = (d: string, n: number) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+export const dateKo = (d: string) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  return `${t.getUTCFullYear()}년 ${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 (${WEEKDAYS[t.getUTCDay()]})`;
+};
+export const num = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
+export const won = (n: number) => `${Math.round(n).toLocaleString("ko-KR")}원`;
+export const timeKo = (iso: string) => {
+  const t = new Date(iso);
+  return t.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
+};
+
+/** 팀장이 바꾼 이름이 있으면 그 이름. */
+export const itemLabel = (cfg: Config, key: string) => cfg.itemLabels[key] || (ITEM_LABEL as Record<string, string>)[key] || cfg.items.find(i => `custom:${i.id}` === key)?.label || key;
+export const isHidden = (cfg: Config, key: string) => cfg.hidden.includes(key);
+export const isSaturday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay() === 6;

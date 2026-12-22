@@ -105,7 +105,7 @@ export async function purgeAfter(db: D1Database, anchorIso: string | undefined, 
 }
 
 /** 같은 IP 가 window 초 안에 limit 번 넘게 쓰면 막는다. 테이블 rate_limit 이 schema.sql 에 있어야 한다. */
-export async function rateLimited(c: Context<{ Bindings: Bindings }>, bucket: string, limit: number, windowSec: number) {
+export async function rateLimited(c: { req: Context["req"]; env: Bindings }, bucket: string, limit: number, windowSec: number) {
   const ip = c.req.header("cf-connecting-ip") ?? "local";
   const key = `${bucket}:${await sha256(ip)}`;
   const now = Math.floor(Date.now() / 1000);

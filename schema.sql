@@ -5,21 +5,74 @@ CREATE TABLE IF NOT EXISTS rate_limit (
   window_start INTEGER NOT NULL
 );
 
--- 소유자가 /admin 에서 바꾸는 값(src/content.ts 의 settings). value 는 JSON. 없으면 content.ts 의 기본값.
-CREATE TABLE IF NOT EXISTS settings (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL,
-  updated_at TEXT
+-- 팀원. role: leader(팀장) / member. part: 운동치료실·통증물리실·작업치료실·관리
+CREATE TABLE IF NOT EXISTS members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  part TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  pin_hash TEXT NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- _base 의 /admin 견본이 쓰는 문의 표. 새 템플릿은 자기 표로 바꾸거나 지운다(아직 배포 전일 때만).
-CREATE TABLE IF NOT EXISTS inquiry (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  code TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  contact TEXT NOT NULL,
-  message TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'new',
-  assignee TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  member_id INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
 );
+
+-- 일일 보고. kind: start(업무 시작 전) / end(업무 마감). data 는 JSON.
+CREATE TABLE IF NOT EXISTS reports (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL,
+  submitted_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (work_date, member_id, kind)
+);
+CREATE INDEX IF NOT EXISTS reports_member ON reports (member_id, work_date);
+
+-- 팀장이 넣는 근태 점수
+CREATE TABLE IF NOT EXISTS attendance (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  score REAL NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (work_date, member_id)
+);
+
+-- 팀장 권한 위임. end_date 가 비면 영구 위임.
+CREATE TABLE IF NOT EXISTS delegations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  revoked_at TEXT
+);
+
+-- 관리자 설정(추가 보고 항목, 치료항목 수가, 평가 점수). value 는 JSON.
+CREATE TABLE IF NOT EXISTS app_config (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- 팀장 지시사항. 현황판에서 보내고, 받은 사람이 시작 전 보고 화면에서 회신한다.
+CREATE TABLE IF NOT EXISTS instructions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  sent_by TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL,
+  reply TEXT NOT NULL DEFAULT '',
+  reply_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS instructions_day ON instructions (work_date, member_id);

@@ -1,0 +1,363 @@
+import { useCallback, useEffect, useState } from "react";
+import NumField from "../../components/NumField";
+import { inputCls } from "../../components/fields";
+import { type Config, type CustomItem, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { api } from "../../lib/api";
+import { useSession } from "../../lib/session";
+
+type Delegation = { id: number; member_id: number; name: string; start_date: string; end_date: string | null; created_at: string; revoked_at: string | null };
+const card = "rounded-lg bg-white p-5 shadow-[0_0_0_1px_#DCE5EA] sm:p-6";
+const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px] hover:border-[#0E6B78]";
+const primary = "rounded-md bg-[#0E6B78] px-5 py-2.5 font-semibold text-white disabled:opacity-50";
+
+export default function Settings() {
+  const { today, setConfig: setSessionConfig } = useSession();
+  const [members, setMembers] = useState<Member[]>([]);
+  const [dels, setDels] = useState<Delegation[]>([]);
+  const [cfg, setCfg] = useState<Config | null>(null);
+  const [cfgDirty, setCfgDirty] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const [newMember, setNewMember] = useState({ name: "", part: PARTS[0] as string });
+  const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
+  const [viewers, setViewers] = useState<number[]>([]);
+
+  const load = useCallback(async () => {
+    const [r, d] = await Promise.all([
+      api<{ members: Member[]; config: Config }>(`/api/admin/range?from=${today}&to=${today}`),
+      api<{ delegations: Delegation[] }>("/api/admin/delegations"),
+      api<{ viewers: number[] }>("/api/admin/viewers").then(v => setViewers(v.viewers)),
+    ]);
+    setMembers(r.members); setDels(d.delegations);
+    setCfg(c => c ?? mergeConfig(r.config));
+  }, [today]);
+  useEffect(() => { load().catch(e => setMsg({ error: e.message })); }, [load]);
+
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setMsg({});
+    try { await fn(); setMsg({ ok }); await load(); } catch (e) { setMsg({ error: (e as Error).message }); }
+  };
+  const patchCfg = (c: Config) => { setCfg(c); setCfgDirty(true); };
+  const saveCfg = () => run(async () => {
+    const r = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: cfg } });
+    setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false);
+  }, "설정을 저장했어요");
+
+  if (!cfg) return <main className="p-8 text-[#5B7180]">불러오는 중…</main>;
+  const w = cfg.weights;
+  const setW = (k: keyof Weights, v: number) => patchCfg({ ...cfg, weights: { ...w, [k]: v } });
+  const staff = members.filter(m => m.role !== "leader");
+  const active = (d: Delegation) => !d.revoked_at && d.start_date <= today && (!d.end_date || d.end_date >= today);
+
+  const toggleHidden = (k: string) => patchCfg({ ...cfg, hidden: cfg.hidden.includes(k) ? cfg.hidden.filter(x => x !== k) : [...cfg.hidden, k] });
+  const hideBtn = (h: boolean) => `rounded-md border px-3 py-1 text-sm ${h ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`;
+  const numInput = (value: number, onChange: (n: number) => void, label: string, step = 0.1) => <NumField value={value} onChange={onChange} label={label} step={step} />;
+
+  return (
+    <main className="mx-auto grid max-w-5xl gap-5 px-4 py-6 pb-28 sm:px-6">
+      <div>
+        <h1 className="text-[26px] font-bold tracking-[-0.02em]">관리자 설정</h1>
+        <p className="mt-1 text-[15px] text-[#5B7180]">팀원, 보고 항목, 수가, 점수 기준을 정해요. 팀장만 바꿀 수 있어요.</p>
+      </div>
+      {msg.error && <p role="alert" className="rounded-md bg-[#FDECEA] px-4 py-3 text-[#A42A22]">{msg.error}</p>}
+      {msg.ok && <p className="rounded-md bg-[#E4F4EC] px-4 py-3 text-[#0B6B4F]">{msg.ok}</p>}
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">팀원 관리</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">비밀번호를 초기화하면 0000으로 돌아가고, 다음 로그인 때 새 번호를 정하게 돼요.</p>
+        <div className="mt-4 grid gap-2">
+          {members.map(m => (
+            <MemberRow key={`${m.id}-${m.name}-${m.part}-${m.active}`} m={m}
+              onSave={(name, part) => run(() => api(`/api/admin/members/${m.id}`, { method: "PATCH", json: { name, part } }), `${name}님 정보를 바꿨어요`)}
+              onToggle={() => {
+                if (m.active && !confirm(`${m.name}님을 명단에서 뺄까요? 지난 보고는 그대로 남아요.`)) return;
+                run(() => api(`/api/admin/members/${m.id}`, { method: "PATCH", json: { active: !m.active } }), m.active ? `${m.name}님을 명단에서 뺐어요` : `${m.name}님을 다시 넣었어요`);
+              }}
+              onReset={() => confirm(`${m.name}님 비밀번호를 0000으로 초기화할까요?`) && run(() => api(`/api/admin/members/${m.id}/reset-pin`, { method: "POST" }), `${m.name}님 비밀번호를 0000으로 초기화했어요`)} />
+          ))}
+        </div>
+        <form className="mt-4 flex flex-wrap gap-2 border-t border-[#E6ECF0] pt-4" onSubmit={e => {
+          e.preventDefault();
+          run(() => api("/api/admin/members", { method: "POST", json: newMember }), `${newMember.name}님을 추가했어요`).then(() => setNewMember({ ...newMember, name: "" }));
+        }}>
+          <input aria-label="새 팀원 이름" placeholder="새 팀원 이름" value={newMember.name} onChange={e => setNewMember({ ...newMember, name: e.target.value })} className={`${inputCls} w-40`} />
+          <select aria-label="새 팀원 파트" value={newMember.part} onChange={e => setNewMember({ ...newMember, part: e.target.value })} className={`${inputCls} w-36`}>
+            {PARTS.map(p => <option key={p}>{p}</option>)}
+          </select>
+          <button disabled={!newMember.name.trim()} className={primary}>팀원 추가</button>
+        </form>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">팀장 권한 위임</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">위임받은 사람은 그 기간에만 현황판·통계·엑셀을 쓸 수 있어요. 설정은 팀장만 바꿔요.</p>
+        <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={e => {
+          e.preventDefault();
+          run(() => api("/api/admin/delegations", { method: "POST", json: { memberId: newDel.memberId, start: newDel.start, end: newDel.permanent ? null : newDel.end } }), "권한을 위임했어요");
+        }}>
+          <label className="grid gap-1 text-sm font-medium">위임할 사람
+            <select value={newDel.memberId} onChange={e => setNewDel({ ...newDel, memberId: Number(e.target.value) })} className={`${inputCls} w-44`}>
+              <option value={0}>고르기</option>
+              {staff.filter(m => m.active).map(m => <option key={m.id} value={m.id}>{m.name} ({m.part})</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm font-medium">시작일<input type="date" value={newDel.start} onChange={e => setNewDel({ ...newDel, start: e.target.value })} className={inputCls} /></label>
+          {!newDel.permanent && <label className="grid gap-1 text-sm font-medium">종료일<input type="date" value={newDel.end} min={newDel.start} onChange={e => setNewDel({ ...newDel, end: e.target.value })} className={inputCls} /></label>}
+          <label className="flex items-center gap-2 py-2.5 text-[15px]"><input type="checkbox" checked={newDel.permanent} onChange={e => setNewDel({ ...newDel, permanent: e.target.checked })} className="h-4 w-4 accent-[#0E6B78]" />영구 위임</label>
+          <button disabled={!newDel.memberId} className={primary}>위임하기</button>
+        </form>
+        {dels.length > 0 && (
+          <table className="mt-5 w-full text-[15px]">
+            <thead className="text-left text-sm text-[#5B7180]"><tr><th className="py-2 font-medium">이름</th><th className="font-medium">기간</th><th className="font-medium">상태</th><th /></tr></thead>
+            <tbody>
+              {dels.map(d => (
+                <tr key={d.id} className="border-t border-[#E6ECF0]">
+                  <td className="py-2.5 font-medium">{d.name}</td>
+                  <td>{dateKo(d.start_date)} ~ {d.end_date ? dateKo(d.end_date) : "영구"}</td>
+                  <td>{d.revoked_at ? <span className="text-[#7C93A2]">회수함</span> : active(d) ? <span className="font-semibold text-[#0B6B4F]">위임 중</span> : d.start_date > today ? "예정" : <span className="text-[#7C93A2]">끝남</span>}</td>
+                  <td className="text-right">{!d.revoked_at && (!d.end_date || d.end_date >= today) && <button className={btn} onClick={() => run(() => api(`/api/admin/delegations/${d.id}`, { method: "DELETE" }), `${d.name}님의 위임을 회수했어요`)}>회수</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">현황판 보기 권한</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 팀원은 현황판과 통계를 볼 수만 있어요. 고치기·엑셀·설정은 할 수 없어요. 누르면 바로 저장돼요.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {staff.filter(m => m.active).map(m => {
+            const on = viewers.includes(m.id);
+            return (
+              <label key={m.id} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-[15px] ${on ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : "border-[#C9D6DE] bg-white"}`}>
+                <input type="checkbox" checked={on} className="h-4 w-4 accent-[#0E6B78]" onChange={() => {
+                  const next = on ? viewers.filter(x => x !== m.id) : [...viewers, m.id];
+                  setViewers(next);
+                  run(() => api("/api/admin/viewers", { method: "PUT", json: { viewers: next } }), on ? `${m.name}님의 현황판 보기 권한을 뺐어요` : `${m.name}님이 현황판을 볼 수 있어요`);
+                }} />
+                <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[m.part] }} />{m.name}
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">현황판에서 보이기</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {members.filter(m => m.active).map(m => {
+            const on = !cfg.boardHidden.includes(m.id);
+            return (
+              <label key={m.id} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-[15px] ${on ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : "border-[#C9D6DE] bg-white text-[#7C93A2]"}`}>
+                <input type="checkbox" checked={on} className="h-4 w-4 accent-[#0E6B78]"
+                  onChange={() => patchCfg({ ...cfg, boardHidden: on ? [...cfg.boardHidden, m.id] : cfg.boardHidden.filter(x => x !== m.id) })} />
+                <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[m.part] }} />{m.name}
+              </label>
+            );
+          })}
+        </div>
+        <div className="mt-3 flex gap-2 text-[14px]">
+          <button type="button" className={btn} onClick={() => patchCfg({ ...cfg, boardHidden: [] })}>모두 보이기</button>
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">마감 보고 선택 목록</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">팀원이 마감 보고에서 네모 칸으로 고르는 목록이에요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요. 끝에 「기타」 칸은 늘 붙어서 직접 적을 수 있어요.</p>
+        <div className="mt-4 grid gap-4">
+          {([["missedReasons", "3. 미실시 사유"], ["lunchItems", "9. 점심시간 치료항목"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
+            <ChipList key={k} label={l} items={cfg[k]} onChange={list => patchCfg({ ...cfg, [k]: list })} />
+          ))}
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">추가처방·토요외래 치료항목</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">팀원이 치료 구분(운동치료·작업치료·통증물리)을 누르고 그 안의 항목을 골라요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요.</p>
+        <div className="mt-4 grid gap-4">
+          {cfg.rxGroups.map((g, i) => {
+            const put = (p: Partial<RxGroup>) => patchCfg({ ...cfg, rxGroups: cfg.rxGroups.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+            return (
+              <div key={i} className="grid gap-2 border-t border-[#EEF2F4] pt-3 first:border-t-0 first:pt-0">
+                <div className="flex items-center gap-2">
+                  <input aria-label="치료 구분 이름" value={g.name} onChange={e => put({ name: e.target.value })} className={`${inputCls} w-44 font-semibold`} />
+                  <button type="button" className="text-sm text-[#A42A22]" onClick={() => confirm(`「${g.name}」 구분을 통째로 지울까요?`) && patchCfg({ ...cfg, rxGroups: cfg.rxGroups.filter((_, j) => j !== i) })}>구분 삭제</button>
+                </div>
+                <ChipList label={`${g.name} 치료항목`} hideLabel items={g.items} onChange={items => put({ items })} />
+              </div>
+            );
+          })}
+          <button type="button" className={`${btn} justify-self-start border-dashed`} onClick={() => patchCfg({ ...cfg, rxGroups: [...cfg.rxGroups, { name: "새 구분", items: [] }] })}>+ 치료 구분 추가</button>
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">치료항목 수가</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">추가처방·토요외래·점심치료에서 고르는 항목이에요. 보고에 적힌 항목 이름이 같으면 단가로 환산돼요. 지금 값은 예시라 실제 항목과 단가로 바꿔 주세요.</p>
+        <div className="mt-4 grid gap-2">
+          {cfg.fees.map((f, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <input aria-label="치료항목 이름" value={f.name} onChange={e => patchCfg({ ...cfg, fees: cfg.fees.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} className={`${inputCls} w-56`} />
+              {numInput(f.price, n => patchCfg({ ...cfg, fees: cfg.fees.map((x, j) => (j === i ? { ...x, price: n } : x)) }), "단가", 100)}
+              <span className="text-sm text-[#5B7180]">원</span>
+              <button type="button" className="text-sm text-[#A42A22]" onClick={() => patchCfg({ ...cfg, fees: cfg.fees.filter((_, j) => j !== i) })}>삭제</button>
+            </div>
+          ))}
+          <button type="button" className={`${btn} justify-self-start border-dashed`} onClick={() => patchCfg({ ...cfg, fees: [...cfg.fees, { name: "", price: 0 }] })}>+ 치료항목 추가</button>
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">항목별 평가 점수</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요.</p>
+        <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
+          {([
+            ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
+            ["extra", "4. 추가처방 명당 (BID 2명)"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
+            ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],
+          ] as [keyof Weights, string][]).map(([k, l]) => (
+            <label key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">{l}{numInput(w[k] as number, n => setW(k, n), l)}</label>
+          ))}
+          {INCIDENT_KINDS.map(k => (
+            <label key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">7. {k} 건당
+              {numInput(w.incident[k] ?? 0, n => patchCfg({ ...cfg, weights: { ...w, incident: { ...w.incident, [k]: n } } }), k)}
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">일일 업무보고 항목</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">이름을 고치면 보고 화면·현황판·통계에 그 이름으로 나와요. 감춘 항목은 팀원 보고와 현황판에서 빠지고, 지난 기록은 그대로 남아요. 기본 항목은 지울 수 없어 감추기로 빼요.</p>
+        <div className="mt-4 grid gap-1.5">
+          {ITEM_KEYS.filter(k => k !== "schedule" && k !== "attendance").map(k => {
+            const hidden = cfg.hidden.includes(k);
+            return (
+              <div key={k} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
+                <span className="w-6 text-right text-sm text-[#7C93A2]">{ITEM_NO[k]}</span>
+                <input aria-label={`${ITEM_LABEL[k]} 이름`} value={cfg.itemLabels[k] ?? ITEM_LABEL[k]}
+                  onChange={e => { const v = e.target.value; const l = { ...cfg.itemLabels }; if (!v.trim() || v === ITEM_LABEL[k]) delete l[k]; else l[k] = v; patchCfg({ ...cfg, itemLabels: l }); }}
+                  className={`${inputCls} w-56 py-1.5`} />
+                {cfg.itemLabels[k] && <span className="text-[13px] text-[#7C93A2]">원래 이름: {ITEM_LABEL[k]}</span>}
+                <button type="button" onClick={() => toggleHidden(k)} className={`ml-auto ${hideBtn(hidden)}`}>{hidden ? "다시 보이기" : "감추기"}</button>
+              </div>
+            );
+          })}
+          <p className="mt-3 border-t border-[#EEF2F4] pt-3 text-[15px] font-semibold">추가한 항목</p>
+          {cfg.items.map((it, i) => {
+            const put = (p: Partial<CustomItem>) => patchCfg({ ...cfg, items: cfg.items.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+            const key = `custom:${it.id}`, hidden = cfg.hidden.includes(key);
+            return (
+              <div key={it.id} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
+                <input aria-label="항목 이름" value={it.label} onChange={e => put({ label: e.target.value })} className={`${inputCls} w-56 py-1.5`} />
+                <select aria-label="입력 방식" value={it.type} onChange={e => put({ type: e.target.value as CustomItem["type"] })} className={`${inputCls} w-36 py-1.5`}>
+                  <option value="ox">O/X</option><option value="number">숫자</option><option value="list">텍스트 목록</option>
+                </select>
+                <span className="text-sm text-[#5B7180]">점수</span>{numInput(it.weight, n => put({ weight: n }), "항목 점수")}
+                <button type="button" onClick={() => toggleHidden(key)} className={`ml-auto ${hideBtn(hidden)}`}>{hidden ? "다시 보이기" : "감추기"}</button>
+                <button type="button" className="rounded-md border border-[#E3C3C0] px-3 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]"
+                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 이 항목에 적힌 지난 내용도 현황판에서 안 보여요.`) && patchCfg({ ...cfg, items: cfg.items.filter((_, j) => j !== i), hidden: cfg.hidden.filter(h => h !== key) })}>삭제</button>
+              </div>
+            );
+          })}
+          {!cfg.items.length && <p className="text-sm text-[#7C93A2]">아직 추가한 항목이 없어요.</p>}
+          <button type="button" className={`${btn} mt-1 justify-self-start border-dashed`}
+            onClick={() => patchCfg({ ...cfg, items: [...cfg.items, { id: crypto.randomUUID().slice(0, 8), label: "새 항목", type: "number", weight: 0 }] })}>+ 보고 항목 추가</button>
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">점심시간</h2>
+        <div className="mt-3 flex items-center gap-2">
+          <input type="time" aria-label="점심 시작" value={cfg.lunch.from} onChange={e => patchCfg({ ...cfg, lunch: { ...cfg.lunch, from: e.target.value } })} className={`${inputCls} w-32`} />~
+          <input type="time" aria-label="점심 끝" value={cfg.lunch.to} onChange={e => patchCfg({ ...cfg, lunch: { ...cfg.lunch, to: e.target.value } })} className={`${inputCls} w-32`} />
+          <span className="text-sm text-[#5B7180]">스케줄 시간표에서 이 시간은 비워 둬요</span>
+        </div>
+      </section>
+
+      {cfgDirty && (
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
+          <div className="mx-auto flex max-w-5xl items-center gap-3 px-6 py-3">
+            <span className="text-[15px] text-[#A86A00]">목록·수가·점수·항목 설정을 바꿨어요. 저장해야 반영돼요.</span>
+            <button onClick={saveCfg} className={`${primary} ml-auto`}>설정 저장</button>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function MemberRow({ m, onSave, onToggle, onReset }: { m: Member; onSave: (name: string, part: string) => void; onToggle: () => void; onReset: () => void }) {
+  const [name, setName] = useState(m.name);
+  const [part, setPart] = useState<string>(m.part);
+  const changed = name.trim() !== m.name || part !== m.part;
+  const leader = m.role === "leader";
+  return (
+    <div className={`flex flex-wrap items-center gap-2 ${m.active ? "" : "opacity-55"}`}>
+      <span className="h-2.5 w-2.5 rounded-full" style={{ background: PART_COLOR[part] }} />
+      <input aria-label="이름" value={name} onChange={e => setName(e.target.value)} className={`${inputCls} w-36`} />
+      {leader ? <span className="w-36 px-3 text-[15px] text-[#5B7180]">팀장</span> : (
+        <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={`${inputCls} w-36`}>{PARTS.map(p => <option key={p}>{p}</option>)}</select>
+      )}
+      {changed && <button className={primary} onClick={() => onSave(name.trim(), part)}>저장</button>}
+      <button className={btn} onClick={onReset}>비밀번호 초기화</button>
+      {!leader && <button className={btn} onClick={onToggle}>{m.active ? "명단에서 빼기" : "다시 넣기"}</button>}
+      {!m.active && <span className="text-sm text-[#7C93A2]">빠진 팀원</span>}
+    </div>
+  );
+}
+
+function ChipList({ label, items, onChange, hideLabel }: { label: string; items: string[]; onChange: (v: string[]) => void; hideLabel?: boolean }) {
+  const [add, setAdd] = useState("");
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [edit, setEdit] = useState<{ i: number; text: string } | null>(null);
+  const push = () => {
+    const t = add.trim();
+    if (!t || t === "기타" || items.includes(t)) { setAdd(""); return; }
+    onChange([...items, t]); setAdd("");
+  };
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= items.length) return;
+    const l = [...items]; const [x] = l.splice(from, 1); l.splice(to, 0, x); onChange(l);
+  };
+  const rename = () => {
+    if (!edit) return;
+    const t = edit.text.trim();
+    if (t && t !== "기타" && !items.some((x, j) => x === t && j !== edit.i)) onChange(items.map((x, j) => (j === edit.i ? t : x)));
+    setEdit(null);
+  };
+  return (
+    <div className={hideLabel ? "" : "border-t border-[#EEF2F4] pt-3 first:border-t-0 first:pt-0"}>
+      {!hideLabel && <p className="mb-2 text-[15px] font-semibold">{label}</p>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {items.map((it, i) => edit?.i === i ? (
+          <input key={`edit-${i}`} autoFocus aria-label={`${it} 이름 고치기`} value={edit.text} onChange={e => setEdit({ i, text: e.target.value })} onBlur={rename}
+            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); rename(); } if (e.key === "Escape") setEdit(null); }}
+            className={`${inputCls} w-36 py-0.5 text-[14px]`} />
+        ) : (
+          <span key={`${it}-${i}`} draggable title="끌어서 순서 바꾸기 · 두 번 눌러 이름 고치기"
+            onDragStart={e => { setDrag(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }}
+            onDragOver={e => { e.preventDefault(); if (over !== i) setOver(i); }}
+            onDragLeave={() => setOver(o => (o === i ? null : o))}
+            onDrop={e => { e.preventDefault(); if (drag != null) move(drag, i); setDrag(null); setOver(null); }}
+            onDragEnd={() => { setDrag(null); setOver(null); }}
+            onDoubleClick={() => setEdit({ i, text: it })}
+            className={`inline-flex cursor-grab select-none items-center gap-1 rounded-full border py-0.5 pl-1.5 pr-1 text-[14px] active:cursor-grabbing ${drag === i ? "opacity-40" : ""} ${over === i && drag !== i ? "border-[#0E6B78] bg-[#E3F0F2] ring-2 ring-[#0E6B78]/30" : "border-[#C9D6DE] bg-[#F5F8FA]"}`}>
+            <span aria-hidden className="text-[11px] leading-none text-[#9AACB8]">⋮⋮</span>
+            {it}
+            <button type="button" aria-label={`${it} 앞으로`} onClick={() => move(i, i - 1)} className="sr-only focus:not-sr-only">◀</button>
+            <button type="button" aria-label={`${it} 뒤로`} onClick={() => move(i, i + 1)} className="sr-only focus:not-sr-only">▶</button>
+            <button type="button" aria-label={`${it} 빼기`} onClick={() => onChange(items.filter((_, j) => j !== i))} className="grid h-5 w-5 place-items-center rounded-full text-[#A42A22] hover:bg-[#FDECEA]">×</button>
+          </span>
+        ))}
+        <span className="rounded-full border border-dashed border-[#C9D6DE] px-3 py-0.5 text-[14px] text-[#7C93A2]">기타 (직접 입력)</span>
+        <input aria-label={`${label} 새 항목`} placeholder="새 항목 적고 Enter" value={add} onChange={e => setAdd(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); push(); } }}
+          className={`${inputCls} w-44 py-1 text-[14px]`} />
+        <button type="button" onClick={push} disabled={!add.trim()} className="rounded-md border border-[#8FB0BC] px-2.5 py-1 text-[14px] text-[#0B5862] disabled:opacity-40">추가</button>
+      </div>
+    </div>
+  );
+}

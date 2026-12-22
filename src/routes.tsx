@@ -1,19 +1,44 @@
-import type { RouteObject } from "react-router";
+import { lazy, Suspense, type ReactNode } from "react";
+import { Navigate, type RouteObject } from "react-router";
 import App from "./App";
-import Admin from "./pages/Admin";
+import Account from "./pages/Account";
+import History from "./pages/History";
 import Home from "./pages/Home";
+import Report from "./pages/Report";
+import Dashboard from "./pages/admin/Dashboard";
+
+const Stats = lazy(() => import("./pages/admin/Stats"));
+const Excel = lazy(() => import("./pages/admin/Excel"));
+const Settings = lazy(() => import("./pages/admin/Settings"));
+const AnalysisLayout = lazy(() => import("./pages/analysis/Layout"));
+const Team = lazy(() => import("./pages/analysis/Team"));
+const Part = lazy(() => import("./pages/analysis/Part"));
+const Person = lazy(() => import("./pages/analysis/Person"));
+const wait = (el: ReactNode) => <Suspense fallback={<p className="p-8 text-[#5B7180]">불러오는 중…</p>}>{el}</Suspense>;
 
 // Every page of the app is listed here, and only here. main.tsx builds the router from this
 // array and exposes it as window.__baze.routes so the BAZE preview can list the pages.
-// App (src/App.tsx) is the shell around every page; it renders the current page in <Outlet />.
-// A page only the owner opens carries handle: { owner: true }: the preview's page list groups it
-// apart from the visitor pages. The owner layer is in src/owner/ (src/owner/OWNER.md).
 export const routes: RouteObject[] = [
   {
     element: <App />,
     children: [
-      { path: "/admin", element: <Admin />, handle: { owner: true } },
-      { path: "*", element: <Home /> },
+      { path: "/", element: <Home /> },
+      { path: "/report", element: <Report /> },
+      { path: "/history", element: <History /> },
+      { path: "/account", element: <Account /> },
+      { path: "/admin", element: <Dashboard />, handle: { owner: true } },
+      { path: "/admin/stats", element: wait(<Stats />), handle: { owner: true } },
+      {
+        path: "/admin/analysis", element: wait(<AnalysisLayout />), handle: { owner: true },
+        children: [
+          { index: true, element: wait(<Team />) },
+          { path: "part", element: wait(<Part />) },
+          { path: "person", element: wait(<Person />) },
+        ],
+      },
+      { path: "/admin/excel", element: wait(<Excel />), handle: { owner: true } },
+      { path: "/admin/settings", element: wait(<Settings />), handle: { owner: true } },
+      { path: "*", element: <Navigate to="/" replace /> },
     ],
   },
 ];

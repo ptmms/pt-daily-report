@@ -9,11 +9,13 @@
     "check": "node ../_tools/check.mjs ."
   },
   "dependencies": {
+    "chart.js": "^4.6.3",
     "hono": "^4.10.2",
     "lucide-react": "^0.545.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router": "^7.9.4"
+    "react-router": "^7.9.4",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",
