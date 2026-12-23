@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, fee, makeSlots, metrics, normalizeStart, num, periodRange, score, shiftBase, won } from "../domain";
+import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, won } from "../domain";
 import { breakdown } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -36,7 +36,10 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
     const dw = new Date(`${d}T00:00:00Z`).getUTCDay();
     for (const mem of members) {
       const day = idx.get(d, mem.id);
-      if (!hasData(day)) continue;
+      const add = (k: string, v: number) => { if (v) a.points[k] = (a.points[k] ?? 0) + v; };
+      for (const [k, v] of Object.entries(dutyPoints(day, cfg))) add(k, v);
+      // 보고가 없는 날은 미제출 점수만 더하고, 보고한 날 수에는 넣지 않는다.
+      if (!hasData(day)) { a.score += score(day, cfg); continue; }
       const b = baseCounts(day, cfg), m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg);
       addBase(a.b, b); addBase(a.m, m);
       a.fee += f; a.score += s; a.pd++;
@@ -58,11 +61,10 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
       // 점수 구성
-      const add = (k: string, v: number) => { if (v) a.points[k] = (a.points[k] ?? 0) + v; };
       for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
       const am = day.end?.am830;
       add("am830", am === "O" ? w.am830O : am === "X" ? w.am830X : 0);
-      for (const i of day.end?.incidents ?? []) add("incident", w.incident[i.kind] ?? 0);
+      for (const i of day.end ? normalizeEnd(day.end).incidents : []) add("incident", w.incident[i.kind] ?? 0);
       for (const it of cfg.items) add(`custom:${it.id}`, (m[`custom:${it.id}`] ?? 0) * it.weight);
     }
     a.byDate.set(d, dayRow);

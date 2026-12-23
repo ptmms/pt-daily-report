@@ -1,6 +1,7 @@
+import { useId, useState } from "react";
 import {
-  type Config, type EndReport, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type RxRow, SEVERE_INCIDENTS,
-  blankRx, isHidden, isSaturday, itemLabel,
+  type Config, type EndReport, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxRow, SEVERE_INCIDENTS,
+  blankRx, choiceText, isHidden, isSaturday, itemLabel, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -11,9 +12,55 @@ const FEEDBACK_CHIPS = {
   불만: "border-[#F1C2BC] bg-[#FDEEEC] has-[:checked]:bg-[#F8D3CE]",
 };
 
+const smallBtn = "rounded-md border px-2 py-0.5 text-[13px] font-medium";
+
+/** 추가처방 묶음 1~4: 자주 쓰는 치료항목을 저장해 두고 한 번에 체크한다. 「등록」을 누른 뒤 묶음을 고르면 지금 체크한 항목이 저장된다. */
+function BundleButtons({ row, group, groups, prefs, onPrefs, apply }: {
+  row: RxRow; group?: RxGroup; groups: RxGroup[]; prefs: Prefs; onPrefs: (p: Prefs) => void; apply: (p: Partial<RxRow>) => void;
+}) {
+  const tip = useId();
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState("");
+  const press = (i: number) => {
+    setNote("");
+    if (saving) {
+      const had = prefs.bundles[i];
+      if (had && !confirm(`묶음${i + 1}에 이미 등록한 항목(${choiceText(had.items, had.etc)})을 지금 고른 항목으로 바꿀까요?`)) return;
+      onPrefs({ ...prefs, bundles: prefs.bundles.map((b, j) => (j === i ? { group: group?.name ?? "", items: row.items, etc: row.items.includes(OTHER) ? row.etc : "" } : b)) });
+      setSaving(false); setNote(`묶음${i + 1}에 등록했어요`);
+      return;
+    }
+    const b = prefs.bundles[i];
+    if (!b) { setNote("항목을 체크하고 「등록」을 눌러 묶음을 만들어 주세요"); return; }
+    const g = groups.find(x => x.name === b.group), items = b.items.filter(x => x === OTHER || g?.items.includes(x));
+    if (!g || !items.length) { setNote("설정에서 바뀐 항목이라 쓸 수 없어요. 다시 등록해 주세요"); return; }
+    apply({ group: g.name, items, etc: items.includes(OTHER) ? b.etc : "" });
+  };
+  const guide = saving ? "저장할 묶음을 누르세요" : note;
+  return (<>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {prefs.bundles.map((b, i) => (
+        <span key={i} className="group relative">
+          <button type="button" onClick={() => press(i)} aria-describedby={`${tip}-${i}`}
+            className={`${smallBtn} ${saving ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : b ? "border-[#8FC7A6] bg-[#EAF7EF] text-[#1F6B43] hover:bg-[#CDEFD9]" : "border-dashed border-[#C9D6DE] bg-white text-[#7C93A2] hover:bg-[#EEF3F6]"}`}>묶음{i + 1}</button>
+          <span role="tooltip" id={`${tip}-${i}`} className="pointer-events-none absolute left-0 top-full z-30 mt-1 hidden w-max max-w-[18rem] rounded-md bg-[#10263A] px-2.5 py-1.5 text-[13px] leading-snug text-white shadow-lg group-hover:block group-has-[:focus-visible]:block">
+            {b ? <><b>{b.group}</b> · {choiceText(b.items, b.etc)}</> : "아직 등록한 항목이 없어요"}
+          </span>
+        </span>
+      ))}
+      <button type="button" disabled={!saving && !row.items.length} onClick={() => { setSaving(s => !s); setNote(""); }} title="지금 체크한 항목을 묶음으로 저장"
+        className={`${smallBtn} border-[#0E6B78] disabled:opacity-40 ${saving ? "bg-[#0E6B78] text-white" : "bg-white text-[#0B5862] hover:bg-[#E3F0F2]"}`}>{saving ? "취소" : "등록"}</button>
+    </span>
+    {/* 버튼이 밀리지 않게 안내는 따로 한 줄 */}
+    <span aria-live="polite" className={guide ? "basis-full text-[13px] text-[#A86A00]" : "sr-only"}>{guide}</span>
+  </>);
+}
+
 /** 마감 보고 입력. only 를 주면 그 항목 하나만 그린다(현황판 펼침 편집). */
-export default function EndReportForm({ value: v, onChange, config, only, date, part }: {
+export default function EndReportForm({ value: v, onChange, config, only, date, part, prefs, onPrefs }: {
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
+  /** 내 보고를 쓸 때만: 추가처방 치료실 고정과 묶음 */
+  prefs?: Prefs | null; onPrefs?: (p: Prefs) => void;
 }) {
   const set = <K extends keyof EndReport>(k: K, val: EndReport[K]) => onChange({ ...v, [k]: val });
   const heads = (rows: { name: string; bid?: boolean }[]) => rows.filter(r => r.name.trim()).reduce((n, r) => n + (r.bid ? 2 : 1), 0);
@@ -22,7 +69,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const show = (...keys: string[]) => (only ? keys.includes(only) : keys.some(k => !isHidden(config, k)));
   const L = (k: string) => itemLabel(config, k);
   const fbKinds = (["칭찬", "불만"] as const).filter(k => show(k === "칭찬" ? "praise" : "complaint"));
-  const defGroup = PART_RX[part ?? ""] ?? config.rxGroups[0]?.name ?? "";
+  const partGroup = PART_RX[part ?? ""] ?? config.rxGroups[0]?.name ?? "";
+  const fixed = config.rxGroups.find(g => g.name === prefs?.rxFixed)?.name;
 
   /** 외래/입원(+BID). BID를 고르면 입원도 같이 체크된다. */
   const typeBoxes = (r: { type: PatientType; bid?: boolean }, put: (p: { type: PatientType; bid?: boolean }) => void, who: string, bid = false) => (
@@ -40,8 +88,9 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   );
 
   /** 추가처방·토요외래: 첫 줄 환자·구분·묶음, 둘째 줄 치료항목. */
-  const rxRows = (key: "extra" | "saturday", withType: boolean, minOne: boolean) => (
-    <Rows rows={v[key]} onChange={r => set(key, r)} blank={() => blankRx(defGroup)} minOne={minOne} addLabel={key === "extra" ? "추가처방 환자 추가" : "토요외래 환자 추가"}
+  const rxRows = (key: "extra" | "saturday", withType: boolean, minOne: boolean) => {
+    const defGroup = (key === "extra" && fixed) || partGroup;
+    return <Rows rows={v[key]} onChange={r => set(key, r)} blank={() => blankRx(defGroup)} minOne={minOne} addLabel={key === "extra" ? "추가처방 환자 추가" : "토요외래 환자 추가"}
       render={(r: RxRow, put) => {
         const group = config.rxGroups.find(g => g.name === r.group) ?? config.rxGroups.find(g => g.name === defGroup) ?? config.rxGroups[0];
         return (<>
@@ -58,14 +107,22 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 </button>
               ))}
             </div>
+            {key === "extra" && prefs && onPrefs && group && (<>
+              <button type="button" aria-pressed={fixed === group.name} onClick={() => onPrefs({ ...prefs, rxFixed: fixed === group.name ? "" : group.name })}
+                title={fixed === group.name ? "눌러서 고정 풀기" : `새 줄을 추가할 때 늘 「${group.name}」로 시작해요. 다시 접속해도 유지돼요`}
+                className={`${smallBtn} ${fixed === group.name ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
+                {fixed === group.name ? "📌 고정됨" : "치료실 고정"}
+              </button>
+              <BundleButtons row={r} group={group} groups={config.rxGroups} prefs={prefs} onPrefs={onPrefs} apply={put} />
+            </>)}
           </Line>
           <Line>
             <Boxes label={`${L(key)} 치료항목`} multiple options={[...(group?.items ?? []), OTHER]} value={r.items}
               onChange={items => put({ items, group: group?.name ?? "" })} etc={r.etc} onEtc={etc => put({ etc })} compact />
           </Line>
         </>);
-      }} />
-  );
+      }} />;
+  };
 
   return (
     <div>
@@ -91,7 +148,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
         </Section>
       )}
 
-      {show("extra") && <Section no="4" title={L("extra")} count={`총 ${heads(v.extra)}명`}>{rxRows("extra", true, false)}</Section>}
+      {show("extra") && <Section no="4" title={L("extra")} count={`총 ${rxHeads(v.extra, config)}명`}>{rxRows("extra", true, false)}</Section>}
 
       {show("d3", "tetrax") && (
         <Section no="5" title="업무자동화">
@@ -118,7 +175,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("incident") && (
         <Section no="7" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
-          <Rows rows={v.incidents} onChange={r => set("incidents", r)} blank={() => ({ kind: "아차사고", type: "" as PatientType, reported: false, reason: "" })} addLabel="환자사건 추가"
+          <Rows rows={v.incidents} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가"
             render={(r, put) => (<>
               <Line>
                 <Boxes label="환자사건 구분" options={INCIDENT_KINDS} value={r.kind} tone={SEVERE_INCIDENTS.includes(r.kind) ? "red" : "green"}
@@ -131,6 +188,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 </label>
               </Line>
               <Line>
+                <Boxes label="환자사건 항목" multiple options={[...config.incidentItems, OTHER]} value={r.items} onChange={items => put({ items })}
+                  etc={r.etc} onEtc={etc => put({ etc })} compact />
+              </Line>
+              <Line>
                 <input aria-label="환자사건 간단 사유" placeholder="간단 사유" value={r.reason} onChange={e => put({ reason: e.target.value })} className={`${inputCls} w-full py-1`} />
               </Line>
             </>)} />
@@ -138,7 +199,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("saturday") && (
-        <Section no="8" title={L("saturday")} count={`총 ${heads(v.saturday)}명`}>{rxRows("saturday", false, !!date && isSaturday(date))}</Section>
+        <Section no="8" title={L("saturday")} count={`총 ${rxHeads(v.saturday, config)}명`}>{rxRows("saturday", false, !!date && isSaturday(date))}</Section>
       )}
 
       {show("lunch") && (

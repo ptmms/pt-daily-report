@@ -4,6 +4,7 @@ import App from "./App";
 import Account from "./pages/Account";
 import History from "./pages/History";
 import Home from "./pages/Home";
+import LeavePage from "./pages/Leave";
 import Report from "./pages/Report";
 import Dashboard from "./pages/admin/Dashboard";
 
@@ -24,6 +25,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", element: <Home /> },
       { path: "/report", element: <Report /> },
+      { path: "/leave", element: <LeavePage /> },
       { path: "/history", element: <History /> },
       { path: "/account", element: <Account /> },
       { path: "/admin", element: <Dashboard />, handle: { owner: true } },

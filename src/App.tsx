@@ -44,6 +44,7 @@ function Shell() {
           </NavLink>
           <nav className="flex flex-wrap gap-0.5" aria-label="메뉴">
             <NavLink to="/report" className={link}>일일 보고</NavLink>
+            <NavLink to="/leave" className={link}>휴가</NavLink>
             <NavLink to="/history" className={link}>내 이력</NavLink>
             {(admin || viewer) && <NavLink to="/admin" end className={link}>현황판</NavLink>}
             {(admin || viewer) && <NavLink to="/admin/stats" className={link}>통계</NavLink>}

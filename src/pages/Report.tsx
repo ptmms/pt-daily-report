@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, type StartReport, dateKo, emptyEnd, emptyStart, normalizeEnd, normalizeStart, timeKo } from "../domain";
+import { type EndReport, type Leave, type Prefs, type StartReport, cleanPrefs, dateKo, emptyEnd, emptyStart, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -16,7 +16,10 @@ const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorag
 export default function Report() {
   const { me, today, config, admin } = useSession();
   const [date, setDate] = useState(today);
-  const [tab, setTab] = useState<Kind>(() => (new Date().getHours() >= 13 ? "end" : "start"));
+  // 새벽 1시~아침 9시에는 시작 전 보고, 그 밖에는 마감 보고를 먼저 연다. 탭은 언제든 눌러서 바꿀 수 있다.
+  const [tab, setTab] = useState<Kind>(() => kindByHour());
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [leave, setLeave] = useState(false);
   const [saved, setSaved] = useState<Partial<Record<Kind, Row>>>({});
   const [start, setStart] = useState<StartReport>(emptyStart());
   const [end, setEnd] = useState<EndReport>(emptyEnd());
@@ -26,6 +29,35 @@ export default function Report() {
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const editable = date === today || admin;
+
+  // 화면을 켜 둔 채 시간이 바뀌면 탭도 따라 바꾼다. 고치던 내용이 있으면 그대로 둔다.
+  const typing = useRef(false);
+  typing.current = dirty.start || dirty.end;
+  useEffect(() => {
+    let last = kindByHour();
+    const t = setInterval(() => { const k = kindByHour(); if (k !== last) { last = k; if (!typing.current) setTab(k); } }, 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!me) return;
+    let live = true;
+    api<{ prefs: Prefs }>("/api/me/prefs").then(r => live && setPrefs(cleanPrefs(r.prefs))).catch(() => live && setPrefs(cleanPrefs(null)));
+    return () => { live = false; };
+  }, [me]);
+  useEffect(() => {
+    if (!me) return;
+    let live = true;
+    setLeave(false);
+    api<{ leaves: Leave[] }>(`/api/leaves?from=${date}&to=${date}`).then(r => live && setLeave(onLeave(r.leaves, me.id, date))).catch(() => {});
+    return () => { live = false; };
+  }, [me, date]);
+  async function savePrefs(p: Prefs) {
+    const before = prefs;
+    setPrefs(p);
+    try { await api("/api/me/prefs", { method: "PUT", json: { prefs: p } }); }
+    catch (e) { setPrefs(before); setMsg({ error: `고정·묶음을 저장하지 못했어요. ${(e as Error).message}` }); }
+  }
 
   useEffect(() => {
     if (!me) return;
@@ -39,7 +71,8 @@ export default function Report() {
       setSaved(map);
       const dsRaw = readDraft<StartReport>(draftKey(me.id, date, "start"));
       const ds = dsRaw ? normalizeStart(dsRaw) : null;
-      const de = readDraft<EndReport>(draftKey(me.id, date, "end"));
+      const deRaw = readDraft<EndReport>(draftKey(me.id, date, "end"));
+      const de = deRaw ? normalizeEnd(deRaw) : null;
       setEnd(de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd()));
       if (ds) setStart(ds);
       else if (map.start) setStart(normalizeStart(map.start.data));
@@ -84,20 +117,21 @@ export default function Report() {
   const cur = saved[tab];
   return (
     <main className="mx-auto max-w-[1200px] px-4 pb-24 pt-4 sm:px-6">
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-start gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-[-0.02em]">{dateKo(date)}</h1>
           <p className="mt-1 text-[15px] text-[#5B7180]">{me.part} {me.name}</p>
         </div>
         <div className="order-last w-full min-w-0 md:order-none md:w-auto md:flex-1">
-          <InstructionBox date={date} canReply={editable} />
+          <div className="md:ml-auto md:w-[70%]"><InstructionBox date={date} canReply={editable} /></div>
         </div>
-        <label className="ml-auto grid gap-1 text-sm font-medium text-[#3B5566] md:ml-0">
+        <label className="ml-auto flex items-center gap-2 text-sm font-medium text-[#3B5566] md:ml-0">
           날짜
-          <input type="date" value={date} max={today} onChange={e => e.target.value && setDate(e.target.value)} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px]" />
+          <input type="date" value={date} max={today} onChange={e => e.target.value && setDate(e.target.value)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]" />
         </label>
-        {date !== today && <button onClick={() => setDate(today)} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px]">오늘로</button>}
+        {date !== today && <button onClick={() => setDate(today)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]">오늘로</button>}
       </div>
+      {leave && <p className="mt-3 rounded-md bg-[#FCE8EF] px-4 py-2 text-[15px] text-[#8A1F44]">{date === today ? "오늘은 휴가예요." : "휴가로 넣은 날이에요."} 보고를 내지 않아도 평가 점수에 반영하지 않아요.</p>}
 
       <div role="tablist" className="mt-3 grid grid-cols-2 border-b border-[#C9D6DE]">
         {(["start", "end"] as Kind[]).map(k => (
@@ -121,7 +155,7 @@ export default function Report() {
       <fieldset disabled={!editable || !loaded} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
           ? <div className="py-3"><ScheduleEditor value={start} onChange={update("start", setStart)} config={config} onLoadPrevious={editable ? loadPrevious : undefined} /></div>
-          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} />}
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} prefs={prefs} onPrefs={savePrefs} />}
       </fieldset>
 
       {editable && (

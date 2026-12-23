@@ -6,7 +6,7 @@ import { inputCls } from "../../components/fields";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
   type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
-  type StartReport, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, timeKo, won,
+  type StartReport, addDays, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, periodRange, score, shiftBase, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
@@ -29,12 +29,17 @@ export default function Dashboard() {
   const [more, setMore] = useState(false);
   // 지시사항은 하루 단위: 일별이면 그날, 기간이면 오늘로 보낸다.
   const sendDate = single ? from : today;
+  // 휴가 표시: 일별이면 그날, 기간이면 오늘(기간 안에 있을 때)을 기준으로 한다.
+  const leaveDate = single ? from : from <= today && today <= to ? today : "";
   const togglePick = (id: number) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
 
   const view = useMemo(() => {
     if (!data) return null;
     const idx = dayIndex(data);
-    const members = reportingMembers(data.members, data.reports).filter(m => !data.config.boardHidden.includes(m.id));
+    const isOff = (id: number, d = leaveDate) => !!d && onLeave(data.leaves, id, d);
+    // 팀장은 보고한 날에만 나오지만, 휴가면 휴가 표시를 위해 넣는다.
+    const reporting = new Set(reportingMembers(data.members, data.reports).map(m => m.id));
+    const members = data.members.filter(m => (reporting.has(m.id) || (m.active !== 0 && isOff(m.id))) && !data.config.boardHidden.includes(m.id));
     const groups = [...PARTS, "관리"].map(p => ({ part: p, list: members.filter(m => m.part === p) })).filter(g => g.list.length);
     const ordered = groups.flatMap(g => g.list);
     const dates = datesBetween(from, to);
@@ -46,15 +51,20 @@ export default function Dashboard() {
       for (const { day } of days) {
         if (day.startRow) started++;
         if (day.endRow) ended++;
-        if (!day.start && !day.end && day.attendance == null) continue;
+        // 보고가 없는 날은 미제출 점수만 더한다.
+        if (!day.start && !day.end && day.attendance == null) { s += score(day, data.config); continue; }
         for (const [k, v] of Object.entries(metrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
         addBase(base, baseCounts(day, data.config));
         f += fee(day, data.config); s += score(day, data.config);
       }
       return [m.id, { days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
     }));
-    return { groups, ordered, per, config: data.config, idx };
-  }, [data, from, to]);
+    const off = new Set(ordered.filter(m => isOff(m.id)).map(m => m.id));
+    const offNext = new Set(ordered.filter(m => off.has(m.id) && isOff(m.id, addDays(leaveDate, 1))).map(m => m.id));
+    // 휴가자는 보고할 사람 수에서 뺀다(그래도 보고를 냈으면 넣는다).
+    const due = (k: "started" | "ended") => ordered.filter(m => !off.has(m.id) || per.get(m.id)![k]).length;
+    return { groups, ordered, per, config: data.config, idx, off, offNext, due };
+  }, [data, from, to, leaveDate]);
 
   async function saveAttendance(memberId: number, raw: string) {
     await api(`/api/admin/attendance/${memberId}/${from}`, { method: "PUT", json: { score: raw === "" ? null : Number(raw) } });
@@ -99,9 +109,10 @@ export default function Dashboard() {
       <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">
         <b>{dateKo(from)}{!single && ` ~ ${dateKo(to)}`}</b>
         {view && single && <>
-          <span>시작 전 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.started).length}</b>/{view.ordered.length}명</span>
-          <span>마감 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.ended).length}</b>/{view.ordered.length}명</span>
+          <span>시작 전 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.started).length}</b>/{view.due("started")}명</span>
+          <span>마감 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.ended).length}</b>/{view.due("ended")}명</span>
         </>}
+        {view && view.off.size > 0 && <span className="text-[#8A1F44]">{single ? "" : "오늘 "}휴가 <b className="tabular-nums">{view.off.size}</b>명 <span className="text-[13px]">(○는 다음 날도 휴가)</span></span>}
         {!single && <span className="text-[#5B7180]">기간 합계예요.</span>}
         {view && data && <VoicePopup reports={data.reports} members={data.members} />}
         {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
@@ -127,17 +138,22 @@ export default function Dashboard() {
               </tr>
               <tr>
                 {view.ordered.map(m => {
-                  const p = view.per.get(m.id)!, d = p.days[0]?.day;
+                  const p = view.per.get(m.id)!, d = p.days[0]?.day, off = view.off.has(m.id), offNext = view.offNext.has(m.id);
+                  const offMark = off && (
+                    <span className="mr-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[13px] font-semibold text-[#8A1F44]" title={offNext ? "다음 날도 휴가예요" : undefined}>
+                      {offNext && <span role="img" aria-label="다음 날도" className="inline-block h-[7px] w-[7px] rounded-full border-[1.5px] border-[#C2476F]" />}휴가
+                    </span>
+                  );
                   return (
-                    <th key={m.id} className="border-l border-[#E6ECF0] px-3 py-1.5 text-right align-bottom" style={{ boxShadow: `inset 0 3px 0 ${PART_COLOR[m.part]}` }}>
+                    <th key={m.id} className={`border-l border-[#E6ECF0] px-3 py-1.5 text-right align-bottom ${off ? "bg-[#FCE8EF]" : ""}`} style={{ boxShadow: `inset 0 3px 0 ${PART_COLOR[m.part]}` }}>
                       {admin ? (
                         <button type="button" aria-pressed={picked.includes(m.id)} onClick={() => togglePick(m.id)} title="눌러서 지시사항 받을 사람으로 고르기"
                           className={`-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 text-[15px] font-semibold underline decoration-dotted underline-offset-4 ${picked.includes(m.id) ? "bg-[#FCE7A8] text-[#5E4500]" : "hover:bg-[#FFF4D0]"}`}>
-                          {picked.includes(m.id) && <span aria-hidden>✓</span>}{m.name}
+                          {picked.includes(m.id) && <span aria-hidden>✓</span>}{offMark}{m.name}
                         </button>
-                      ) : <span className="block text-[15px] font-semibold">{m.name}</span>}
+                      ) : <span className="block text-[15px] font-semibold">{offMark}{m.name}</span>}
                       <span className={`block text-xs font-normal ${p.ended ? "text-[#0B6B4F]" : "text-[#9AACB8]"}`}>
-                        {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : "마감 전") : `마감 ${p.ended}일`}
+                        {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : off ? "보고 안 함" : "마감 전") : `마감 ${p.ended}일`}
                       </span>
                     </th>
                   );

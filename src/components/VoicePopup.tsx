@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type EndReport, type Member, SEVERE_INCIDENTS, dateKo, normalizeEnd } from "../domain";
+import { type EndReport, type Member, SEVERE_INCIDENTS, choiceText, dateKo, normalizeEnd } from "../domain";
 import type { ReportRow } from "../lib/adminData";
 
 /** 마감 보고에 적힌 칭찬·불만·환자사건. 처음 보는 것이 있으면 팝업으로 띄운다. */
@@ -24,7 +24,7 @@ export function voiceEntries(reports: ReportRow[], members: Member[]): Entry[] {
     }
     for (const i of e.incidents) {
       if (!i.kind) continue;
-      const meta = [i.type, i.reported ? "보고서 작성" : "보고서 안 씀"].filter(Boolean).join(" · ");
+      const meta = [choiceText(i.items, i.etc), i.type, i.reported ? "보고서 작성" : "보고서 안 씀"].filter(Boolean).join(" · ");
       out.push({ ...base, key: `${r.work_date}|${m.id}|사건|${i.kind}|${i.reason}`, kind: "사건", title: `${i.kind}${meta ? ` (${meta})` : ""}`, body: i.reason.trim(), severe: SEVERE_INCIDENTS.includes(i.kind) });
     }
   }

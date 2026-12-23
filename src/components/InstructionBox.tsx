@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 
 export type Instruction = { id: number; work_date: string; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 
-/** 시작 전 보고의 오후 시간표 아래: 그날 받은 팀장 지시사항과 회신 칸. */
+/** 일일 보고 맨 위, 날짜 칸 옆(같은 높이): 그날 받은 팀장 지시사항과 회신 칸. */
 export default function InstructionBox({ date, canReply }: { date: string; canReply: boolean }) {
   const [list, setList] = useState<Instruction[] | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
@@ -41,7 +41,7 @@ export default function InstructionBox({ date, canReply }: { date: string; canRe
   return (
     <section aria-label="팀장 지시사항" aria-live="polite"
       className={`overflow-hidden rounded-lg ${has ? "border-2 border-[#D93025] bg-[#FFF3F1] shadow-[0_2px_10px_rgba(217,48,37,0.15)]" : "border border-dashed border-[#C9D6DE] bg-white/60"}`}>
-      <h4 className={`flex items-center gap-2 px-3 py-1.5 text-[15px] font-bold ${has ? "bg-[#D93025] text-white" : "text-[#7C93A2]"}`}>
+      <h4 className={`flex min-h-[38px] flex-wrap items-center gap-x-2 px-3 py-1 text-[15px] font-bold ${has ? "bg-[#D93025] text-white" : "text-[#7C93A2]"}`}>
         {has && <span aria-hidden className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-70 motion-reduce:hidden" /><span className="relative inline-flex h-2 w-2 rounded-full bg-white" /></span>}
         팀장 지시사항
         {has && <span className="rounded-full bg-white px-2 text-[13px] font-bold text-[#D93025]">{list!.length}건</span>}

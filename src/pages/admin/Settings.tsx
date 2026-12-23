@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
 
@@ -10,8 +10,15 @@ const card = "rounded-lg bg-white p-5 shadow-[0_0_0_1px_#DCE5EA] sm:p-6";
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px] hover:border-[#0E6B78]";
 const primary = "rounded-md bg-[#0E6B78] px-5 py-2.5 font-semibold text-white disabled:opacity-50";
 
+/** 치료항목 목록이 바뀔 때 「BID 1회만」 표시도 따라간다(이름을 고친 항목은 새 이름으로). */
+function withItems(g: RxGroup, items: string[]): RxGroup {
+  const diff = items.length === g.items.length ? items.flatMap((x, i) => (x === g.items[i] ? [] : [i])) : [];
+  const once = diff.length === 1 ? g.once.map(x => (x === g.items[diff[0]] ? items[diff[0]] : x)) : g.once;
+  return { ...g, items, once: once.filter(x => x === OTHER || items.includes(x)) };
+}
+
 export default function Settings() {
-  const { today, setConfig: setSessionConfig } = useSession();
+  const { me, today, refresh, setConfig: setSessionConfig } = useSession();
   const [members, setMembers] = useState<Member[]>([]);
   const [dels, setDels] = useState<Delegation[]>([]);
   const [cfg, setCfg] = useState<Config | null>(null);
@@ -67,7 +74,7 @@ export default function Settings() {
         <div className="mt-4 grid gap-2">
           {members.map(m => (
             <MemberRow key={`${m.id}-${m.name}-${m.part}-${m.active}`} m={m}
-              onSave={(name, part) => run(() => api(`/api/admin/members/${m.id}`, { method: "PATCH", json: { name, part } }), `${name}님 정보를 바꿨어요`)}
+              onSave={(name, part) => run(() => api(`/api/admin/members/${m.id}`, { method: "PATCH", json: { name, part } }).then(() => (m.id === me?.id ? refresh() : undefined)), `${name}님 정보를 바꿨어요`)}
               onToggle={() => {
                 if (m.active && !confirm(`${m.name}님을 명단에서 뺄까요? 지난 보고는 그대로 남아요.`)) return;
                 run(() => api(`/api/admin/members/${m.id}`, { method: "PATCH", json: { active: !m.active } }), m.active ? `${m.name}님을 명단에서 뺐어요` : `${m.name}님을 다시 넣었어요`);
@@ -166,7 +173,7 @@ export default function Settings() {
         <h2 className="text-[19px] font-semibold">마감 보고 선택 목록</h2>
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 마감 보고에서 네모 칸으로 고르는 목록이에요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요. 끝에 「기타」 칸은 늘 붙어서 직접 적을 수 있어요.</p>
         <div className="mt-4 grid gap-4">
-          {([["missedReasons", "3. 미실시 사유"], ["lunchItems", "9. 점심시간 치료항목"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
+          {([["missedReasons", "3. 미실시 사유"], ["incidentItems", "7. 환자사건 항목"], ["lunchItems", "9. 점심시간 치료항목"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
             <ChipList key={k} label={l} items={cfg[k]} onChange={list => patchCfg({ ...cfg, [k]: list })} />
           ))}
         </div>
@@ -184,11 +191,41 @@ export default function Settings() {
                   <input aria-label="치료 구분 이름" value={g.name} onChange={e => put({ name: e.target.value })} className={`${inputCls} w-44 font-semibold`} />
                   <button type="button" className="text-sm text-[#A42A22]" onClick={() => confirm(`「${g.name}」 구분을 통째로 지울까요?`) && patchCfg({ ...cfg, rxGroups: cfg.rxGroups.filter((_, j) => j !== i) })}>구분 삭제</button>
                 </div>
-                <ChipList label={`${g.name} 치료항목`} hideLabel items={g.items} onChange={items => put({ items })} />
+                <ChipList label={`${g.name} 치료항목`} hideLabel items={g.items} onChange={items => put(withItems(g, items))} />
               </div>
             );
           })}
-          <button type="button" className={`${btn} justify-self-start border-dashed`} onClick={() => patchCfg({ ...cfg, rxGroups: [...cfg.rxGroups, { name: "새 구분", items: [] }] })}>+ 치료 구분 추가</button>
+          <button type="button" className={`${btn} justify-self-start border-dashed`} onClick={() => patchCfg({ ...cfg, rxGroups: [...cfg.rxGroups, { name: "새 구분", items: [], once: [] }] })}>+ 치료 구분 추가</button>
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">BID 2회 적용 항목</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 항목은 BID를 누르면 2회로 세고, 체크를 뺀 항목은 BID를 눌러도 1회만 세요. 목록은 위의 추가처방 항목과 같아요. 바꾸면 지난 보고의 인원·수가·점수도 이 기준으로 다시 계산돼요.</p>
+        <div className="mt-4 grid gap-3">
+          {cfg.rxGroups.map((g, i) => {
+            const setOnce = (once: string[]) => patchCfg({ ...cfg, rxGroups: cfg.rxGroups.map((x, j) => (j === i ? { ...x, once } : x)) });
+            const all = [...g.items, OTHER];
+            return (
+              <div key={i} className="grid gap-2 border-t border-[#EEF2F4] pt-3 first:border-t-0 first:pt-0">
+                <div className="flex items-center gap-3">
+                  <p className="text-[15px] font-semibold">{g.name}</p>
+                  <button type="button" className="text-sm text-[#0B5862] underline underline-offset-2" onClick={() => setOnce(g.once.length ? [] : all)}>{g.once.length ? "모두 2회" : "모두 1회"}</button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {all.map(it => {
+                    const twice = !g.once.includes(it);
+                    return (
+                      <label key={it} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-[14px] ${twice ? "border-[#8FC7A6] bg-[#EAF7EF] text-[#1F6B43]" : "border-[#C9D6DE] bg-white text-[#7C93A2]"}`}>
+                        <input type="checkbox" checked={twice} aria-label={`${g.name} ${it} BID 2회 적용`} className="h-4 w-4 accent-[#0E6B78]"
+                          onChange={() => setOnce(twice ? [...g.once, it] : g.once.filter(x => x !== it))} />{it}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -210,9 +247,10 @@ export default function Settings() {
 
       <section className={card}>
         <h2 className="text-[19px] font-semibold">항목별 평가 점수</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 「보내지 않음」은 지난 평일에 보고가 없을 때 하루에 한 번 더해요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
+            ["noStart", "업무 시작 전 보고 보내지 않음"], ["noEnd", "업무 마감 보고 보내지 않음"], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
             ["extra", "4. 추가처방 명당 (BID 2명)"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
             ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],
@@ -297,9 +335,11 @@ function MemberRow({ m, onSave, onToggle, onReset }: { m: Member; onSave: (name:
     <div className={`flex flex-wrap items-center gap-2 ${m.active ? "" : "opacity-55"}`}>
       <span className="h-2.5 w-2.5 rounded-full" style={{ background: PART_COLOR[part] }} />
       <input aria-label="이름" value={name} onChange={e => setName(e.target.value)} className={`${inputCls} w-36`} />
-      {leader ? <span className="w-36 px-3 text-[15px] text-[#5B7180]">팀장</span> : (
-        <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={`${inputCls} w-36`}>{PARTS.map(p => <option key={p}>{p}</option>)}</select>
-      )}
+      <select aria-label={`${m.name} 치료실`} value={part} onChange={e => setPart(e.target.value)} className={`${inputCls} w-36`}>
+        {PARTS.map(p => <option key={p}>{p}</option>)}
+        {(leader || m.part === "관리") && <option value="관리">관리자</option>}
+      </select>
+      {leader && <span className="rounded-full bg-[#E3F0F2] px-2.5 py-0.5 text-[13px] font-semibold text-[#0B5862]">팀장</span>}
       {changed && <button className={primary} onClick={() => onSave(name.trim(), part)}>저장</button>}
       <button className={btn} onClick={onReset}>비밀번호 초기화</button>
       {!leader && <button className={btn} onClick={onToggle}>{m.active ? "명단에서 빼기" : "다시 넣기"}</button>}

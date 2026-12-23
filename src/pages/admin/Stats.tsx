@@ -68,7 +68,7 @@ export default function Stats() {
         return { sum: v, avg: isRate(key) ? v : days ? v / days : 0, days };
       }
       let sum = 0, days = 0;
-      for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) continue; sum += val(day, key); days++; }
+      for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score") sum += score(day, cfg); continue; } sum += val(day, key); days++; }
       return { sum, avg: days ? sum / days : 0, days };
     };
     const total = { label: unit === "part" && part !== ALL ? `${part} 전체` : "전체", color: "#10263A", members: groups.flatMap(g => g.members) };

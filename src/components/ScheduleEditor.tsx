@@ -1,10 +1,30 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { type Config, MAIN_TX, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients } from "../domain";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients } from "../domain";
 
 import { boxCls } from "./fields";
 
 const typeBox = boxCls("pink");
 const txBox = boxCls("green");
+
+/** 체크 칸 전체 넓이는 항목이 늘어도 그대로 두고, 그 안을 고르게 나눈다. */
+const checkGrid = "grid w-[224px] shrink-0 items-center justify-items-center gap-x-[2px]";
+const checkCols = { gridTemplateColumns: `repeat(${PATIENT_TYPES.length}, minmax(0,1fr)) 3px ${MAIN_TX.map(t => (t === MAIN_TX_SEP ? "3px minmax(0,1fr)" : "minmax(0,1fr)")).join(" ")}` };
+const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 border-l ${hide ? "border-transparent" : "border-[#DCE5EA]"}`} />;
+
+type Spot = { t: string; i: number };
+type Drag = Spot & { name: string; x: number; y: number; over: Spot | null };
+
+/** 환자 한 명을 다른 자리로 옮긴다. 같은 시간이면 순서를 바꾸고, 다른 시간이면 빈 줄을 채우거나 줄을 하나 더 만든다. */
+export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Spot): Record<string, Patient[]> {
+  const src = slots[from.t] ?? [], p = src[from.i];
+  if (!p || (from.t === to.t && from.i === to.i)) return slots;
+  const rest = src.filter((_, j) => j !== from.i);
+  if (from.t === to.t) { rest.splice(to.i, 0, p); return { ...slots, [from.t]: rest }; }
+  const dst = [...(slots[to.t] ?? [])];
+  const blank = dst[to.i] && !dst[to.i].name.trim() ? to.i : dst.findIndex(x => !x.name.trim());
+  if (blank >= 0) dst[blank] = p; else dst.push(p);
+  return { ...slots, [from.t]: rest, [to.t]: dst };
+}
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
 export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter }: {
@@ -31,6 +51,59 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       els?.[els.length - 1]?.focus();
     });
   };
+  // --- 이름 끌어서 옮기기 ---
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+
+  /** grip(⋮⋮)은 바로, 이름 칸은 칸 밖으로 끌고 나갈 때부터 옮기기로 본다(칸 안에서는 글자 고르기). */
+  const grab = (e: RPointerEvent<HTMLElement>, t: string, i: number, grip: boolean) => {
+    const name = (latest.current.value.slots[t]?.[i]?.name ?? "").trim();
+    if (!name || e.button !== 0 || (!grip && e.pointerType === "touch")) return;
+    if (grip) e.preventDefault();
+    const box = e.currentTarget.getBoundingClientRect(), id = e.pointerId, x0 = e.clientX, y0 = e.clientY;
+    let on = false, over: Spot | null = null;
+    const spot = (x: number, y: number): Spot | null => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
+      return el && box_.current?.contains(el) ? { t: el.dataset.drop!, i: Number(el.dataset.row) } : null;
+    };
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== id) return;
+      if (!on) {
+        const out = m.clientX < box.left - 3 || m.clientX > box.right + 3 || m.clientY < box.top - 3 || m.clientY > box.bottom + 3;
+        if (grip ? Math.hypot(m.clientX - x0, m.clientY - y0) < 4 : !out) return;
+        on = true;
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        document.body.style.userSelect = "none"; document.body.style.cursor = "grabbing";
+      }
+      m.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      if (m.clientY < 90) window.scrollBy(0, -14); else if (m.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+      over = spot(m.clientX, m.clientY);
+      setDrag({ t, i, name, x: m.clientX, y: m.clientY, over });
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end); window.removeEventListener("keydown", esc);
+      document.body.style.userSelect = ""; document.body.style.cursor = "";
+      stop.current = null; setDrag(null);
+    };
+    const up = (u: PointerEvent) => {
+      if (u.pointerId !== id) return;
+      const to = on ? spot(u.clientX, u.clientY) : null;
+      end();
+      const { value: v, onChange: put } = latest.current;
+      if (to) { const slots = movePatient(v.slots, { t, i }, to); if (slots !== v.slots) put({ ...v, slots }); }
+    };
+    const esc = (k: globalThis.KeyboardEvent) => { if (k.key === "Escape") end(); };
+    stop.current?.();
+    stop.current = end;
+    window.addEventListener("pointermove", move, { passive: false }); window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end); window.addEventListener("keydown", esc);
+  };
+
   const removePatient = (t: string, i: number) => setSlot(t, listOf(t).filter((_, j) => j !== i));
 
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -55,9 +128,11 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#F5F8FA] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
       <span className="w-[3.6rem] shrink-0">시간</span>
       <span className="min-w-0 flex-1">환자명</span>
-      {PATIENT_TYPES.map(t => <span key={t} className="w-7 text-center">{t}</span>)}
-      <span className="w-1" />
-      {MAIN_TX.map(t => <span key={t} className="w-8 text-center">{t}</span>)}
+      <span className={`${checkGrid} text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
+        {PATIENT_TYPES.map(t => <span key={t}>{t}</span>)}
+        <Bar hide />
+        {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
+      </span>
       <span className="w-5" />
     </div>
   );
@@ -75,23 +150,28 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         </div>
         <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-[3px]">
           {listOf(s.time).map((p, i) => (
-            <div key={i} className="flex items-center gap-1.5">
-              <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onChange={e => setPatient(s.time, i, { name: e.target.value })}
+            <div key={i} data-drop={disabled ? undefined : s.time} data-row={i}
+              className={`flex items-center gap-1.5 rounded ${drag?.t === s.time && drag.i === i ? "opacity-40" : ""} ${drag?.over?.t === s.time && drag.over.i === i && !(drag.t === s.time && drag.i === i) ? "bg-[#D6F0E0] ring-2 ring-[#0E6B78]/50" : ""}`}>
+              <button type="button" tabIndex={-1} disabled={disabled || !p.name.trim()} onPointerDown={e => grab(e, s.time, i, true)}
+                aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
+                className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
+              <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onChange={e => setPatient(s.time, i, { name: e.target.value })}
                 aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "예: 홍*동"}
                 className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
-              {PATIENT_TYPES.map(t => (
-                <span key={t} className="grid w-7 place-items-center">
-                  <input type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+              <span className={checkGrid} style={checkCols}>
+                {PATIENT_TYPES.map(t => (
+                  <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
                     onChange={() => setPatient(s.time, i, { type: p.type === t ? "" : t })} />
-                </span>
-              ))}
-              <span className="h-4 w-1 border-l border-[#DCE5EA]" />
-              {MAIN_TX.map(t => (
-                <span key={t} className="grid w-8 place-items-center">
-                  <input type="checkbox" className={txBox} disabled={disabled} checked={p.tx.includes(t)} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
-                    onChange={() => setPatient(s.time, i, { tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : [...p.tx, t] })} />
-                </span>
-              ))}
+                ))}
+                <Bar />
+                {MAIN_TX.map(t => (
+                  <Fragment key={t}>
+                    {t === MAIN_TX_SEP && <Bar />}
+                    <input type="checkbox" className={txBox} disabled={disabled} checked={p.tx.includes(t)} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+                      onChange={() => setPatient(s.time, i, { tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : [...p.tx, t] })} />
+                  </Fragment>
+                ))}
+              </span>
               <button type="button" onClick={() => removePatient(s.time, i)} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
                 aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-5 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
             </div>
@@ -162,13 +242,18 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
             이전 제출 스케줄 불러오기
           </button>
         )}
-        <span className="text-[13px] text-[#6B8392]">Enter 다음 칸 · 화살표로 이동 · 스페이스바로 선택 · + 로 같은 시간 환자 추가</span>
+        <span className="text-[13px] text-[#6B8392]">Enter 다음 칸 · 화살표로 이동 · 스페이스바로 선택 · + 로 같은 시간 환자 추가 · 이름을 끌어서 시간 옮기기</span>
         <span className="ml-auto rounded-full bg-[#E3F0F2] px-3 py-0.5 text-sm font-semibold tabular-nums text-[#0B5862]">환자 {count}명</span>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {column("오전", "am", "halfAm", "오전반휴")}
         {column("오후", "pm", "halfPm", "오후반휴")}
       </div>
+      {drag && (
+        <div aria-hidden className="pointer-events-none fixed z-50 rounded-md bg-[#0E6B78] px-2.5 py-1 text-[14px] font-semibold text-white shadow-lg" style={{ left: drag.x + 12, top: drag.y + 8 }}>
+          {drag.name}{drag.over && drag.over.t !== drag.t ? ` → ${drag.over.t}` : ""}
+        </div>
+      )}
     </div>
   );
 }

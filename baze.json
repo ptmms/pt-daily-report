@@ -1,1 +1,1 @@
-{ "data": { "tables": ["reports", "attendance", "members", "delegations", "app_config"] }, "secrets": [] }
+{ "data": { "tables": ["reports", "attendance", "members", "delegations", "app_config", "leaves"] }, "secrets": [] }

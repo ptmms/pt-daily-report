@@ -2,7 +2,7 @@
 // 열은 머리글 이름으로 찾으므로, 예전 8칸 양식 파일도 그대로 올라간다.
 import * as XLSX from "xlsx";
 import {
-  type Config, type EndReport, ITEM_KEYS, ITEM_LABEL, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, metrics,
+  type Config, type EndReport, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
 } from "../domain";
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
@@ -35,7 +35,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     if (e.d3) out.push(row(L.d3, { value: Number(e.d3) }));
     if (e.tetrax) out.push(row(L.tetrax, { value: Number(e.tetrax) }));
     for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, kind: r.kind, text: r.reason }));
-    for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", text: r.reason }));
+    for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", pick: r.items.map(x => (x === OTHER && r.etc.trim() ? `${OTHER}:${r.etc.trim().replace(/[,，]/g, " ")}` : x)), text: r.reason }));
     for (const r of e.saturday) out.push(row(L.saturday, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.lunch) out.push(row(L.lunch, { patient: r.name, kind: r.staff ? "교직원" : "일반", type: r.type, pick: r.items, text: r.etc }));
     for (const r of e.consults) out.push(row(L.consult, { patient: r.name, type: r.type, pick: r.topics, text: r.etc, exp: r.always }));
@@ -54,17 +54,20 @@ const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map
 
 export function buildWorkbook(d: RangeData, from: string, to: string) {
   const cfg = d.config, idx = dayIndex(d), members = reportingMembers(d.members, d.reports);
-  const daily: Cell[][] = [["날짜", "파트", "이름", ...metricHead(cfg), "환산 수가(원)", "평가 점수"]];
+  const daily: Cell[][] = [["날짜", "파트", "이름", ...metricHead(cfg), "환산 수가(원)", "평가 점수", "비고"]];
   const detail: Cell[][] = [DETAIL_HEAD];
   const totals = new Map<number, { days: number; m: number[]; fee: number; score: number }>();
   for (const date of datesBetween(from, to)) for (const mem of members) {
     const day = idx.get(date, mem.id);
-    if (!day.start && !day.end && day.attendance == null) continue;
+    const has = !!(day.start || day.end || day.attendance != null);
+    if (!has && !day.leave && !day.expected) continue;
     const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
-    daily.push([date, mem.part, mem.name, ...vals, f, s]);
+    const memo = day.leave ? "휴가" : day.expected ? [!day.start && "시작 전 보고 안 보냄", !day.end && "마감 보고 안 보냄"].filter(Boolean).join(", ") : "";
+    daily.push([date, mem.part, mem.name, ...vals, f, s, memo]);
     detail.push(...detailRows(date, mem.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, cfg));
     const t = totals.get(mem.id) ?? { days: 0, m: vals.map(() => 0), fee: 0, score: 0 };
-    t.days++; t.m = t.m.map((x, i) => x + vals[i]); t.fee += f; t.score += s;
+    if (has) t.days++;
+    t.m = t.m.map((x, i) => x + vals[i]); t.fee += f; t.score += s;
     totals.set(mem.id, t);
   }
   const summary: Cell[][] = [["파트", "이름", "보고 일수", ...metricHead(cfg), "환산 수가 합계(원)", "평가 점수 합계", "일평균 점수"]];
@@ -86,14 +89,14 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
 export function templateWorkbook(cfg: Config) {
   const ex: Cell[][] = [
     ["2026-12-01", "이영민", L.startFlag, "", "", "30분 텀", "", "오후반휴", "", "", ""],
-    ["2026-12-01", "이영민", L.schedule, "", "08:30", "30분 텀", "홍*동", "", "입원", "NDT,OS", ""],
+    ["2026-12-01", "이영민", L.schedule, "", "08:30", "30분 텀", "홍*동", "", "입원", "NDT,SO", ""],
     ["2026-12-01", "이영민", L.am830, "", "", "", "", "O", "", "", ""],
     ["2026-12-01", "이영민", L.missed, "김*수", "", "", "", "", "외래", cfg.missedReasons[0] ?? "", ""],
     ["2026-12-01", "이영민", L.extra, "박*희", "외래", cfg.fees[0]?.name ?? "", "", "", "", "", ""],
     ["2026-12-01", "이영민", L.d3, "", "", "", "", 3, "", "", ""],
     ["2026-12-01", "이영민", L.tetrax, "", "", "", "", 1, "", "", ""],
     ["2026-12-01", "이영민", L.feedback, "최*영", "칭찬", "", "친절한 설명", "", "", "", ""],
-    ["2026-12-01", "이영민", L.incident, "", "아차사고", "보고서 O", "보행 중 미끄러질 뻔함", "", "", "", ""],
+    ["2026-12-01", "이영민", L.incident, "", INCIDENT_KINDS[0], "보고서 O", "보행 중 미끄러질 뻔함", "", "입원", cfg.incidentItems[0] ?? "", ""],
     ["2026-12-01", "이영민", L.saturday, "정*호", "", cfg.fees[0]?.name ?? "", "", "", "", "", ""],
     ["2026-12-01", "이영민", L.lunch, "한*진", "교직원", "", "", "", "외래", (cfg.lunchItems.slice(0, 2)).join(","), ""],
     ["2026-12-01", "이영민", L.consult, "윤*아", "", "", "", "", "입원", cfg.consultTopics[0] ?? "", "O"],
@@ -106,10 +109,10 @@ export function templateWorkbook(cfg: Config) {
   const guide = XLSX.utils.aoa_to_sheet([
     ["항목", "쓰는 칸"],
     [L.startFlag, "값=오전반휴 / 오후반휴 / 점심시간 활성화"],
-    [L.schedule, "구분=시간(08:30), 세부=30분 텀 또는 20분 텀, 내용=환자명, 외래/입원, 선택항목=NDT,OS,SS,CPT 중 쉼표로"],
+    [L.schedule, `구분=시간(08:30), 세부=30분 텀 또는 20분 텀, 내용=환자명, 외래/입원, 선택항목=${MAIN_TX.join(",")} 중 쉼표로`],
     [L.am830, "값=O 또는 X"], [L.missed, `환자명, 외래/입원, 선택항목=사유(${cfg.missedReasons.join("·")}·기타), 기타면 내용에 적기`],
     [L.extra, "환자명, 구분=입원/외래, 세부=처방항목"], [L.d3, "값=건수"], [L.tetrax, "값=건수"], [L.feedback, "환자명, 구분=칭찬/불만, 내용=사유"],
-    [L.incident, "구분=아차사고/무해사건/위해사건/적신호사건, 세부=보고서 O/X, 내용=사유"],
+    [L.incident, `구분=${INCIDENT_KINDS.join("/")}, 외래/입원, 선택항목=사건 항목(${cfg.incidentItems.join("·")}) 쉼표로(기타는 「기타:내용」), 세부=보고서 O/X, 내용=사유`],
     [L.saturday, "환자명, 세부=치료항목"],
     [L.lunch, "환자명, 구분=교직원/일반, 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기)"],
     [L.consult, "환자명, 외래/입원, 선택항목=상담내용 쉼표로(기타면 내용에 적기), 환자경험=O"],
@@ -193,7 +196,14 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
       case L.d3: end().d3 = Number(value) || 0; break;
       case L.tetrax: end().tetrax = Number(value) || 0; break;
       case L.feedback: end().feedback.push({ name: s(patient), kind: s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
-      case L.incident: end().incidents.push({ kind: s(kind) || "아차사고", type: pt(type), reported: /O/i.test(s(sub)), reason: s(text) }); break;
+      case L.incident: {
+        const picks = list(pick), etc = picks.find(x => /^기타\s*[:：]/.test(x));
+        end().incidents.push({
+          kind: fixIncident(s(kind)) || INCIDENT_KINDS[0], type: pt(type), reported: /O/i.test(s(sub)), reason: s(text),
+          items: picks.map(x => (x === etc ? OTHER : x)), etc: etc?.replace(/^기타\s*[:：]\s*/, "") ?? "",
+        });
+        break;
+      }
       case L.saturday: end().saturday.push(rx()); break;
       case L.lunch: end().lunch.push({ name: s(patient), staff: s(kind) === "교직원", type: pt(type), items: list(pick).length ? list(pick) : s(sub) ? [s(sub)] : [], etc: s(text) }); break;
       case L.consult: {

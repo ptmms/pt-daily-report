@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type Member, type StartReport, mergeConfig, normalizeStart } from "../domain";
+import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
 export type InstructionRow = { id: number; work_date: string; member_id: number; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
-  instructions: InstructionRow[]; version?: string;
+  instructions: InstructionRow[]; leaves: Leave[]; version?: string;
 };
 
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
@@ -35,7 +35,7 @@ export function useRange(from: string, to: string, poll = 0) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
-        const d = { ...r, instructions: r.instructions ?? [], config: mergeConfig(r.config) };
+        const d = { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], config: mergeConfig(r.config) };
         memo.set(`${from}|${to}`, d);
         if (latest.current === `${from}|${to}`) { setData(d); setShownKey(`${from}|${to}`); setError(""); }
         break;
@@ -73,7 +73,15 @@ export function dayIndex(d: RangeData) {
     if (r.kind === "start") { x.start = normalizeStart(r.data); x.startRow = r; } else { x.end = r.data as EndReport; x.endRow = r; }
   }
   for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
-  return { get: (date: string, id: number) => map.get(key(date, id)) ?? {}, entries: map };
+  // 휴가·미제출은 보고가 없는 날에도 알아야 해서, 처음 물을 때 채워 둔다.
+  const worked = new Set(d.reports.map(r => r.work_date)), byId = new Map(d.members.map(m => [m.id, m]));
+  return {
+    get: (date: string, id: number) => {
+      const x = get(date, id), m = byId.get(id);
+      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = !!m && reportExpected(date, m, worked); }
+      return x;
+    },
+  };
 }
 
 /** 현황판·통계에 나오는 사람. 팀장은 그 기간에 보고를 낸 경우에만 넣는다. */

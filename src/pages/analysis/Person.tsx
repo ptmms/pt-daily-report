@@ -47,7 +47,8 @@ export default function Person() {
       ] },
       options: { indexAxis: "y", plugins: { legend: { position: "bottom" } }, scales: { x: { beginAtZero: true } } },
     };
-    const pts = [...ITEM_KEYS.map(k => [itemLabel(cfg, k), a.points[k] ?? 0] as const), ...cfg.items.map(it => [it.label, a.points[`custom:${it.id}`] ?? 0] as const)].filter(([, v]) => v);
+    const pts = [...ITEM_KEYS.map(k => [itemLabel(cfg, k), a.points[k] ?? 0] as const), ...cfg.items.map(it => [it.label, a.points[`custom:${it.id}`] ?? 0] as const),
+      ["시작 전 보고 안 보냄", a.points.noStart ?? 0] as const, ["마감 보고 안 보냄", a.points.noEnd ?? 0] as const, ["미실시 없음", a.points.noMissed ?? 0] as const].filter(([, v]) => v);
     const points: ChartConfiguration = {
       type: "bar",
       data: { labels: pts.map(x => x[0]), datasets: [{ label: "점수", data: pts.map(x => Math.round(x[1] * 10) / 10), backgroundColor: pts.map(x => (x[1] < 0 ? "#C0352B" : "#2F855A")), borderRadius: 3 }] },

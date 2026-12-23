@@ -76,3 +76,21 @@ CREATE TABLE IF NOT EXISTS instructions (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS instructions_day ON instructions (work_date, member_id);
+
+-- 휴가. 시작일~종료일(하루면 같은 날). 휴가인 날은 보고를 안 내도 점수에 반영하지 않는다.
+CREATE TABLE IF NOT EXISTS leaves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leaves_member ON leaves (member_id, start_date);
+
+-- 개인 설정(추가처방 치료실 고정, 묶음 1~4). value 는 JSON.
+CREATE TABLE IF NOT EXISTS member_prefs (
+  member_id INTEGER PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
