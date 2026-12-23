@@ -51,12 +51,27 @@ export function Toggle<T extends string>({ value, options, onChange, label }: { 
 
 export type Tone = "pink" | "green" | "red";
 const TONE: Record<Tone, { accent: string; on: string; chip: string }> = {
-  pink: { accent: "accent-[#F4B3C7]", on: "font-semibold text-[#9B2C55]", chip: "" },
-  green: { accent: "accent-[#9FDDB8]", on: "font-semibold text-[#1F6B43]", chip: "" },
-  red: { accent: "accent-[#F2B1AA]", on: "font-semibold text-[#9B2C22]", chip: "" },
+  pink: { accent: "soft-pink", on: "font-medium text-[#A9446B]", chip: "" },
+  green: { accent: "soft-green", on: "font-medium text-[#2F7D55]", chip: "" },
+  red: { accent: "soft-red", on: "font-medium text-[#B0483D]", chip: "" },
 };
-/** 체크 칸 하나. 입원/외래는 옅은 분홍, 나머지는 옅은 녹색으로 칠한다. */
-export const boxCls = (tone: Tone = "green", size = "h-[0.5cm] w-[0.5cm]") => `${size} shrink-0 cursor-pointer rounded-[2px] ${TONE[tone].accent}`;
+/** 체크 칸 하나. 입원/외래는 옅은 분홍, 나머지는 옅은 녹색. 색과 체크 표시는 styles.css 의 .soft-box. */
+export const boxCls = (tone: Tone = "green", size = "h-[17px] w-[17px]") => `soft-box ${size} shrink-0 cursor-pointer ${TONE[tone].accent}`;
+
+const PICK = {
+  amber: ["#FFF9EA", "#EFD9A6", "#7A5200"], blue: ["#EFF6FF", "#C3D9F5", "#2C5A94"], green: ["#F0FAF3", "#BFE3CB", "#2B6E48"],
+  violet: ["#F7F3FE", "#D8CBF0", "#5F4694"], coral: ["#FFF3F0", "#F3CFC5", "#98463A"], teal: ["#ECF8FA", "#B9DEE3", "#1F6570"],
+} as const;
+/** 둘째 줄: 고르는 항목을 옅은 색 띠로 묶어 첫 줄과 구별한다. 보고 항목마다 색이 다르다. */
+export function PickRow({ label, color, children }: { label: string; color: keyof typeof PICK; children: ReactNode }) {
+  const [bg, line, ink] = PICK[color];
+  return (
+    <div className="flex items-center gap-2 rounded-md border px-2 py-1" style={{ background: bg, borderColor: line }}>
+      <span className="shrink-0 border-r pr-2 text-[13px] font-semibold" style={{ color: ink, borderColor: line }}>{label}</span>
+      {children}
+    </div>
+  );
+}
 
 /** 네모 칸 고르기. multiple 이 아니면 하나만 고른다(다시 누르면 풀림). 「기타」 옆에는 바로 적는 칸이 붙는다. */
 export function Boxes({ options, value, onChange, label, multiple, tone = "green", compact, etc, onEtc, chips }: {
@@ -71,7 +86,7 @@ export function Boxes({ options, value, onChange, label, multiple, tone = "green
     onChange(multiple ? (on ? picked.filter(x => x !== o) : [...picked, o]) : on ? [] : [o]);
   };
   return (
-    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-1 gap-y-1" : "gap-x-3 gap-y-1.5"}`}>
+    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-0.5 gap-y-1" : "gap-x-3 gap-y-1.5"}`}>
       {options.map(o => (
         <span key={o} className={`inline-flex items-center ${compact ? "gap-0.5 pr-0.5" : "gap-1"}`}>
           <label className={`inline-flex cursor-pointer items-center ${compact ? "gap-0.5" : "gap-1"} text-[14px] leading-none whitespace-nowrap ${chips?.[o] ? `rounded-md border px-2 py-1 ${chips[o]}` : ""}`}>

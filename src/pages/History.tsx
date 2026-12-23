@@ -20,7 +20,8 @@ export default function History() {
   }, []);
 
   const reported = new Set((rows ?? []).map(r => r.work_date));
-  const isExpected = (d: string) => !!me && reportExpected(d, { role: me.role, created_at: info.created_at }, info.worked);
+  const expectedOn = (d: string) => (me ? reportExpected(d, { role: me.role, created_at: info.created_at }, info.worked) : undefined);
+  const isExpected = (d: string) => { const x = expectedOn(d); return !!x && (x.start || x.end); };
   const isLeave = (d: string) => !!me && onLeave(info.leaves, me.id, d);
   // 첫 보고부터 오늘까지: 보고한 날에, 휴가인 날과 보고를 안 낸 날도 같이 보여 준다.
   const oldest = [...reported].sort()[0], last = [...reported, todayKst()].sort().at(-1)!;
@@ -47,14 +48,14 @@ export default function History() {
               {days.map(d => {
                 const s = rows!.find(r => r.work_date === d && r.kind === "start");
                 const e = rows!.find(r => r.work_date === d && r.kind === "end");
-                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], leave: isLeave(d), expected: isExpected(d) };
-                const none = day.leave ? <span className="rounded bg-[#FCE8EF] px-1.5 py-0.5 text-[#8A1F44]">휴가</span> : day.expected ? <span className="text-[#A42A22]">안 냄</span> : "—";
+                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], leave: isLeave(d), expected: expectedOn(d) };
+                const none = (k: "start" | "end") => day.leave ? <span className="rounded bg-[#FCE8EF] px-1.5 py-0.5 text-[#8A1F44]">휴가</span> : day.expected?.[k] ? <span className="text-[#A42A22]">안 냄</span> : "—";
                 const m = metrics(day, config);
                 return (
                   <tr key={d} className="border-t border-[#E6ECF0]">
                     <td className="px-4 py-3 font-medium">{dateKo(d)}{hasSevere(day.end) && <span className="ml-2 rounded bg-[#C0352B] px-1.5 py-0.5 text-xs text-white">위해사건</span>}</td>
-                    <td className="px-3 py-3 text-sm text-[#3B5566]">{s ? timeKo(s.updated_at) : none}</td>
-                    <td className="px-3 py-3 text-sm text-[#3B5566]">{e ? timeKo(e.updated_at) : none}{e?.edited_by && <span className="block text-xs text-[#A86A00]">{e.edited_by} 수정</span>}</td>
+                    <td className="px-3 py-3 text-sm text-[#3B5566]">{s ? timeKo(s.updated_at) : none("start")}</td>
+                    <td className="px-3 py-3 text-sm text-[#3B5566]">{e ? timeKo(e.updated_at) : none("end")}{e?.edited_by && <span className="block text-xs text-[#A86A00]">{e.edited_by} 수정</span>}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.schedule}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.extra}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.d3} · {m.tetrax}</td>

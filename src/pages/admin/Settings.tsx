@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, INCIDENT_KINDS, type JournalItem, type JournalRepeat, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { REPEAT_LABEL } from "../Journal";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
 
@@ -45,6 +46,7 @@ export default function Settings() {
   };
   const patchCfg = (c: Config) => { setCfg(c); setCfgDirty(true); };
   const saveCfg = () => run(async () => {
+    if (cfg?.journalItems.some(x => !x.name.trim())) throw new Error("이름이 빈 팀장일지 항목이 있어요. 이름을 적거나 삭제해 주세요");
     const r = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: cfg } });
     setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false);
   }, "설정을 저장했어요");
@@ -247,10 +249,10 @@ export default function Settings() {
 
       <section className={card}>
         <h2 className="text-[19px] font-semibold">항목별 평가 점수</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 지난 평일에 보고가 없을 때 하루에 한 번 더해요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 08:30, 마감 보고는 18:00이 되도록 없으면 적용되고, 늦게라도 보내면 없어져요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
-            ["noStart", "업무 시작 전 보고 보내지 않음"], ["noEnd", "업무 마감 보고 보내지 않음"], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
+            ["noStart", "업무 시작 전 보고 보내지 않음 (08:30부터)"], ["noEnd", "업무 마감 보고 보내지 않음 (18:00부터)"], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
             ["extra", "4. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "4. 외래환자 추가처방 명당"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
             ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],
@@ -317,6 +319,12 @@ export default function Settings() {
       </section>
 
       <section className={card}>
+        <h2 className="text-[19px] font-semibold">팀장일지 항목</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">⋮⋮ 를 끌거나 ▲▼ 로 순서를 바꾸고, 색 네모를 눌러 색을 골라요. 「반복」은 이 항목을 고르면 처음에 채워지는 값이에요. 항목을 지워도 적어 둔 일지는 회색으로 남아요.</p>
+        <JournalItems items={cfg.journalItems} onChange={journalItems => patchCfg({ ...cfg, journalItems })} />
+      </section>
+
+      <section className={card}>
         <h2 className="text-[19px] font-semibold">점심시간</h2>
         <div className="mt-3 flex items-center gap-2">
           <input type="time" aria-label="점심 시작" value={cfg.lunch.from} onChange={e => patchCfg({ ...cfg, lunch: { ...cfg.lunch, from: e.target.value } })} className={`${inputCls} w-32`} />~
@@ -334,6 +342,38 @@ export default function Settings() {
         </div>
       )}
     </main>
+  );
+}
+
+function JournalItems({ items, onChange }: { items: JournalItem[]; onChange: (v: JournalItem[]) => void }) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= items.length) return;
+    const l = [...items]; const [x] = l.splice(from, 1); l.splice(to, 0, x); onChange(l);
+  };
+  const put = (i: number, p: Partial<JournalItem>) => onChange(items.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const arrow = "grid h-7 w-6 place-items-center rounded text-[12px] text-[#5B7180] hover:bg-[#EEF3F6] disabled:opacity-25";
+  return (
+    <div className="mt-4 grid gap-x-6 gap-y-1.5 md:grid-cols-2">
+      {items.map((it, i) => (
+        <div key={it.id} onDragOver={e => { if (drag == null) return; e.preventDefault(); if (over !== i) setOver(i); }}
+          onDrop={e => { e.preventDefault(); if (drag != null) move(drag, i); setDrag(null); setOver(null); }}
+          className={`flex items-center gap-1.5 rounded-md px-1 py-0.5 ${drag === i ? "opacity-40" : ""} ${over === i && drag !== null && drag !== i ? "bg-[#E3F0F2] ring-2 ring-[#0E6B78]/30" : ""}`}>
+          <span draggable aria-hidden title="끌어서 순서 바꾸기" onDragStart={e => { setDrag(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }} onDragEnd={() => { setDrag(null); setOver(null); }}
+            className="cursor-grab select-none px-1 text-[13px] text-[#9AACB8] active:cursor-grabbing">⋮⋮</span>
+          <input type="color" aria-label={`${it.name} 색`} value={it.color} onChange={e => put(i, { color: e.target.value })} className="h-7 w-8 shrink-0 cursor-pointer rounded border border-[#C9D6DE] bg-white p-0.5" />
+          <input aria-label="일지 항목 이름" value={it.name} maxLength={20} onChange={e => put(i, { name: e.target.value })} className={`${inputCls} w-28 flex-1 py-1`} />
+          <select aria-label={`${it.name} 반복`} value={it.repeat} onChange={e => put(i, { repeat: e.target.value as JournalRepeat })} className={`${inputCls} py-1 text-[14px]`}>
+            {Object.entries(REPEAT_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <button type="button" aria-label={`${it.name} 위로`} disabled={!i} onClick={() => move(i, i - 1)} className={arrow}>▲</button>
+          <button type="button" aria-label={`${it.name} 아래로`} disabled={i === items.length - 1} onClick={() => move(i, i + 1)} className={arrow}>▼</button>
+          <button type="button" className="px-1 text-sm text-[#A42A22]" onClick={() => onChange(items.filter((_, j) => j !== i))}>삭제</button>
+        </div>
+      ))}
+      <button type="button" className={`${btn} justify-self-start border-dashed py-1.5`} onClick={() => onChange([...items, { id: crypto.randomUUID().slice(0, 8), name: "새 항목", color: "#0E6B78", repeat: "" }])}>+ 일지 항목 추가</button>
+    </div>
   );
 }
 

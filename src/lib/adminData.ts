@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
+import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, dueNow, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -59,6 +59,13 @@ export function useRange(from: string, to: string, poll = 0) {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [load, poll, from, to]);
 
+  // 보고 마감 시각(08:30, 18:00)이 지나면 바뀐 보고가 없어도 점수를 다시 계산한다.
+  useEffect(() => {
+    let last = JSON.stringify(dueNow());
+    const t = setInterval(() => { const k = JSON.stringify(dueNow()); if (k !== last) { last = k; setData(d => d && { ...d }); } }, 20_000);
+    return () => clearInterval(t);
+  }, []);
+
   const reload = useCallback(() => load(false), [load]);
   return { data, error, reload, busy, stale: shownKey !== key };
 }
@@ -78,7 +85,7 @@ export function dayIndex(d: RangeData) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = !!m && reportExpected(date, m, worked); }
+      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = m && reportExpected(date, m, worked); }
       return x;
     },
   };

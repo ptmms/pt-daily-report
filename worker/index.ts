@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { DEFAULT_PIN, PARTS, SEED_MEMBERS, addDays, cleanPrefs, mergeConfig, todayKst } from "../src/domain";
+import { DEFAULT_PIN, PARTS, SEED_MEMBERS, addDays, cleanPrefs, cleanRepeat, mergeConfig, todayKst } from "../src/domain";
 import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
 type Me = { id: number; name: string; part: string; role: string; must_change: number };
@@ -104,6 +104,8 @@ app.use("/leaves/*", auth);
 app.use("/leaves", auth);
 app.use("/instructions", auth);
 app.use("/instructions/*", auth);
+app.use("/journal/*", auth, leaderOnly);
+app.use("/journal", auth, leaderOnly);
 app.use("/admin/*", auth, adminOnly);
 
 app.get("/me", c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), viewer: c.get("viewer"), today: todayKst() }));
@@ -186,6 +188,40 @@ app.delete("/leaves/:id", async c => {
   const id = Number(c.req.param("id")), no = await ownLeave(c, id);
   if (no) return no;
   await c.env.DB.prepare("DELETE FROM leaves WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+// --- 팀장일지 (팀장만) -------------------------------------------------------------------------
+// 반복 일지는 시작일이 기간보다 앞이라도 같이 보낸다. 어느 날에 보일지는 화면(journalOn)이 정한다.
+app.get("/journal", async c => {
+  const from = c.req.query("from"), to = c.req.query("to");
+  if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
+  const { results } = await c.env.DB.prepare(`SELECT id, work_date, item, item_name, text, repeat, repeat_until FROM journal
+    WHERE work_date BETWEEN ? AND ? OR (repeat <> '' AND work_date <= ? AND (repeat_until IS NULL OR repeat_until >= ?)) ORDER BY work_date, id`).bind(from, to, to, from).all();
+  return c.json({ entries: results });
+});
+async function checkJournal(c: Context<Env>) {
+  const b = await body(c), date = b.date, repeat = cleanRepeat(b.repeat), until = repeat && b.until ? b.until : null;
+  const item = clean(b.item, 40), itemName = clean(b.itemName, 20), text = clean(b.text, 4000);
+  if (!realDate(date)) return { res: bad(c, "날짜를 골라 주세요") };
+  if (!item || !itemName) return { res: bad(c, "항목을 골라 주세요") };
+  if (until !== null && (!realDate(until) || until < date)) return { res: bad(c, "반복이 끝나는 날을 확인해 주세요") };
+  return { v: [date, item, itemName, text, repeat, until, now()] };
+}
+app.post("/journal", async c => {
+  const x = await checkJournal(c);
+  if (x.res) return x.res;
+  await c.env.DB.prepare("INSERT INTO journal (work_date, item, item_name, text, repeat, repeat_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...x.v).run();
+  return c.json({ ok: true }, 201);
+});
+app.put("/journal/:id", async c => {
+  const x = await checkJournal(c);
+  if (x.res) return x.res;
+  const r = await c.env.DB.prepare("UPDATE journal SET work_date = ?, item = ?, item_name = ?, text = ?, repeat = ?, repeat_until = ?, updated_at = ? WHERE id = ?").bind(...x.v, Number(c.req.param("id"))).run();
+  return r.meta.changes ? c.json({ ok: true }) : bad(c, "이미 지워진 일지예요", 404);
+});
+app.delete("/journal/:id", async c => {
+  await c.env.DB.prepare("DELETE FROM journal WHERE id = ?").bind(Number(c.req.param("id"))).run();
   return c.json({ ok: true });
 });
 

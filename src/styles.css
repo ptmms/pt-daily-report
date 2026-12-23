@@ -301,3 +301,12 @@ a, button, [role="button"], summary { transition: color 0.18s, background-color 
   .owner-fade { animation: owner-fade-in 0.2s ease-out; }
   @media (min-width: 900px) { .owner-sheet { animation-name: owner-panel-in; } }
 }
+
+/* 일일 보고의 체크 칸: 브라우저 기본 체크(검은 표시)는 너무 진해서 옅은 바탕에 같은 계열의 부드러운 표시로 그린다. */
+.soft-box { appearance: none; border: 1.5px solid #bccbd4; border-radius: 4px; background: #fff center / 88% no-repeat; transition: background-color .12s, border-color .12s; }
+.soft-box:hover:not(:disabled) { border-color: #8fa6b3; }
+.soft-box:focus-visible { outline: 2px solid #0e6b78; outline-offset: 1px; }
+.soft-box:disabled { cursor: not-allowed; opacity: .55; }
+.soft-green:checked { background-color: #e3f5ea; border-color: #a9d9bd; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.4l3 3 6-6.6' fill='none' stroke='%2358ab7e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.soft-pink:checked { background-color: #fdeaf0; border-color: #ecbccd; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.4l3 3 6-6.6' fill='none' stroke='%23d2809d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.soft-red:checked { background-color: #fdeae7; border-color: #eec0b9; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.4l3 3 6-6.6' fill='none' stroke='%23d5877d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }

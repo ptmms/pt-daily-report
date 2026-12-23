@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, type Leave, type Prefs, type StartReport, cleanPrefs, dateKo, emptyEnd, emptyStart, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
+import { type EndReport, type Leave, type Prefs, type StartReport, DUE, cleanPrefs, dateKo, emptyEnd, emptyStart, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -136,7 +136,8 @@ export default function Report() {
       <div role="tablist" className="mt-3 grid grid-cols-2 border-b border-[#C9D6DE]">
         {(["start", "end"] as Kind[]).map(k => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`-mb-px flex flex-col items-start gap-0.5 border-b-[3px] px-2 pb-2 pt-1.5 text-left ${tab === k ? "border-[#0E6B78] bg-white text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`}>
+            className={`-mb-px flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b-[3px] px-2 pb-2 pt-1.5 text-left ${tab === k ? "border-[#0E6B78] bg-white text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`}>
+            <span className="grid gap-0.5">
             <span className="inline-flex items-center gap-1.5 text-[17px] font-semibold">
               {k === "start" ? "업무 시작 전 보고" : "업무 마감 보고"}
               {k === "start" ? <SunIcon /> : <MoonIcon />}
@@ -144,6 +145,11 @@ export default function Report() {
             <span className="text-sm">
               {saved[k] ? <span className="text-[#0B6B4F]">제출함 {timeKo(saved[k]!.updated_at)}</span> : "아직 안 냄"}
               {dirty[k] && <span className="ml-2 text-[#A86A00]">고친 내용 있음</span>}
+            </span>
+            </span>
+            <span className="rounded-md bg-[#F3F6F8] px-2.5 py-1 text-[13px] leading-snug text-[#4C6373]">
+              <b className="font-semibold text-[#A04A1E]">{DUE[k]}</b>까지 보내지 않으면 <b className="font-semibold">미제출 점수</b>가 적용돼요
+              <span className="block text-[12px] text-[#6B8392]">휴가·주말·공휴일은 제외</span>
             </span>
           </button>
         ))}

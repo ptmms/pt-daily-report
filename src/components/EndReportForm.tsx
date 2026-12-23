@@ -3,7 +3,7 @@ import {
   type Config, type EndReport, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
   blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, rxHeads,
 } from "../domain";
-import { Boxes, Line, ListEditor, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
+import { Boxes, Line, ListEditor, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
 const NAME_HINT = "환자명 예: 홍*동";
 const nameCls = `${inputCls} w-32 py-1`;
@@ -101,7 +101,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
         <label className="inline-flex cursor-pointer items-center gap-1 text-[14px] leading-none">
           <input type="checkbox" checked={!!r.bid} className={boxCls("pink")} aria-label={`${who} BID`}
             onChange={e => put(e.target.checked ? { bid: true, type: "입원" } : { bid: false, type: r.type })} />
-          <span className={r.bid ? "font-semibold text-[#9B2C55]" : "text-[#3B5566]"}>BID</span>
+          <span className={r.bid ? "font-medium text-[#A9446B]" : "text-[#3B5566]"}>BID</span>
         </label>
       )}
     </span>
@@ -120,7 +120,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
         <label className="inline-flex cursor-pointer items-center gap-1 text-[14px] leading-none">
           <input type="checkbox" checked={r.bid} className={boxCls("pink")} aria-label={`${who} BID`}
             onChange={e => put(e.target.checked ? { bid: true, type: "입원", days: 0 } : { bid: false, type: r.type, days: r.days })} />
-          <span className={r.bid ? "font-semibold text-[#9B2C55]" : "text-[#3B5566]"}>BID</span>
+          <span className={r.bid ? "font-medium text-[#A9446B]" : "text-[#3B5566]"}>BID</span>
         </label>
       </span>
     );
@@ -155,10 +155,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
           <BundleButtons row={r} group={group} groups={config.rxGroups} prefs={mine} onPrefs={p => save({ rxFixed: p.rxFixed, bundles: p.bundles })} apply={put} />
         </>)}
       </Line>
-      <Line>
+      <PickRow label="치료항목" color={key === "extra" ? "green" : key === "saturday" ? "violet" : "coral"}>
         <Boxes label={`${L(key)} 치료항목`} multiple options={[...(group?.items ?? []), ...gone, OTHER]} value={r.items}
           onChange={items => put({ items, group: group?.name ?? "" })} etc={r.etc} onEtc={etc => put({ etc })} compact />
-      </Line>
+      </PickRow>
     </>);
   };
   const nameInput = (key: RxKey, name: string, put: (p: { name: string }) => void) => (
@@ -181,10 +181,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value })} className={nameCls} />
                 {typeBoxes(r, put, "미실시 환자", true)}
               </Line>
-              <Line>
+              <PickRow label="사유선택" color="blue">
                 <Boxes label="미실시 사유" options={[...config.missedReasons, OTHER]} value={r.reason} onChange={x => put({ reason: x[0] ?? "" })}
                   etc={r.etc} onEtc={etc => put({ etc })} compact />
-              </Line>
+              </PickRow>
             </>)} />
         </Section>
       )}
@@ -233,11 +233,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                       <input type="checkbox" checked={r.reported} onChange={e => put({ reported: e.target.checked })} className={boxCls()} />보고서 작성
                     </label>
                   </Line>
-                  <div className="flex items-center gap-2 rounded-md border border-[#EFD9A6] bg-[#FFF9EA] px-2 py-1">
-                    <span className="shrink-0 border-r border-[#EFD9A6] pr-2 text-[13px] font-semibold text-[#7A5200]">사유선택</span>
+                  <PickRow label="사유선택" color="amber">
                     <Boxes label="환자사건 사유선택" multiple options={[...config.incidentItems, OTHER]} value={r.items} onChange={items => put({ items })}
                       etc={r.etc} onEtc={etc => put({ etc })} compact />
-                  </div>
+                  </PickRow>
                 </div>
                 <textarea aria-label="환자사건 내용입력" placeholder="내용입력" value={r.reason} onChange={e => put({ reason: e.target.value })} rows={2}
                   className={`${inputCls} min-w-52 flex-1 resize-y py-1 leading-snug`} />
@@ -280,10 +279,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                   </label>
                 )}
               </Line>
-              <Line>
+              <PickRow label="상담내용" color="teal">
                 <Boxes label="상담내용" multiple options={[...config.consultTopics, OTHER]} value={r.topics} onChange={topics => put({ topics })}
                   etc={r.etc} onEtc={etc => put({ etc })} compact />
-              </Line>
+              </PickRow>
             </>)} />
         </Section>
       )}

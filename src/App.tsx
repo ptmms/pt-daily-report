@@ -31,6 +31,7 @@ function Shell() {
   if (me.must_change && !skipPin && p !== "/account") return <Navigate to="/account" replace />;
   const viewOnly = p === "/admin" || p === "/admin/stats" || p.startsWith("/admin/analysis");
   if (p.startsWith("/admin") && !(admin || (viewer && viewOnly))) return <Navigate to="/report" replace />;
+  if (p === "/journal" && !leader) return <Navigate to="/report" replace />;
   if (p === "/admin/settings" && !leader) return <Navigate to="/admin" replace />;
 
   return (
@@ -45,6 +46,7 @@ function Shell() {
           <nav className="flex flex-wrap gap-0.5" aria-label="메뉴">
             <NavLink to="/report" className={link}>일일 보고</NavLink>
             <NavLink to="/leave" className={link}>휴가</NavLink>
+            {leader && <NavLink to="/journal" className={link}>팀장일지</NavLink>}
             <NavLink to="/history" className={link}>내 이력</NavLink>
             {(admin || viewer) && <NavLink to="/admin" end className={link}>현황판</NavLink>}
             {(admin || viewer) && <NavLink to="/admin/stats" className={link}>통계</NavLink>}

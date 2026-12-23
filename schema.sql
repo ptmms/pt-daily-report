@@ -94,3 +94,17 @@ CREATE TABLE IF NOT EXISTS member_prefs (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- 팀장일지. 팀장만 보고 쓴다. item 은 설정(journalItems)의 항목 id, item_name 은 항목이 지워져도 보이도록 남기는 이름.
+-- repeat: '' / week / month / year. 반복이면 work_date 부터 repeat_until(비면 계속)까지 되풀이해 보인다.
+CREATE TABLE IF NOT EXISTS journal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_date TEXT NOT NULL,
+  item TEXT NOT NULL,
+  item_name TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  repeat TEXT NOT NULL DEFAULT '',
+  repeat_until TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS journal_day ON journal (work_date);

@@ -42,7 +42,11 @@ export type Weights = {
 };
 /** once: BID 를 눌러도 1회만 세는 항목(「기타」 포함 가능) */
 export type RxGroup = { name: string; items: string[]; once: string[] };
+/** 팀장일지 항목. repeat 는 이 항목을 골랐을 때 처음 채워지는 반복. */
+export type JournalRepeat = "" | "week" | "month" | "year";
+export type JournalItem = { id: string; name: string; color: string; repeat: JournalRepeat };
 export type Config = {
+  journalItems: JournalItem[];
   items: CustomItem[]; fees: Fee[]; weights: Weights; lunch: { from: string; to: string };
   missedReasons: string[]; lunchItems: string[]; consultTopics: string[]; incidentItems: string[];
   /** 추가처방·토요외래·점심시간 치료에서 고르는 치료항목. lunchItems 는 치료실 구분이 없던 예전 점심 기록을 읽을 때만 쓴다. */
@@ -67,7 +71,15 @@ const fixMain = (x: string) => (x === "OS" ? "SO" : x === "CPT" ? "SP" : x);
 const fixTx = (x: string) => (x === "SE" ? "SP" : x);
 export const fixIncident = (x: string) => (x === "아차사고" ? "근접오류" : x);
 
+const JOURNAL_DEFAULT: [string, string, string, JournalRepeat?][] = [
+  ["memo", "메모필독", "#E03131"], ["holiday", "휴일근무", "#F59F00"], ["weekly", "주간반복", "#2F9E44", "week"], ["monthly", "월간반복", "#0CA678", "month"],
+  ["yearly", "년간반복", "#0B7285", "year"], ["notice", "공지", "#1C7ED6"], ["consult", "상담", "#D6336C"], ["edu", "교육", "#7048E8"], ["training", "훈련", "#AE3EC9"],
+  ["meeting", "회의", "#364FC7"], ["repair", "장비수리", "#A0522D"], ["stock", "장비입고", "#74B816"], ["discard", "장비폐기", "#868E96"], ["approve", "결제승인", "#E8590C"],
+  ["support", "지원", "#22B8CF"], ["academy", "산학", "#9775FA"], ["work", "업무", "#5C7080"], ["condolence", "조문", "#212529"], ["visit", "병문안", "#F783AC"],
+];
+
 export const DEFAULT_CONFIG: Config = {
+  journalItems: JOURNAL_DEFAULT.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "" })),
   items: [],
   fees: [
     { name: "예시) 도수치료", price: 50000 },
@@ -115,9 +127,19 @@ const incidentWeights = (v: Record<string, number> | undefined) => {
   return { ...DEFAULT_CONFIG.weights.incident, ...(old === undefined ? {} : { 근접오류: old }), ...rest };
 };
 
+const REPEATS: JournalRepeat[] = ["", "week", "month", "year"];
+export const cleanRepeat = (v: unknown): JournalRepeat => (REPEATS.includes(v as JournalRepeat) ? (v as JournalRepeat) : "");
+const journalItems = (v: unknown): JournalItem[] => {
+  if (!Array.isArray(v)) return DEFAULT_CONFIG.journalItems;
+  const seen = new Set<string>();
+  return v.map(x => ({ id: String(x?.id ?? "").trim().slice(0, 40), name: String(x?.name ?? "").trim().slice(0, 20), color: /^#[0-9a-f]{6}$/i.test(x?.color) ? String(x.color) : "#5C7080", repeat: cleanRepeat(x?.repeat) }))
+    .filter(x => x.id && x.name && !seen.has(x.id) && !!seen.add(x.id)).slice(0, 100);
+};
+
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
   const c = raw ?? {};
   return {
+    journalItems: journalItems(c.journalItems),
     items: Array.isArray(c.items) ? c.items : DEFAULT_CONFIG.items,
     fees: Array.isArray(c.fees) ? c.fees.map(f => ({ ...f, name: fixTx(String(f?.name ?? "")) })) : DEFAULT_CONFIG.fees,
     // 외래 점수가 따로 없던 설정은 그때 쓰던 추가처방 점수를 그대로 이어받는다.
@@ -275,12 +297,13 @@ export const ITEM_UNIT: Record<ItemKey, string> = {
   incident: "건", saturday: "명", lunch: "명", consult: "건", experience: "명", attendance: "점",
 };
 
+export type Expected = { start: boolean; end: boolean };
 export type DayInput = {
   start?: StartReport | null; end?: EndReport | null; attendance?: number | null;
   /** 휴가인 날 */
   leave?: boolean;
-  /** 보고를 냈어야 하는 날(reportExpected). 휴가면 보지 않는다. */
-  expected?: boolean;
+  /** 보고를 냈어야 하는 때가 지났는지(reportExpected). 휴가면 보지 않는다. */
+  expected?: Expected;
 };
 export type Metrics = Record<string, number>;
 
@@ -312,10 +335,10 @@ export function metrics(day: DayInput, cfg: Config): Metrics {
 
 /** 보고를 안 냈거나 미실시가 없어서 붙는 점수. 휴가인 날은 미제출을 보지 않는다. */
 export function dutyPoints(day: DayInput, cfg: Config) {
-  const w = cfg.weights, due = !!day.expected && !day.leave;
+  const w = cfg.weights, due = day.leave ? undefined : day.expected;
   return {
-    noStart: due && !day.start ? w.noStart : 0,
-    noEnd: due && !day.end ? w.noEnd : 0,
+    noStart: due?.start && !day.start ? w.noStart : 0,
+    noEnd: due?.end && !day.end ? w.noEnd : 0,
     noMissed: day.end && !isHidden(cfg, "missed") && !heads(normalizeEnd(day.end).missed) ? w.noMissed : 0,
   };
 }
@@ -403,13 +426,39 @@ export type Leave = { id: number; member_id: number; start_date: string; end_dat
 export const onLeave = (leaves: Leave[], memberId: number, date: string) => leaves.some(l => l.member_id === memberId && l.start_date <= date && date <= l.end_date);
 
 const kstDate = (utc: string) => { const t = Date.parse(`${utc.replace(" ", "T")}Z`); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ""; };
+/** 이 시각(한국 시간)이 되도록 보고가 없으면 「보내지 않음」 점수를 매긴다. 나중에 보고를 내면 점수는 없어진다. */
+export const DUE = { start: "08:30", end: "18:00" } as const;
+/** 오늘 어느 보고의 마감이 지났는지. 값이 바뀌면 점수를 다시 계산한다. */
+export function dueNow(now = Date.now()): Expected & { today: string } {
+  const k = new Date(now + 9 * 3600e3), hm = k.toISOString().slice(11, 16);
+  return { today: k.toISOString().slice(0, 10), start: hm >= DUE.start, end: hm >= DUE.end };
+}
 /**
- * 보고를 냈어야 하는 날인가: 지난 평일, 팀에서 누구라도 보고한 날(공휴일 제외), 명단에 들어온 뒤. 팀장은 보지 않는다.
+ * 보고를 냈어야 하는가: 평일, 팀에서 누구라도 보고한 날(공휴일 제외), 명단에 들어온 뒤. 오늘은 DUE 시각부터. 팀장은 보지 않는다.
  * 휴가는 따로 본다(dutyPoints).
  */
-export function reportExpected(date: string, m: { role: string; created_at?: string }, worked: Set<string>) {
-  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return dow >= 1 && dow <= 5 && date < todayKst() && m.role !== "leader" && worked.has(date) && (!m.created_at || date >= kstDate(m.created_at));
+export function reportExpected(date: string, m: { role: string; created_at?: string }, worked: Set<string>, now = Date.now()): Expected {
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay(), t = dueNow(now);
+  const ok = dow >= 1 && dow <= 5 && date <= t.today && m.role !== "leader" && worked.has(date) && (!m.created_at || date >= kstDate(m.created_at));
+  return { start: ok && (date < t.today || t.start), end: ok && (date < t.today || t.end) };
+}
+
+// --- 달력·팀장일지 ---------------------------------------------------------------------------
+/** 달(YYYY-MM)의 달력에 나오는 날짜. 일요일부터 토요일까지 주 단위로 채운다. */
+export function monthGrid(month: string) {
+  const first = `${month}-01`, last = periodRange("month", first, "", "")[1];
+  const from = addDays(first, -new Date(`${first}T00:00:00Z`).getUTCDay()), to = addDays(last, 6 - new Date(`${last}T00:00:00Z`).getUTCDay());
+  return datesBetween(from, to);
+}
+export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null };
+/** 이 일지가 그날 보이는가. 매월 31일처럼 없는 날은 그달 마지막 날로 본다. */
+export function journalOn(e: JournalEntry, date: string) {
+  if (date === e.work_date) return true;
+  if (!e.repeat || date < e.work_date || (e.repeat_until && date > e.repeat_until)) return false;
+  if (e.repeat === "week") return (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${e.work_date}T00:00:00Z`)) % (7 * 86400e3) === 0;
+  if (e.repeat === "year" && date.slice(5, 7) !== e.work_date.slice(5, 7)) return false;
+  const last = periodRange("month", date, "", "")[1].slice(8), want = e.work_date.slice(8);
+  return date.slice(8) === (want > last ? last : want);
 }
 /** 새벽 1시부터 아침 9시 전까지는 시작 전 보고, 나머지는 마감 보고. */
 export const kindByHour = (now = Date.now()): "start" | "end" => { const h = new Date(now + 9 * 3600e3).getUTCHours(); return h >= 1 && h < 9 ? "start" : "end"; };
