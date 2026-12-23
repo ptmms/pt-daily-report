@@ -59,7 +59,7 @@ export function useRange(from: string, to: string, poll = 0) {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [load, poll, from, to]);
 
-  // 보고 마감 시각(08:30, 18:00)이 지나면 바뀐 보고가 없어도 점수를 다시 계산한다.
+  // 보고 마감 시각(DUE)이 지나면 바뀐 보고가 없어도 점수를 다시 계산한다.
   useEffect(() => {
     let last = JSON.stringify(dueNow());
     const t = setInterval(() => { const k = JSON.stringify(dueNow()); if (k !== last) { last = k; setData(d => d && { ...d }); } }, 20_000);

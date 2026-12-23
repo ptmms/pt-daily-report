@@ -429,7 +429,7 @@ export const onLeave = (leaves: Leave[], memberId: number, date: string) => leav
 
 const kstDate = (utc: string) => { const t = Date.parse(`${utc.replace(" ", "T")}Z`); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ""; };
 /** 이 시각(한국 시간)이 되도록 보고가 없으면 「보내지 않음」 점수를 매긴다. 나중에 보고를 내도 점수는 남는다. */
-export const DUE = { start: "08:30", end: "18:00" } as const;
+export const DUE = { start: "09:00", end: "18:00" } as const;
 /**
  * 마감 시각을 넘겨 처음 낸 보고인가. 제때 낸 뒤 고친 것은 늦은 것이 아니다(submitted_at 은 처음 낸 시각).
  * 엑셀로 새로 넣은 보고는 실제로 낸 시각을 몰라서(submitted_at 이 빔, 예전 것은 두 시각이 같음) 늦은 것으로 보지 않는다.
@@ -456,6 +456,49 @@ export function reportExpected(date: string, m: { role: string; created_at?: str
 
 // --- 달력·팀장일지 ---------------------------------------------------------------------------
 /** 달(YYYY-MM)의 달력에 나오는 날짜. 일요일부터 토요일까지 주 단위로 채운다. */
+/** 달력에서 고른 날짜들. 이어진 날은 한 묶음이고, 묶음끼리는 겹치거나 붙어 있지 않다. */
+export type DateRange = { start: string; end: string };
+export function addRange(list: DateRange[], r: DateRange): DateRange[] {
+  const out: DateRange[] = [];
+  for (const x of [...list, r].sort((a, b) => a.start.localeCompare(b.start))) {
+    const last = out[out.length - 1];
+    if (last && x.start <= addDays(last.end, 1)) { if (x.end > last.end) last.end = x.end; }
+    else out.push({ ...x });
+  }
+  return out;
+}
+export const inRanges = (list: DateRange[], d: string) => list.some(r => r.start <= d && d <= r.end);
+export function toggleDay(list: DateRange[], d: string): DateRange[] {
+  if (!inRanges(list, d)) return addRange(list, { start: d, end: d });
+  return list.flatMap(r => (d < r.start || d > r.end ? [r] : [{ start: r.start, end: addDays(d, -1) }, { start: addDays(d, 1), end: r.end }].filter(x => x.start <= x.end)));
+}
+export const rangeDates = (list: DateRange[]) => list.flatMap(r => datesBetween(r.start, r.end));
+
+/** 위쪽 메뉴. 순서는 사람마다 끌어서 바꾼다. */
+export const MENUS = ["report", "leave", "journal", "history", "admin", "stats", "analysis", "excel", "settings"] as const;
+export type Menu = (typeof MENUS)[number];
+export const MENU_LABEL: Record<Menu, string> = { report: "일일 보고", leave: "휴가", journal: "팀장일지", history: "내 이력", admin: "현황판", stats: "통계", analysis: "분석", excel: "엑셀", settings: "설정" };
+/** 저장된 순서를 쓰되, 없는 메뉴는 원래 순서대로 뒤에 붙인다. */
+export function menuOrder(raw: unknown): Menu[] {
+  const saved = Array.isArray(raw) ? [...new Set(raw)].filter((k): k is Menu => (MENUS as readonly unknown[]).includes(k)) : [];
+  return [...saved, ...MENUS.filter(k => !saved.includes(k))];
+}
+/** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. 앞의 넷은 위임 관리자에게는 늘 있다. */
+export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
+export const VIEW_MENUS = [...REPORT_VIEWS, "journal"] as const satisfies readonly Menu[];
+export type View = (typeof VIEW_MENUS)[number];
+export type Views = Record<string, View[]>;
+/** 팀원 id → 볼 수 있는 메뉴. 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다. */
+export function cleanViews(raw: unknown): Views {
+  const src: [string, unknown][] = Array.isArray(raw) ? raw.map(id => [String(id), ["admin", "stats", "analysis"]]) : raw && typeof raw === "object" ? Object.entries(raw) : [];
+  const out: Views = {};
+  for (const [id, v] of src.slice(0, 200)) {
+    const list = Array.isArray(v) ? VIEW_MENUS.filter(k => v.includes(k)) : [];
+    if (/^[1-9]\d*$/.test(id) && list.length) out[id] = list;
+  }
+  return out;
+}
+
 export function monthGrid(month: string) {
   const first = `${month}-01`, last = periodRange("month", first, "", "")[1];
   const from = addDays(first, -new Date(`${first}T00:00:00Z`).getUTCDay()), to = addDays(last, 6 - new Date(`${last}T00:00:00Z`).getUTCDay());

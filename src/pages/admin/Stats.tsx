@@ -26,7 +26,7 @@ const ALL_ITEMS = "__items";
 const PALETTE = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
 
 export default function Stats() {
-  const { today, admin } = useSession();
+  const { today, admin, can } = useSession();
   const [period, setPeriod] = useState<Period>("month");
   const [base, setBase] = useState(today);
   const [custom, setCustom] = useState({ from: addDays(today, -13), to: today });
@@ -164,7 +164,7 @@ export default function Stats() {
       <h1 className="text-[26px] font-bold tracking-[-0.02em]">통계 및 분석</h1>
       <div className="mt-1 flex flex-wrap items-center gap-3">
         <p className="text-[15px] text-[#5B7180]">{dateKo(from)}{from !== to && ` ~ ${dateKo(to)}`}</p>
-        <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>
+        {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 
       <div className="mt-5 grid gap-4 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] lg:grid-cols-[auto_auto_1fr]">

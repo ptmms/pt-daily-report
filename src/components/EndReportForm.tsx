@@ -238,7 +238,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                       etc={r.etc} onEtc={etc => put({ etc })} compact />
                   </PickRow>
                 </div>
-                <textarea aria-label="환자사건 내용입력" placeholder="내용입력" value={r.reason} onChange={e => put({ reason: e.target.value })} rows={2}
+                <textarea aria-label="환자사건 환자이름(병실), 간단내용" placeholder="환자이름(병실), 간단내용" value={r.reason} onChange={e => put({ reason: e.target.value })} rows={2}
                   className={`${inputCls} min-w-52 flex-1 resize-y py-1 leading-snug`} />
               </div>
             )} />

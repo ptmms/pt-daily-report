@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Calendar from "../components/Calendar";
 import { inputCls } from "../components/fields";
-import { type Leave, type Member, PART_COLOR, WEEKDAYS, addDays, datesBetween, monthGrid } from "../domain";
+import { type DateRange, type Leave, type Member, PART_COLOR, WEEKDAYS, addDays, datesBetween } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -12,35 +12,33 @@ const short = (d: string) => `${Number(d.slice(0, 4))}.${Number(d.slice(5, 7))}.
 /** 휴가 일정. 모두가 전체를 보고 자기 것을 넣고 고치고 지운다. 관리자는 모두의 것을 다룬다. */
 export default function LeavePage() {
   const { me, admin, today } = useSession();
-  const blank = { id: 0, memberId: me?.id ?? 0, start: today, end: today };
+  const blank = { id: 0, memberId: me?.id ?? 0, ranges: [] as DateRange[] };
   const [form, setForm] = useState(blank);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [past, setPast] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
-  // 달력에서 첫 번째로 누른 날이 시작일, 그 뒤의 날을 한 번 더 누르면 종료일이 된다.
-  const [half, setHalf] = useState(false);
-  const [touched, setTouched] = useState(false);
+  const [span, setSpan] = useState({ from: addDays(today, -365), to: addDays(today, 730) });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
 
   const load = useCallback(async () => {
-    const g = monthGrid(month), from = [addDays(today, -365), g[0]].sort()[0], to = [addDays(today, 730), g[g.length - 1]].sort()[1];
-    const r = await api<{ leaves: Row[] }>(`/api/leaves?from=${from}&to=${to}`);
+    const r = await api<{ leaves: Row[] }>(`/api/leaves?from=${span.from}&to=${span.to}`);
     setRows(r.leaves);
-  }, [today, month]);
+  }, [span]);
+  // 달력을 멀리까지 넘기면 그만큼 더 읽는다.
+  const onRange = useCallback((from: string, to: string) => setSpan(s => (from >= s.from && to <= s.to ? s : { from: from < s.from ? addDays(from, -180) : s.from, to: to > s.to ? addDays(to, 180) : s.to })), []);
   useEffect(() => { load().catch(e => setMsg({ error: (e as Error).message })); }, [load]);
   useEffect(() => { if (admin) api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(() => {}); }, [admin]);
 
   if (!me) return null;
 
-  const reset = () => { setForm({ ...blank, memberId: form.memberId }); setHalf(false); setTouched(false); };
-  function pick(d: string) {
-    setMsg({}); setTouched(true);
-    if (half && d > form.start) { setForm({ ...form, end: d }); setHalf(false); }
-    else { setForm({ ...form, start: d, end: d }); setHalf(true); }
-  }
-  const edit = (l: Row) => { setForm({ id: l.id, memberId: l.member_id, start: l.start_date, end: l.end_date }); setTouched(true); setHalf(false); setMsg({}); };
+  const reset = () => setForm({ ...blank, memberId: form.memberId });
+  const edit = (l: Row) => { setForm({ id: l.id, memberId: l.member_id, ranges: [{ start: l.start_date, end: l.end_date }] }); setMsg({}); };
+  // 이어진 날이면 시작일·종료일 칸으로, 떨어진 날이면 묶음 목록으로 보인다.
+  const one = form.ranges.length < 2 ? form.ranges[0] ?? { start: "", end: "" } : null;
+  const setOne = (r: DateRange) => setForm({ ...form, ranges: r.start || r.end ? [r] : [] });
+  const ready = form.ranges.length > 0 && form.ranges.every(r => r.start && r.end);
   async function run(fn: () => Promise<unknown>, ok: string) {
     setBusy(true); setMsg({});
     try { await fn(); setMsg({ ok }); reset(); await load(); }
@@ -48,7 +46,7 @@ export default function LeavePage() {
     finally { setBusy(false); }
   }
   const save = () => run(
-    () => api(form.id ? `/api/leaves/${form.id}` : "/api/leaves", { method: form.id ? "PUT" : "POST", json: { memberId: form.memberId, start: form.start, end: form.end } }),
+    () => api(form.id ? `/api/leaves/${form.id}` : "/api/leaves", { method: form.id ? "PUT" : "POST", json: { memberId: form.memberId, ranges: form.ranges } }),
     form.id ? "휴가를 고쳤어요" : "휴가를 넣었어요",
   );
   const remove = (l: Row) => { if (confirm(`${l.name}님의 휴가(${short(l.start_date)} ~ ${short(l.end_date)})를 지울까요?`)) run(() => api(`/api/leaves/${l.id}`, { method: "DELETE" }), "휴가를 지웠어요"); };
@@ -61,7 +59,7 @@ export default function LeavePage() {
       <div>
         <h1 className="text-[26px] font-bold tracking-[-0.02em]">휴가</h1>
         <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
-        <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르면 아래 칸에 자동으로 들어가요. 여러 날이면 시작일과 종료일을 차례로 누르세요.</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 아래 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
       </div>
 
       <form onSubmit={e => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-3 rounded-lg bg-white px-5 py-4 shadow-[0_0_0_1px_#DCE5EA]">
@@ -73,17 +71,25 @@ export default function LeavePage() {
             </select>
           ) : <span className="py-1.5 text-[15px] font-semibold">{me.name}</span>}
         </label>
-        <label className="grid gap-1 text-sm font-medium">시작일
-          <input type="date" required value={form.start} onChange={e => { const start = e.target.value; setTouched(true); setHalf(false); setForm({ ...form, start, end: form.end < start ? start : form.end }); }} className={inputCls} /></label>
-        <label className="grid gap-1 text-sm font-medium">종료일
-          <input type="date" required value={form.end} min={form.start} onChange={e => setForm({ ...form, end: e.target.value })} className={inputCls} /></label>
-        <button disabled={busy || !form.start || !form.end} className="rounded-md bg-[#0E6B78] px-5 py-2 font-semibold text-white disabled:opacity-50">{form.id ? "고친 내용 저장" : "휴가 넣기"}</button>
+        {one ? <>
+          <label className="grid gap-1 text-sm font-medium">시작일
+            <input type="date" required value={one.start} onChange={e => { const start = e.target.value; setOne({ start, end: one.end < start ? start : one.end }); }} className={inputCls} /></label>
+          <label className="grid gap-1 text-sm font-medium">종료일
+            <input type="date" required value={one.end} min={one.start} onChange={e => setOne({ ...one, end: e.target.value })} className={inputCls} /></label>
+        </> : (
+          <div className="grid max-w-xl gap-1 text-sm font-medium">고른 날짜 (모두 {form.ranges.reduce((n, r) => n + datesBetween(r.start, r.end).length, 0)}일)
+            <ul className="flex flex-wrap gap-1 py-1">
+              {form.ranges.map(r => <li key={r.start} className="rounded bg-[#E3F3F5] px-2 py-0.5 text-[14px] tabular-nums">{short(r.start)}{r.end !== r.start && ` ~ ${short(r.end)}`}</li>)}
+            </ul>
+          </div>
+        )}
+        <button disabled={busy || !ready} className="rounded-md bg-[#0E6B78] px-5 py-2 font-semibold text-white disabled:opacity-50">{form.id ? "고친 내용 저장" : "휴가 넣기"}</button>
         {form.id > 0 && <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-2 text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => { const l = rows?.find(x => x.id === form.id); if (l) remove(l); }}>지우기</button>}
-        {touched && <button type="button" onClick={reset} className={`${btn} py-2`}>취소</button>}
+        {(form.id > 0 || form.ranges.length > 0) && <button type="button" onClick={reset} className={`${btn} py-2`}>취소</button>}
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </form>
 
-      <Calendar month={month} onMonth={setMonth} today={today} from={touched ? form.start : undefined} to={form.end} onPick={pick}
+      <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange}
         extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F2BE86] bg-[#FFE4C7]" />내 휴가</span>{admin && <span>이름을 누르면 고칠 수 있어요</span>}</>}>
         {d => (
           <div className="flex flex-wrap gap-1">

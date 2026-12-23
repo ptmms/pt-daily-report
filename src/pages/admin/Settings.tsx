@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, INCIDENT_KINDS, type JournalItem, type JournalRepeat, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type Views, type JournalItem, type JournalRepeat, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import { REPEAT_LABEL } from "../Journal";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -27,13 +27,13 @@ export default function Settings() {
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [newMember, setNewMember] = useState({ name: "", part: PARTS[0] as string });
   const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
-  const [viewers, setViewers] = useState<number[]>([]);
+  const [views, setViews] = useState<Views>({});
 
   const load = useCallback(async () => {
     const [r, d] = await Promise.all([
       api<{ members: Member[]; config: Config }>(`/api/admin/range?from=${today}&to=${today}`),
       api<{ delegations: Delegation[] }>("/api/admin/delegations"),
-      api<{ viewers: number[] }>("/api/admin/viewers").then(v => setViewers(v.viewers)),
+      api<{ views: Views }>("/api/admin/viewers").then(v => setViews(v.views)),
     ]);
     setMembers(r.members); setDels(d.delegations);
     setCfg(c => c ?? mergeConfig(r.config));
@@ -132,22 +132,36 @@ export default function Settings() {
       </section>
 
       <section className={card}>
-        <h2 className="text-[19px] font-semibold">현황판 보기 권한</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 팀원은 현황판과 통계를 볼 수만 있어요. 고치기·엑셀·설정은 할 수 없어요. 누르면 바로 저장돼요.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {staff.filter(m => m.active).map(m => {
-            const on = viewers.includes(m.id);
-            return (
-              <label key={m.id} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-[15px] ${on ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : "border-[#C9D6DE] bg-white"}`}>
-                <input type="checkbox" checked={on} className="h-4 w-4 accent-[#0E6B78]" onChange={() => {
-                  const next = on ? viewers.filter(x => x !== m.id) : [...viewers, m.id];
-                  setViewers(next);
-                  run(() => api("/api/admin/viewers", { method: "PUT", json: { viewers: next } }), on ? `${m.name}님의 현황판 보기 권한을 뺐어요` : `${m.name}님이 현황판을 볼 수 있어요`);
-                }} />
-                <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[m.part] }} />{m.name}
-              </label>
-            );
-          })}
+        <h2 className="text-[19px] font-semibold">보기 권한</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 누르면 바로 저장돼요. 일일 보고·휴가·내 이력은 모두에게 보이고, 설정은 팀장만 볼 수 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀이 늘 보여요.</p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="text-[15px]">
+            <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
+              <th scope="col" className="py-2 pr-6 text-left font-medium">이름</th>
+              {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-24 py-2 text-center font-medium">{MENU_LABEL[k]}</th>)}
+            </tr></thead>
+            <tbody>
+              {staff.filter(m => m.active).map(m => (
+                <tr key={m.id} className="border-b border-[#EEF2F4] last:border-b-0">
+                  <th scope="row" className="py-1 pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
+                  {VIEW_MENUS.map(k => {
+                    const own = views[m.id] ?? [], on = own.includes(k);
+                    return (
+                      <td key={k} className="p-0 text-center">
+                        <label className={`mx-1 my-0.5 grid cursor-pointer place-items-center rounded-md py-2 ${on ? "bg-[#E3F0F2]" : "hover:bg-[#F4F9FA]"}`}>
+                          <input type="checkbox" checked={on} aria-label={`${m.name} ${MENU_LABEL[k]} 보기`} className="h-4 w-4 accent-[#0E6B78]" onChange={() => {
+                            const next = { ...views, [m.id]: on ? own.filter(x => x !== k) : [...own, k] };
+                            setViews(next);
+                            run(() => api("/api/admin/viewers", { method: "PUT", json: { views: next } }), `${m.name}님의 ${MENU_LABEL[k]} 보기 권한을 ${on ? "뺐어요" : "줬어요"}`);
+                          }} />
+                        </label>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -249,10 +263,10 @@ export default function Settings() {
 
       <section className={card}>
         <h2 className="text-[19px] font-semibold">항목별 평가 점수</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 08:30, 마감 보고는 18:00이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
-            ["noStart", "업무 시작 전 보고 보내지 않음 (08:30부터)"], ["noEnd", "업무 마감 보고 보내지 않음 (18:00부터)"], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
+            ["noStart", `업무 시작 전 보고 보내지 않음 (${DUE.start}부터)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}부터)`], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
             ["extra", "4. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "4. 외래환자 추가처방 명당"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
             ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],

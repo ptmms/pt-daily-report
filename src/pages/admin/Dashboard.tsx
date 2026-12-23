@@ -17,7 +17,7 @@ type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow };
 const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
 export default function Dashboard() {
-  const { today, admin } = useSession();
+  const { today, admin, can } = useSession();
   const [period, setPeriod] = useState<Period>("day");
   const [base, setBase] = useState(today);
   const [custom, setCustom] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
@@ -103,7 +103,7 @@ export default function Dashboard() {
             {base !== today && <button onClick={() => setBase(today)} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[14px]">오늘</button>}
           </div>
         )}
-        <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>
+        {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">

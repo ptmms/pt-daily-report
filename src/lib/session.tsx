@@ -1,11 +1,13 @@
 import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
-import { type Config, DEFAULT_CONFIG, type Part, mergeConfig, todayKst } from "../domain";
+import { type Config, DEFAULT_CONFIG, type Menu, type Part, type View, menuOrder, mergeConfig, todayKst } from "../domain";
 import { ApiError, api, token } from "./api";
 
 export type Me = { id: number; name: string; part: Part; role: "leader" | "member"; must_change: number };
-type State = { me: Me | null; admin: boolean; leader: boolean; viewer: boolean; today: string; loading: boolean };
+type State = { me: Me | null; admin: boolean; leader: boolean; views: View[]; menu: Menu[]; today: string; loading: boolean };
 type Session = State & {
   config: Config; skipPin: boolean;
+  /** 이 메뉴를 볼 수 있는가(팀장, 위임, 보기 권한) */
+  can: (k: View) => boolean; saveMenu: (m: Menu[]) => void;
   login: (t: string) => Promise<void>; logout: () => void; refresh: () => Promise<void>; setConfig: (c: Config) => void; laterPin: () => void;
 };
 
@@ -18,12 +20,12 @@ const SKIP = "pt.skipPin";
 const read = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const write = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* 막힌 저장소 */ } };
 
-const signedOut: State = { me: null, admin: false, leader: false, viewer: false, today: todayKst(), loading: false };
+const signedOut: State = { me: null, admin: false, leader: false, views: [], menu: menuOrder(null), today: todayKst(), loading: false };
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(() => {
     const c = token.get() ? read<{ state: State }>(CACHE) : null;
-    return c ? { ...c.state, today: todayKst(), loading: false } : { ...signedOut, loading: !!token.get() };
+    return c ? { ...c.state, views: c.state.views ?? [], menu: menuOrder(c.state.menu), today: todayKst(), loading: false } : { ...signedOut, loading: !!token.get() };
   });
   const [config, setConfigState] = useState<Config>(() => mergeConfig(read<{ config: Config }>(CACHE)?.config ?? DEFAULT_CONFIG));
   const [skipPin, setSkip] = useState(() => !!token.get() && read<string>(SKIP) === token.get());
@@ -71,5 +73,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (cached) write(CACHE, { ...cached, config: c });
   }, []);
 
-  return <Ctx value={{ ...state, config, setConfig, login, logout, refresh, skipPin, laterPin }}>{children}</Ctx>;
+  const saveMenu = useCallback((menu: Menu[]) => {
+    setState(s => ({ ...s, menu }));
+    const cached = read<{ state: State }>(CACHE);
+    if (cached) write(CACHE, { ...cached, state: { ...cached.state, menu } });
+    api("/api/me/menu", { method: "PUT", json: { menu } }).catch(() => {});
+  }, []);
+  const can = (k: View) => state.leader || state.views.includes(k);
+
+  return <Ctx value={{ ...state, can, saveMenu, config, setConfig, login, logout, refresh, skipPin, laterPin }}>{children}</Ctx>;
 }
