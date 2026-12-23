@@ -62,7 +62,10 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
     const has = !!(day.start || day.end || day.attendance != null);
     if (!has && !day.leave && !day.expected?.start && !day.expected?.end) continue;
     const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
-    const memo = day.leave ? "휴가" : [day.expected?.start && !day.start && "시작 전 보고 안 보냄", day.expected?.end && !day.end && "마감 보고 안 보냄"].filter(Boolean).join(", ");
+    const memo = day.leave ? "휴가" : [
+      day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
+      day.expected?.end && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
+    ].filter(Boolean).join(", ");
     daily.push([date, mem.part, mem.name, ...vals, f, s, memo]);
     detail.push(...detailRows(date, mem.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, cfg));
     const t = totals.get(mem.id) ?? { days: 0, m: vals.map(() => 0), fee: 0, score: 0 };

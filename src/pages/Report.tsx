@@ -149,7 +149,7 @@ export default function Report() {
             </span>
             <span className="rounded-md bg-[#F3F6F8] px-2.5 py-1 text-[13px] leading-snug text-[#4C6373]">
               <b className="font-semibold text-[#A04A1E]">{DUE[k]}</b>까지 보내지 않으면 <b className="font-semibold">미제출 점수</b>가 적용돼요
-              <span className="block text-[12px] text-[#6B8392]">휴가·주말·공휴일은 제외</span>
+              <span className="block text-[12px] text-[#6B8392]">늦게 보내도 그대로 남아요 · 휴가·주말·공휴일은 제외</span>
             </span>
           </button>
         ))}
@@ -168,7 +168,7 @@ export default function Report() {
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
             <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
-              {msg.error ?? msg.ok ?? (cur ? `${timeKo(cur.submitted_at)}에 처음 제출${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
+              {msg.error ?? msg.ok ?? (cur ? `${cur.submitted_at ? `${timeKo(cur.submitted_at)}에 처음 제출` : "엑셀로 넣은 보고"}${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
             </p>
             <button onClick={submit} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
               {busy ? "보내는 중…" : cur ? "수정해서 다시 제출" : tab === "start" ? "시작 전 보고 제출" : "마감 보고 제출"}

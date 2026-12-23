@@ -381,7 +381,8 @@ app.post("/admin/import", async c => {
     if (!isDate(r.date) || !KINDS.includes(String(r.kind))) continue;
     stmts.push(c.env.DB.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
-      .bind(r.date, Number(r.memberId), r.kind, JSON.stringify(r.data ?? {}), t, t, editor));
+      // 새로 넣는 보고는 실제로 낸 시각을 모르므로 비워 둔다(늦게 낸 것으로 보지 않는다). 있던 보고는 처음 낸 시각이 그대로 남는다.
+      .bind(r.date, Number(r.memberId), r.kind, JSON.stringify(r.data ?? {}), "", t, editor));
   }
   for (const a of attendance as Record<string, unknown>[]) {
     if (!isDate(a.date) || !Number.isFinite(Number(a.score))) continue;

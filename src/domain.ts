@@ -304,6 +304,8 @@ export type DayInput = {
   leave?: boolean;
   /** 보고를 냈어야 하는 때가 지났는지(reportExpected). 휴가면 보지 않는다. */
   expected?: Expected;
+  /** 마감 시각을 넘겨 처음 낸 보고(isLate). 안 낸 것과 같은 점수를 매긴다. */
+  late?: Partial<Expected>;
 };
 export type Metrics = Record<string, number>;
 
@@ -333,12 +335,12 @@ export function metrics(day: DayInput, cfg: Config): Metrics {
   return m;
 }
 
-/** 보고를 안 냈거나 미실시가 없어서 붙는 점수. 휴가인 날은 미제출을 보지 않는다. */
+/** 보고를 안 냈거나 늦게 냈거나 미실시가 없어서 붙는 점수. 휴가인 날은 미제출을 보지 않는다. */
 export function dutyPoints(day: DayInput, cfg: Config) {
   const w = cfg.weights, due = day.leave ? undefined : day.expected;
   return {
-    noStart: due?.start && !day.start ? w.noStart : 0,
-    noEnd: due?.end && !day.end ? w.noEnd : 0,
+    noStart: due?.start && (!day.start || day.late?.start) ? w.noStart : 0,
+    noEnd: due?.end && (!day.end || day.late?.end) ? w.noEnd : 0,
     noMissed: day.end && !isHidden(cfg, "missed") && !heads(normalizeEnd(day.end).missed) ? w.noMissed : 0,
   };
 }
@@ -426,8 +428,17 @@ export type Leave = { id: number; member_id: number; start_date: string; end_dat
 export const onLeave = (leaves: Leave[], memberId: number, date: string) => leaves.some(l => l.member_id === memberId && l.start_date <= date && date <= l.end_date);
 
 const kstDate = (utc: string) => { const t = Date.parse(`${utc.replace(" ", "T")}Z`); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ""; };
-/** 이 시각(한국 시간)이 되도록 보고가 없으면 「보내지 않음」 점수를 매긴다. 나중에 보고를 내면 점수는 없어진다. */
+/** 이 시각(한국 시간)이 되도록 보고가 없으면 「보내지 않음」 점수를 매긴다. 나중에 보고를 내도 점수는 남는다. */
 export const DUE = { start: "08:30", end: "18:00" } as const;
+/**
+ * 마감 시각을 넘겨 처음 낸 보고인가. 제때 낸 뒤 고친 것은 늦은 것이 아니다(submitted_at 은 처음 낸 시각).
+ * 엑셀로 새로 넣은 보고는 실제로 낸 시각을 몰라서(submitted_at 이 빔, 예전 것은 두 시각이 같음) 늦은 것으로 보지 않는다.
+ */
+export function isLate(r: { work_date: string; kind: "start" | "end"; submitted_at: string; updated_at: string; edited_by: string }) {
+  const t = Date.parse(r.submitted_at);
+  if (!Number.isFinite(t) || (r.edited_by.endsWith("(엑셀)") && r.submitted_at === r.updated_at)) return false;
+  return t >= Date.parse(`${r.work_date}T${DUE[r.kind]}:00+09:00`);
+}
 /** 오늘 어느 보고의 마감이 지났는지. 값이 바뀌면 점수를 다시 계산한다. */
 export function dueNow(now = Date.now()): Expected & { today: string } {
   const k = new Date(now + 9 * 3600e3), hm = k.toISOString().slice(11, 16);

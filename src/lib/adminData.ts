@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, dueNow, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
+import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, dueNow, isLate, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -78,6 +78,7 @@ export function dayIndex(d: RangeData) {
   for (const r of d.reports) {
     const x = get(r.work_date, r.member_id);
     if (r.kind === "start") { x.start = normalizeStart(r.data); x.startRow = r; } else { x.end = r.data as EndReport; x.endRow = r; }
+    if (isLate(r)) x.late = { ...x.late, [r.kind]: true };
   }
   for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
   // 휴가·미제출은 보고가 없는 날에도 알아야 해서, 처음 물을 때 채워 둔다.

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { type EndReport, type Leave, type StartReport, dateKo, datesBetween, onLeave, reportExpected, todayKst, fee, hasSevere, metrics, num, score, timeKo, won } from "../domain";
+import { type EndReport, type Leave, type StartReport, dateKo, datesBetween, onLeave, reportExpected, todayKst, fee, hasSevere, isLate, metrics, num, score, timeKo, won } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
-type Row = { work_date: string; kind: "start" | "end"; data: unknown; updated_at: string; edited_by: string };
+type Row = { work_date: string; kind: "start" | "end"; data: unknown; submitted_at: string; updated_at: string; edited_by: string };
 
 export default function History() {
   const { config, me } = useSession();
@@ -48,14 +48,15 @@ export default function History() {
               {days.map(d => {
                 const s = rows!.find(r => r.work_date === d && r.kind === "start");
                 const e = rows!.find(r => r.work_date === d && r.kind === "end");
-                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], leave: isLeave(d), expected: expectedOn(d) };
+                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], leave: isLeave(d), expected: expectedOn(d), late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
+                const late = (k: "start" | "end") => !day.leave && day.expected?.[k] && day.late[k] && <span className="ml-1.5 rounded bg-[#FDECEA] px-1.5 py-0.5 text-xs text-[#A42A22]">늦음</span>;
                 const none = (k: "start" | "end") => day.leave ? <span className="rounded bg-[#FCE8EF] px-1.5 py-0.5 text-[#8A1F44]">휴가</span> : day.expected?.[k] ? <span className="text-[#A42A22]">안 냄</span> : "—";
                 const m = metrics(day, config);
                 return (
                   <tr key={d} className="border-t border-[#E6ECF0]">
                     <td className="px-4 py-3 font-medium">{dateKo(d)}{hasSevere(day.end) && <span className="ml-2 rounded bg-[#C0352B] px-1.5 py-0.5 text-xs text-white">위해사건</span>}</td>
-                    <td className="px-3 py-3 text-sm text-[#3B5566]">{s ? timeKo(s.updated_at) : none("start")}</td>
-                    <td className="px-3 py-3 text-sm text-[#3B5566]">{e ? timeKo(e.updated_at) : none("end")}{e?.edited_by && <span className="block text-xs text-[#A86A00]">{e.edited_by} 수정</span>}</td>
+                    <td className="px-3 py-3 text-sm text-[#3B5566]">{s ? timeKo(s.updated_at) : none("start")}{late("start")}</td>
+                    <td className="px-3 py-3 text-sm text-[#3B5566]">{e ? timeKo(e.updated_at) : none("end")}{late("end")}{e?.edited_by && <span className="block text-xs text-[#A86A00]">{e.edited_by} 수정</span>}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.schedule}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.extra}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.d3} · {m.tetrax}</td>
