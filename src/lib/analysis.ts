@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, won } from "../domain";
+import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, won } from "../domain";
 import { breakdown } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -61,7 +61,8 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
       // 점수 구성
-      for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
+      for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident" && k !== "extra") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
+      if (day.end) add("extra", extraPoints(normalizeEnd(day.end).extra, cfg));
       const am = day.end?.am830;
       add("am830", am === "O" ? w.am830O : am === "X" ? w.am830X : 0);
       for (const i of day.end ? normalizeEnd(day.end).incidents : []) add("incident", w.incident[i.kind] ?? 0);

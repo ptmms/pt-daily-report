@@ -115,7 +115,7 @@ export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, mi
   );
 }
 
-export const Line = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">{children}</div>;
+export const Line = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center gap-x-2 gap-y-1">{children}</div>;
 export const Sep = () => <span className="h-4 border-l border-[#DCE5EA]" />;
 
 export type Col<R> = {

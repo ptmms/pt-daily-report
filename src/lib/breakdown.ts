@@ -1,4 +1,4 @@
-import { type DayInput, INCIDENT_KINDS, MAIN_TX, OTHER, PATIENT_TYPES, itemTimes, normalizeEnd, rxTimes, schedulePatients, type Config } from "../domain";
+import { type DayInput, INCIDENT_KINDS, MAIN_TX, OTHER, PATIENT_TYPES, itemTimes, lunchGroup, normalizeEnd, rxTimes, schedulePatients, type Config } from "../domain";
 
 /** 고르는 내용이 있는 항목의 「내용별」 나눔 기준. */
 export type Dim = { key: string; label: string };
@@ -10,7 +10,7 @@ export const DIMS: Record<string, Dim[]> = {
   incident: [{ key: "kind", label: "사건 구분" }, { key: "items", label: "사건 항목" }, { key: "type", label: "외래/입원" }, { key: "reported", label: "보고서 작성" }],
   praise: [{ key: "type", label: "칭찬/불만" }],
   complaint: [{ key: "type", label: "칭찬/불만" }],
-  lunch: [{ key: "items", label: "치료항목" }, { key: "type", label: "외래/입원" }, { key: "staff", label: "교직원" }],
+  lunch: [{ key: "items", label: "치료항목" }, { key: "group", label: "치료 구분" }, { key: "type", label: "외래/입원" }, { key: "staff", label: "교직원" }],
   consult: [{ key: "topics", label: "상담내용" }, { key: "type", label: "외래/입원" }],
   experience: [{ key: "topics", label: "상담내용" }, { key: "type", label: "외래/입원" }],
 };
@@ -61,8 +61,9 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
       for (const r of named(e.lunch)) {
         if (dim === "type") add(typeOf(r.type));
         else if (dim === "staff") add(r.staff ? "교직원" : "일반");
+        else if (dim === "group") add(lunchGroup(r, cfg) || "구분 안 함");
         else if (!r.items.length) add("항목 안 고름");
-        else for (const it of r.items) add(pick(it, r.etc));
+        else { const g = lunchGroup(r, cfg); for (const it of r.items) add(it === OTHER ? etcLabel(r.etc) : g ? `${it} (${g})` : it); }
       }
       break;
     case "consult": case "experience":
@@ -83,10 +84,9 @@ export function orderLabels(labels: string[], totals: Map<string, number>, cfg: 
     dim === "tx" ? MAIN_TX : dim === "type" ? [...PATIENT_TYPES, "칭찬", "불만"] :
     dim === "reason" ? cfg.missedReasons : dim === "topics" ? cfg.consultTopics :
     dim === "group" ? cfg.rxGroups.map(g => g.name) :
-    dim === "items" && (item === "extra" || item === "saturday") ? cfg.rxGroups.flatMap(g => g.items.map(i => `${i} (${g.name})`)) :
+    dim === "items" && (item === "extra" || item === "saturday" || item === "lunch") ? cfg.rxGroups.flatMap(g => g.items.map(i => `${i} (${g.name})`)) :
     dim === "kind" ? [...INCIDENT_KINDS] :
-    dim === "items" && item === "incident" ? cfg.incidentItems :
-    dim === "items" ? cfg.lunchItems : [];
+    dim === "items" && item === "incident" ? cfg.incidentItems : [];
   const rank = (l: string) => { const i = known.indexOf(l); return i < 0 ? 1e6 - (totals.get(l) ?? 0) : i; };
   return [...labels].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "ko"));
 }

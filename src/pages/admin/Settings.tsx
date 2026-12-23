@@ -173,14 +173,14 @@ export default function Settings() {
         <h2 className="text-[19px] font-semibold">마감 보고 선택 목록</h2>
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 마감 보고에서 네모 칸으로 고르는 목록이에요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요. 끝에 「기타」 칸은 늘 붙어서 직접 적을 수 있어요.</p>
         <div className="mt-4 grid gap-4">
-          {([["missedReasons", "3. 미실시 사유"], ["incidentItems", "7. 환자사건 항목"], ["lunchItems", "9. 점심시간 치료항목"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
+          {([["missedReasons", "3. 미실시 사유"], ["incidentItems", "7. 환자사건 사유선택"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
             <ChipList key={k} label={l} items={cfg[k]} onChange={list => patchCfg({ ...cfg, [k]: list })} />
           ))}
         </div>
       </section>
 
       <section className={card}>
-        <h2 className="text-[19px] font-semibold">추가처방·토요외래 치료항목</h2>
+        <h2 className="text-[19px] font-semibold">추가처방·토요외래·점심시간 치료항목</h2>
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 치료 구분(운동치료·작업치료·통증물리)을 누르고 그 안의 항목을 골라요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요.</p>
         <div className="mt-4 grid gap-4">
           {cfg.rxGroups.map((g, i) => {
@@ -247,15 +247,26 @@ export default function Settings() {
 
       <section className={card}>
         <h2 className="text-[19px] font-semibold">항목별 평가 점수</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 「보내지 않음」은 지난 평일에 보고가 없을 때 하루에 한 번 더해요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 지난 평일에 보고가 없을 때 하루에 한 번 더해요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
             ["noStart", "업무 시작 전 보고 보내지 않음"], ["noEnd", "업무 마감 보고 보내지 않음"], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
-            ["extra", "4. 추가처방 명당 (BID 2명)"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
+            ["extra", "4. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "4. 외래환자 추가처방 명당"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
             ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],
           ] as [keyof Weights, string][]).map(([k, l]) => (
-            <label key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">{l}{numInput(w[k] as number, n => setW(k, n), l)}</label>
+            <div key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">
+              <span>{l}
+                {k === "extraOut" && (
+                  <button type="button" role="switch" aria-checked={w.extraOutDays} onClick={() => patchCfg({ ...cfg, weights: { ...w, extraOutDays: !w.extraOutDays } })}
+                    title="켜면 점수 × 일수, 끄면 일수와 상관없이 한 번만 더해요"
+                    className={`ml-2 rounded-md border px-2 py-0.5 text-[13px] font-medium ${w.extraOutDays ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
+                    {w.extraOutDays ? "✓ 일수 곱하기" : "일수 곱하기 꺼짐"}
+                  </button>
+                )}
+              </span>
+              {numInput(w[k] as number, n => setW(k, n), l)}
+            </div>
           ))}
           {INCIDENT_KINDS.map(k => (
             <label key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">7. {k} 건당
