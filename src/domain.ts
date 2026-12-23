@@ -499,10 +499,23 @@ export function cleanViews(raw: unknown): Views {
   return out;
 }
 
-export function monthGrid(month: string) {
-  const first = `${month}-01`, last = periodRange("month", first, "", "")[1];
-  const from = addDays(first, -new Date(`${first}T00:00:00Z`).getUTCDay()), to = addDays(last, 6 - new Date(`${last}T00:00:00Z`).getUTCDay());
-  return datesBetween(from, to);
+export function monthWeeks(month: string): (string | null)[][] {
+  const first = `${month}-01`, days: (string | null)[] = [...Array(new Date(`${first}T00:00:00Z`).getUTCDay()).fill(null), ...datesBetween(first, periodRange("month", first, "", "")[1])];
+  while (days.length % 7) days.push(null);
+  return Array.from({ length: days.length / 7 }, (_, i) => days.slice(i * 7, i * 7 + 7));
+}
+const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400e3);
+/** 달력에서 from 날에 잡은 기간을 to 날로 끌었을 때의 새 기간. 길이는 그대로다. */
+export const shiftRange = (r: DateRange, from: string, to: string): DateRange => ({ start: addDays(r.start, dayGap(from, to)), end: addDays(r.end, dayGap(from, to)) });
+/** 일지를 from 날에서 to 날로 끌었을 때의 시작일과 끝나는 날. 매월·매년 반복은 놓은 날의 날짜(며칠)를 따른다. */
+export function shiftJournal(e: JournalEntry, from: string, to: string): { date: string; until: string | null } {
+  let date = shiftRange({ start: e.work_date, end: e.work_date }, from, to).start;
+  if (e.repeat === "month" || e.repeat === "year") {
+    const n = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1, t = n(e.work_date) + n(to) - n(from);
+    const m = `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`, last = periodRange("month", `${m}-01`, "", "")[1];
+    date = [`${m}-${to.slice(8)}`, last].sort()[0];
+  }
+  return { date, until: e.repeat_until && addDays(e.repeat_until, dayGap(e.work_date, date)) };
 }
 export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null };
 /** 이 일지가 그날 보이는가. 매월 31일처럼 없는 날은 그달 마지막 날로 본다. */

@@ -439,6 +439,16 @@ app.put("/admin/config", leaderOnly, async c => {
   return c.json({ config: cfg });
 });
 
+// 팀장일지 화면에서 끌어서 바꾼 항목 순서. 다른 설정은 건드리지 않는다.
+app.put("/admin/journal-order", leaderOnly, async c => {
+  const b = await body(c), ids = Array.isArray(b.ids) ? b.ids.map(String) : [], cfg = await readConfig(c.env.DB);
+  const at = (id: string) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+  cfg.journalItems = [...cfg.journalItems].sort((x, y) => at(x.id) - at(y.id));
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(cfg), now()).run();
+  return c.json({ config: cfg });
+});
+
 const validPart = (p: string) => (PARTS as readonly string[]).includes(p) || p === "관리";
 
 app.post("/admin/members", leaderOnly, async c => {

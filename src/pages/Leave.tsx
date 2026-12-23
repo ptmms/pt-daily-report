@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Calendar from "../components/Calendar";
 import { inputCls } from "../components/fields";
-import { type DateRange, type Leave, type Member, PART_COLOR, WEEKDAYS, addDays, datesBetween } from "../domain";
+import { type DateRange, type Leave, type Member, PART_COLOR, WEEKDAYS, addDays, datesBetween, shiftRange } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -39,9 +39,10 @@ export default function LeavePage() {
   const one = form.ranges.length < 2 ? form.ranges[0] ?? { start: "", end: "" } : null;
   const setOne = (r: DateRange) => setForm({ ...form, ranges: r.start || r.end ? [r] : [] });
   const ready = form.ranges.length > 0 && form.ranges.every(r => r.start && r.end);
-  async function run(fn: () => Promise<unknown>, ok: string) {
+  /** keep: 입력하던 날짜를 그대로 둔다 */
+  async function run(fn: () => Promise<unknown>, ok: string, keep = false) {
     setBusy(true); setMsg({});
-    try { await fn(); setMsg({ ok }); reset(); await load(); }
+    try { await fn(); setMsg({ ok }); if (!keep) reset(); await load(); }
     catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
   }
@@ -50,6 +51,14 @@ export default function LeavePage() {
     form.id ? "휴가를 고쳤어요" : "휴가를 넣었어요",
   );
   const remove = (l: Row) => { if (confirm(`${l.name}님의 휴가(${short(l.start_date)} ~ ${short(l.end_date)})를 지울까요?`)) run(() => api(`/api/leaves/${l.id}`, { method: "DELETE" }), "휴가를 지웠어요"); };
+
+  const moved = (l: Row, from: string, to: string) => shiftRange({ start: l.start_date, end: l.end_date }, from, to);
+  function move(id: number, from: string, to: string, copy: boolean) {
+    const l = rows?.find(x => x.id === id);
+    if (!l || busy) return;
+    const r = moved(l, from, to), when = r.start === r.end ? short(r.start) : `${short(r.start)} ~ ${short(r.end)}`;
+    run(() => api(copy ? "/api/leaves" : `/api/leaves/${id}`, { method: copy ? "POST" : "PUT", json: { memberId: l.member_id, ranges: [r] } }), `${l.name}님 휴가를 ${when}로 ${copy ? "복사했어요" : "옮겼어요"}`, form.id !== id);
+  }
 
   const list = (rows ?? []).filter(l => (past ? l.end_date < today : l.end_date >= today));
   if (past) list.reverse();
@@ -90,6 +99,7 @@ export default function LeavePage() {
       </form>
 
       <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange}
+        onMove={move} preview={(id, from, to) => { const l = rows?.find(x => x.id === id); return l ? [moved(l, from, to)] : []; }}
         extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F2BE86] bg-[#FFE4C7]" />내 휴가</span>{admin && <span>이름을 누르면 고칠 수 있어요</span>}</>}>
         {d => (
           <div className="flex flex-wrap gap-1">
@@ -98,7 +108,7 @@ export default function LeavePage() {
               const cls = `inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[14px] leading-tight ${own ? "border-[#F2BE86] bg-[#FFE4C7] font-bold text-[#7A3E00]" : "border-[#E3EAEE] bg-[#F5F8FA] text-[#22394A]"}`;
               const inside = <><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: PART_COLOR[l.part] }} />{l.name}</>;
               return can
-                ? <button key={l.id} type="button" title="눌러서 고치기" aria-label={`${l.name} 휴가 고치기`} onClick={e => { e.stopPropagation(); edit(l); }} className={`${cls} hover:border-[#0E6B78]`}>{inside}</button>
+                ? <button key={l.id} type="button" data-entry={l.id} title="누르면 고치기, 끌면 옮기기, Ctrl+끌면 복사" aria-label={`${l.name} 휴가 고치기`} onClick={e => { e.stopPropagation(); edit(l); }} className={`${cls} hover:border-[#0E6B78]`}>{inside}</button>
                 : <span key={l.id} className={cls}>{inside}</span>;
             })}
           </div>

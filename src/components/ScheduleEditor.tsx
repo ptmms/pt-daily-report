@@ -156,8 +156,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
                 className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
               <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onChange={e => setPatient(s.time, i, { name: e.target.value })}
-                aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "예: 홍*동"}
-                className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
+                aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
+                className="name-hint h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
               <span className={checkGrid} style={checkCols}>
                 {PATIENT_TYPES.map(t => (
                   <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}

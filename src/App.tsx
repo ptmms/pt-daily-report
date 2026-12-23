@@ -1,8 +1,9 @@
-import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { content } from "./content";
 import { MENU_LABEL, type Menu, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
+import { moveTo, useDragOrder } from "./lib/dragOrder";
 import { SessionProvider, useSession } from "./lib/session";
 
 export default function App() {
@@ -27,51 +28,17 @@ const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).fil
 /** 위쪽 메뉴. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. */
 function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
   const { menu, saveMenu } = useSession();
-  const [moving, setMoving] = useState<{ key: Menu; order: Menu[] } | null>(null);
-  const order = moving?.order ?? menu;
-  /** key 를 to 자리로 옮긴다. 안 보이는 메뉴의 자리는 그대로 둔다. */
-  const put = (list: Menu[], key: Menu, to: Menu) => {
-    const from = list.indexOf(key), at = list.indexOf(to), next = list.filter(k => k !== key);
-    next.splice(next.indexOf(to) + (from < at ? 1 : 0), 0, key);
-    return next;
-  };
+  const { order, movingKey, box, bind } = useDragOrder(menu, saveMenu);
   const shown = order.filter(allowed);
-  const bar = useRef<HTMLElement>(null), stop = useRef<(() => void) | null>(null), dragged = useRef(false);
-  useEffect(() => () => stop.current?.(), []);
-  function down(e: ReactPointerEvent, key: Menu) {
-    dragged.current = false;
-    if (e.button !== 0) return;
-    stop.current?.();
-    const x0 = e.clientX, y0 = e.clientY;
-    let now = menu, on = false;
-    const move = (ev: PointerEvent) => {
-      if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
-      if (!on) { on = true; setMoving({ key, order: now }); }
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-menu]"), k = el?.dataset.menu as Menu | undefined;
-      if (!el || !k || k === key || !bar.current?.contains(el)) return;
-      // 폭이 다른 메뉴끼리 자리가 떨리지 않게, 가운데를 넘었을 때만 바꾼다.
-      const r = el.getBoundingClientRect(), half = r.left + r.width / 2;
-      if (now.indexOf(key) < now.indexOf(k) ? ev.clientX > half : ev.clientX < half) { now = put(now, key, k); setMoving({ key, order: now }); }
-    };
-    const end = (keep: boolean) => {
-      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
-      stop.current = null; setMoving(null);
-      if (keep && on) { dragged.current = true; if (now.join() !== menu.join()) saveMenu(now); }
-    };
-    const up = () => end(true), cancel = () => end(false);
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
-    stop.current = cancel;
-  }
   return (
-    // 끌어서 옮긴 뒤 손을 떼는 것은 누른 것이 아니므로 화면을 바꾸지 않는다.
-    <nav ref={bar} className="flex flex-wrap gap-0.5" aria-label="메뉴" onClickCapture={e => { if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); } }}>
+    <nav {...box} className="flex flex-wrap gap-0.5" aria-label="메뉴">
       {shown.map((k, i) => (
-        <NavLink key={k} to={PATH[k]} end={k === "admin"} data-menu={k} title="끌어서 순서를 바꿀 수 있어요" draggable={false}
-          className={s => `touch-none select-none ${link(s)} ${moving?.key === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
-          onPointerDown={e => down(e, k)}
+        <NavLink key={k} to={PATH[k]} end={k === "admin"} title="끌어서 순서를 바꿀 수 있어요" draggable={false}
+          className={s => `touch-none select-none ${link(s)} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
+          {...bind(k)}
           onKeyDown={e => {
             const to = e.shiftKey && (e.key === "ArrowLeft" ? shown[i - 1] : e.key === "ArrowRight" ? shown[i + 1] : undefined);
-            if (to) { e.preventDefault(); saveMenu(put(menu, k, to)); }
+            if (to) { e.preventDefault(); saveMenu(moveTo(menu, k, to)); }
           }}>{MENU_LABEL[k]}</NavLink>
       ))}
     </nav>

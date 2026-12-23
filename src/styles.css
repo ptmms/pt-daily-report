@@ -195,6 +195,12 @@ code, kbd, pre, samp, .mono { font-family: var(--font-mono); }
   :is(input, select, textarea):focus-visible { outline-offset: 0; }
 }
 ::placeholder { color: var(--color-ink-3); }
+.name-hint::placeholder { color: #A3B3BD; }
+/* 달력에서 내용을 끄는 동안 마우스를 따라다니는 표시 */
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 6px; background: #fff; box-shadow: 0 4px 14px rgb(16 38 58 / 0.28); list-style: none; }
+.drag-ghost > * { flex: 1; min-width: 0; }
+.drag-ghost::after { content: attr(data-mode); flex: none; border-radius: 4px; padding: 1px 5px; font-size: 12px; font-weight: 600; color: #fff; background: #B8741A; }
+.drag-ghost[data-mode="복사"]::after { background: #2E9E5B; }
 
 /* --- type helpers (plain classes; Tailwind utilities cover the rest) ------------------- */
 .display {

@@ -5,8 +5,8 @@ import {
 } from "../domain";
 import { Boxes, Line, ListEditor, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
-const NAME_HINT = "환자명 예: 홍*동";
-const nameCls = `${inputCls} w-32 py-1`;
+const NAME_HINT = "환자이름";
+const nameCls = `${inputCls} name-hint w-32 py-1`;
 const FEEDBACK_CHIPS = {
   칭찬: "border-[#B5E2C6] bg-[#EAF7EF] has-[:checked]:bg-[#CDEFD9]",
   불만: "border-[#F1C2BC] bg-[#FDEEEC] has-[:checked]:bg-[#F8D3CE]",
