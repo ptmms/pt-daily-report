@@ -11,6 +11,7 @@ import Dashboard from "./pages/admin/Dashboard";
 
 const Stats = lazy(() => import("./pages/admin/Stats"));
 const Excel = lazy(() => import("./pages/admin/Excel"));
+const Schedule = lazy(() => import("./pages/Schedule"));
 const Settings = lazy(() => import("./pages/admin/Settings"));
 const AnalysisLayout = lazy(() => import("./pages/analysis/Layout"));
 const Team = lazy(() => import("./pages/analysis/Team"));
@@ -26,6 +27,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", element: <Home /> },
       { path: "/report", element: <Report /> },
+      { path: "/schedule", element: wait(<Schedule />), handle: { owner: true } },
       { path: "/leave", element: <LeavePage /> },
       { path: "/journal", element: <Journal />, handle: { owner: true } },
       { path: "/history", element: <History /> },

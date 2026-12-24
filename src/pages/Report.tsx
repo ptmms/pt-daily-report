@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, type Leave, type Prefs, type StartReport, DUE, cleanPrefs, dateKo, emptyEnd, emptyStart, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
+import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, cleanPrefs, dateKo, emptyEnd, emptyStart, halfOf, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -20,6 +20,9 @@ export default function Report() {
   const [tab, setTab] = useState<Kind>(() => kindByHour());
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [leave, setLeave] = useState(false);
+  const [half, setHalf] = useState<Half | undefined>();
+  // 다른 곳(전체스케줄, 휴가)에서 내 시작 전 보고가 바뀌었는데 고치던 내용이 있어 덮지 않고 기다리는 것
+  const [fresh, setFresh] = useState<Row | null>(null);
   const [saved, setSaved] = useState<Partial<Record<Kind, Row>>>({});
   const [start, setStart] = useState<StartReport>(emptyStart());
   const [end, setEnd] = useState<EndReport>(emptyEnd());
@@ -62,10 +65,16 @@ export default function Report() {
   useEffect(() => {
     if (!me) return;
     let live = true;
-    setLoaded(false); setMsg({}); setNote("");
+    setLoaded(false); setMsg({}); setNote(""); setFresh(null);
     (async () => {
-      const r = await api<{ reports: Row[] }>(`/api/reports?date=${date}`);
+      const [r, off] = await Promise.all([
+        api<{ reports: Row[] }>(`/api/reports?date=${date}`),
+        api<{ halves: HalfLeave[] }>(`/api/leaves?from=${date}&to=${date}`).then(x => halfOf(x.halves, me.id, date)).catch(() => undefined),
+      ]);
       if (!live) return;
+      setHalf(off);
+      // 휴가 메뉴에서 넣은 반차는 아직 안 낸 보고에도 켜 둔다. 이미 낸 보고는 서버가 바꿔 둔다.
+      const withOff = (s: StartReport): StartReport => ({ ...s, halfAm: s.halfAm || off === "am", halfPm: s.halfPm || off === "pm" });
       const map: Partial<Record<Kind, Row>> = {};
       for (const x of r.reports) map[x.kind] = x;
       setSaved(map);
@@ -74,21 +83,44 @@ export default function Report() {
       const deRaw = readDraft<EndReport>(draftKey(me.id, date, "end"));
       const de = deRaw ? normalizeEnd(deRaw) : null;
       setEnd(de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd()));
-      if (ds) setStart(ds);
+      if (ds) setStart(withOff(ds));
       else if (map.start) setStart(normalizeStart(map.start.data));
       else {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
         if (!live) return;
         if (last.report && date === today) {
-          setStart(normalizeStart(last.report.data));
+          // 반휴는 그날 것이므로 지난 보고에서 이어받지 않는다.
+          setStart(withOff({ ...normalizeStart(last.report.data), halfAm: false, halfPm: false }));
           setNote(`지난번에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. 오늘 일정에 맞게 고쳐 주세요.`);
-        } else setStart(emptyStart());
+        } else setStart(withOff(emptyStart()));
       }
       setDirty({ start: !!ds, end: !!de });
       setLoaded(true);
     })().catch(e => live && setMsg({ error: (e as Error).message }));
     return () => { live = false; };
   }, [date, me, today]);
+
+  // 전체스케줄이나 휴가에서 바뀐 내용을 20초 안에 가져온다. 고치던 내용이 있으면 덮지 않고 알린다.
+  const now = useRef({ at: "", dirty: false });
+  now.current = { at: saved.start?.updated_at ?? "", dirty: dirty.start };
+  useEffect(() => {
+    if (!me || !loaded) return;
+    let live = true;
+    const check = async () => {
+      if (document.hidden) return;
+      const r = await api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null), s = r?.reports.find(x => x.kind === "start");
+      if (!live || !s || s.updated_at <= now.current.at) return;
+      if (now.current.dirty) setFresh(s); else take(s);
+    };
+    const t = setInterval(check, 20_000);
+    document.addEventListener("visibilitychange", check);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, [me, date, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  function take(s: Row) {
+    setSaved(x => ({ ...x, start: s })); setStart(normalizeStart(s.data)); setDirty(d => ({ ...d, start: false })); setFresh(null);
+    writeDraft(draftKey(me!.id, date, "start"), null);
+    setNote(s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
+  }
 
   if (!me) return null;
 
@@ -98,7 +130,7 @@ export default function Report() {
     const r = await api<{ report: (Row & { work_date: string }) | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
     const prev = r.report;
     if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
-    update<StartReport>("start", setStart)(normalizeStart(prev.data));
+    update<StartReport>("start", setStart)({ ...normalizeStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
     setNote(`${dateKo(prev.work_date)}에 보낸 스케줄을 불러왔어요.`);
   }
 
@@ -108,6 +140,7 @@ export default function Report() {
       const r = await api<{ report: Row }>(`/api/reports/${date}/${tab}`, { method: "PUT", json: { data: tab === "start" ? start : end } });
       setSaved(s => ({ ...s, [tab]: r.report }));
       setDirty(d => ({ ...d, [tab]: false }));
+      if (tab === "start") setFresh(null);
       writeDraft(draftKey(me!.id, date, tab), null);
       setMsg({ ok: saved[tab] ? "수정한 내용을 다시 보냈어요" : "보고를 제출했어요" });
     } catch (e) { setMsg({ error: (e as Error).message }); }
@@ -132,6 +165,9 @@ export default function Report() {
         {date !== today && <button onClick={() => setDate(today)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]">오늘로</button>}
       </div>
       {leave && <p className="mt-3 rounded-md bg-[#FCE8EF] px-4 py-2 text-[15px] text-[#8A1F44]">{date === today ? "오늘은 휴가예요." : "휴가로 넣은 날이에요."} 보고를 내지 않아도 평가 점수에 반영하지 않아요.</p>}
+      {half && !leave && <p className="mt-3 rounded-md bg-[#FFF4DC] px-4 py-2 text-[15px] text-[#7A5200]">휴가에 넣은 {HALF_LABEL[half]}가 시작 전 보고에 적용돼 있어요. {half === "am" ? "시작 전 보고" : "마감 보고"}를 {DUE[half === "am" ? "start" : "end"]}까지 못 보내도 미제출 점수에 반영하지 않아요.</p>}
+      {fresh && <p role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[#FDECEA] px-4 py-2 text-[15px] text-[#A42A22]">고치는 사이에 다른 화면에서 시작 전 보고가 바뀌었어요. 그대로 제출하면 바뀐 내용이 사라져요.
+        <button type="button" onClick={() => take(fresh)} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-1 text-[14px] font-semibold">바뀐 내용 불러오기</button></p>}
 
       <div role="tablist" className="mt-3 grid grid-cols-2 border-b border-[#C9D6DE]">
         {(["start", "end"] as Kind[]).map(k => (

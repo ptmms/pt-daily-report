@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type Leave, type Member, type StartReport, dueNow, isLate, mergeConfig, normalizeStart, onLeave, reportExpected } from "../domain";
+import { type Config, type DayInput, type EndReport, type HalfLeave, type Leave, type Member, type StartReport, dueNow, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
 export type InstructionRow = { id: number; work_date: string; member_id: number; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
-  instructions: InstructionRow[]; leaves: Leave[]; version?: string;
+  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; version?: string;
 };
 
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
@@ -35,7 +35,7 @@ export function useRange(from: string, to: string, poll = 0) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
-        const d = { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], config: mergeConfig(r.config) };
+        const d = { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], halves: r.halves ?? [], config: mergeConfig(r.config) };
         memo.set(`${from}|${to}`, d);
         if (latest.current === `${from}|${to}`) { setData(d); setShownKey(`${from}|${to}`); setError(""); }
         break;
@@ -93,7 +93,7 @@ export function dayIndex(d: RangeData) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = m && reportExpected(date, m, worked); }
+      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
       return x;
     },
   };

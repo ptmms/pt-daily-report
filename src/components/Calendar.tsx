@@ -19,7 +19,7 @@ const HEAD = 32;
  * 누르면 하루, 끌면 이어진 날, Ctrl 을 누른 채 누르거나 끌면 떨어진 날까지 더 고른다. 칸 안의 내용은 children 이 그린다.
  * 내용에 data-entry(id) 를 붙이면 끌어서 다른 날로 옮기고, Ctrl 을 누른 채 놓으면 복사한다(onMove).
  */
-export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, children, extra }: {
+export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, holiday, children, extra }: {
   /** 지금 보고 있는 달. 스크롤하면 onMonth 로 알리고, 밖에서 바꾸면 그 달로 옮겨 간다. */
   month: string; onMonth: (m: string) => void; today: string;
   ranges: DateRange[]; onSelect: (ranges: DateRange[], date: string) => void;
@@ -28,6 +28,8 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   onMove?: (id: number, from: string, to: string, copy: boolean) => void;
   /** 끄는 동안 놓일 자리로 칠할 날짜들. 없으면 가리킨 날 하루. */
   preview?: (id: number, from: string, to: string) => DateRange[];
+  /** 공휴일 이름. 있으면 날짜를 빨갛게 하고 옆에 이름을 적는다. */
+  holiday?: (date: string) => string | undefined;
   children: (date: string) => ReactNode; extra?: ReactNode;
 }) {
   const [span, setSpan] = useState(() => ({ a: addMonths(month, -2), b: addMonths(month, 3) }));
@@ -212,13 +214,16 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
                     <div key={w} data-week={`${m}.${w}`} data-month={m} className="grid min-h-0 flex-1 grid-cols-7 grid-rows-[minmax(0,1fr)]">
                       {week.map((d, i) => {
                         if (!d) return <div key={i} aria-hidden className="border-b border-r border-[#DFE7EC] bg-[rgb(16_38_58/0.035)]" />;
-                        const on = inRanges(shown, d), now = d === today, land = drop && inRanges(drop.ranges, d);
+                        const off = holiday?.(d), on = inRanges(shown, d), now = d === today, land = drop && inRanges(drop.ranges, d);
                         return (
                           // 칸 전체를 눌러도 되고, 키보드로는 날짜 숫자 버튼을 쓴다.
                           <div key={d} data-date={d} onClick={e => onSelect(e.ctrlKey || e.metaKey ? toggleDay(ranges, d) : [{ start: d, end: d }], d)}
                             className={`flex min-h-0 min-w-0 cursor-pointer flex-col gap-0.5 border-b border-r border-[#DFE7EC] p-1 ${land ? (drop.copy ? "bg-[#DDF3E3] shadow-[inset_0_0_0_2px_#2E9E5B]" : "bg-[#FFF0CC] shadow-[inset_0_0_0_2px_#D9962B]") : on ? "bg-[#D5ECEF] shadow-[inset_0_0_0_2px_#0E6B78]" : hover}`}>
-                            <button type="button" aria-label={`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${WEEKDAYS[i]}) 고르기`} aria-pressed={on} aria-current={now ? "date" : undefined}
-                              className={`grid h-6 min-w-6 shrink-0 place-items-center self-start rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : dayColor(i)}`}>{Number(d.slice(8))}</button>
+                            <div className="flex min-w-0 shrink-0 items-center gap-1">
+                            <button type="button" aria-label={`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${WEEKDAYS[i]})${off ? ` ${off}` : ""} 고르기`} aria-pressed={on} aria-current={now ? "date" : undefined}
+                              className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : off ? dayColor(0) : dayColor(i)}`}>{Number(d.slice(8))}</button>
+                            {off && <span title={off} className="truncate text-[12px] font-medium text-[#C0392B]">{off}</span>}
+                            </div>
                             <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children(d)}</div>
                           </div>
                         );

@@ -139,3 +139,33 @@ CREATE TABLE IF NOT EXISTS goal_state (
   state TEXT NOT NULL,
   PRIMARY KEY (goal_id, period)
 );
+
+-- 중점사항을 끌어서 정한 순서. 작은 값이 먼저 보인다.
+CREATE TABLE IF NOT EXISTS goal_order (
+  goal_id INTEGER PRIMARY KEY,
+  sort INTEGER NOT NULL
+);
+
+-- 반차. 하루에 하나. half: am(오전) / pm(오후). 넣고 뺄 때 그날 시작 전 보고의 반휴 표시도 같이 바뀐다.
+CREATE TABLE IF NOT EXISTS half_leaves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  half TEXT NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE (member_id, day)
+);
+CREATE INDEX IF NOT EXISTS half_leaves_day ON half_leaves (day);
+
+-- 휴가 달력의 행사. member_id 는 넣은 사람.
+CREATE TABLE IF NOT EXISTS team_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  text TEXT NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_events_day ON team_events (start_date, end_date);

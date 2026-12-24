@@ -46,8 +46,13 @@ export type RxGroup = { name: string; items: string[]; once: string[] };
 export type JournalRepeat = "" | "week" | "month" | "year";
 export type JournalItem = { id: string; name: string; color: string; repeat: JournalRepeat; row: number };
 export const JOURNAL_ROWS = 10;
+/** 이모티콘 일지는 항목 id 가 emoji:😀 모양이다. 설정(journalEmojis)에는 화면에 놓을 이모티콘만 순서대로 둔다. */
+export const EMOJI = "emoji:";
+export const emojiOf = (item: string) => (item.startsWith(EMOJI) ? item.slice(EMOJI.length) : "");
+const EMOJI_DEFAULT = ["⭐", "❗", "✅", "📌", "📢", "📞", "📅", "⏰", "💡", "🔧", "💊", "🏥", "🚑", "👥", "🎓", "🎉", "🎂", "💐", "🏆", "👍", "🙏", "😊", "😢", "🚫"];
 export type Config = {
   journalItems: JournalItem[];
+  journalEmojis: string[];
   items: CustomItem[]; fees: Fee[]; weights: Weights; lunch: { from: string; to: string };
   missedReasons: string[]; lunchItems: string[]; consultTopics: string[]; incidentItems: string[];
   /** 추가처방·토요외래·점심시간 치료에서 고르는 치료항목. lunchItems 는 치료실 구분이 없던 예전 점심 기록을 읽을 때만 쓴다. */
@@ -95,6 +100,7 @@ function withRows(list: (Omit<JournalItem, "row"> & { row?: unknown })[]): Journ
 
 export const DEFAULT_CONFIG: Config = {
   journalItems: withRows(JOURNAL_DEFAULT.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "" }))),
+  journalEmojis: EMOJI_DEFAULT,
   items: [],
   fees: [
     { name: "예시) 도수치료", price: 50000 },
@@ -151,10 +157,14 @@ const journalItems = (v: unknown): JournalItem[] => {
     .filter(x => x.id && x.name && !seen.has(x.id) && !!seen.add(x.id)).slice(0, 100));
 };
 
+const journalEmojis = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.map(x => String(x).trim()))].filter(x => x.length <= 24 && /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3)/u.test(x)).slice(0, 60) : EMOJI_DEFAULT;
+
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
   const c = raw ?? {};
   return {
     journalItems: journalItems(c.journalItems),
+    journalEmojis: journalEmojis(c.journalEmojis),
     items: Array.isArray(c.items) ? c.items : DEFAULT_CONFIG.items,
     fees: Array.isArray(c.fees) ? c.fees.map(f => ({ ...f, name: fixTx(String(f?.name ?? "")) })) : DEFAULT_CONFIG.fees,
     // 외래 점수가 따로 없던 설정은 그때 쓰던 추가처방 점수를 그대로 이어받는다.
@@ -440,6 +450,15 @@ export const itemLabel = (cfg: Config, key: string) => cfg.itemLabels[key] || (I
 export const isHidden = (cfg: Config, key: string) => cfg.hidden.includes(key);
 // --- 휴가·보고할 날 -------------------------------------------------------------------------
 export type Leave = { id: number; member_id: number; start_date: string; end_date: string };
+/** 반차. 하루에 하나, half 는 am(오전) / pm(오후). 하루 휴가(leaves)와 따로 저장한다. */
+export type Half = "am" | "pm";
+export type HalfLeave = { id: number; member_id: number; day: string; half: Half };
+export const HALF_LABEL: Record<Half, string> = { am: "오전반차", pm: "오후반차" };
+export const halfOf = (list: HalfLeave[], memberId: number, date: string): Half | undefined => list.find(h => h.member_id === memberId && h.day === date)?.half;
+/** 오전반차인 날은 09:00 시작 전 보고를, 오후반차인 날은 18:00 마감 보고를 안 내도 미제출로 보지 않는다. */
+export const withHalf = (e: Expected, half?: Half): Expected => ({ start: e.start && half !== "am", end: e.end && half !== "pm" });
+/** 휴가 달력에 누구나 넣는 행사. */
+export type TeamEvent = { id: number; member_id: number; start_date: string; end_date: string; text: string; name: string };
 export const onLeave = (leaves: Leave[], memberId: number, date: string) => leaves.some(l => l.member_id === memberId && l.start_date <= date && date <= l.end_date);
 
 const kstDate = (utc: string) => { const t = Date.parse(`${utc.replace(" ", "T")}Z`); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ""; };
@@ -490,17 +509,18 @@ export function toggleDay(list: DateRange[], d: string): DateRange[] {
 export const rangeDates = (list: DateRange[]) => list.flatMap(r => datesBetween(r.start, r.end));
 
 /** 위쪽 메뉴. 순서는 사람마다 끌어서 바꾼다. */
-export const MENUS = ["report", "leave", "journal", "history", "admin", "stats", "analysis", "excel", "settings"] as const;
+export const MENUS = ["report", "schedule", "leave", "journal", "history", "admin", "stats", "analysis", "excel", "settings"] as const;
 export type Menu = (typeof MENUS)[number];
-export const MENU_LABEL: Record<Menu, string> = { report: "일일 보고", leave: "휴가", journal: "팀장일지", history: "내 이력", admin: "현황판", stats: "통계", analysis: "분석", excel: "엑셀", settings: "설정" };
+export const MENU_LABEL: Record<Menu, string> = { report: "일일 보고", schedule: "전체스케줄", leave: "휴가", journal: "팀장일지", history: "내 이력", admin: "현황판", stats: "통계", analysis: "분석", excel: "엑셀", settings: "설정" };
 /** 저장된 순서를 쓰되, 없는 메뉴는 원래 순서대로 뒤에 붙인다. */
 export function menuOrder(raw: unknown): Menu[] {
   const saved = Array.isArray(raw) ? [...new Set(raw)].filter((k): k is Menu => (MENUS as readonly unknown[]).includes(k)) : [];
   return [...saved, ...MENUS.filter(k => !saved.includes(k))];
 }
-/** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. 앞의 넷은 위임 관리자에게는 늘 있다. */
+/** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. REPORT_VIEWS 는 같은 자료(/admin/range)를 읽는 메뉴, ADMIN_VIEWS 는 위임 관리자에게 늘 있는 메뉴. */
 export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
-export const VIEW_MENUS = [...REPORT_VIEWS, "journal"] as const satisfies readonly Menu[];
+export const ADMIN_VIEWS = [...REPORT_VIEWS, "schedule"] as const satisfies readonly Menu[];
+export const VIEW_MENUS = [...ADMIN_VIEWS, "journal"] as const satisfies readonly Menu[];
 export type View = (typeof VIEW_MENUS)[number];
 export type Views = Record<string, View[]>;
 /** 팀원 id → 볼 수 있는 메뉴. 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다. */
