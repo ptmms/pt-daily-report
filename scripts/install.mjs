@@ -19,7 +19,7 @@ export function ensureInstalled() {
     return false;
   }
   console.log("\n필요한 파일을 설치하고 있어요. 처음에는 몇 분 걸려요. 이 창을 닫지 마세요.\n");
-  const args = ["install", "--no-audit", "--no-fund"], opt = { cwd: root, stdio: "inherit" };
+  const args = ["install", "--no-save", "--no-audit", "--no-fund"], opt = { cwd: root, stdio: "inherit" };
   // 윈도우의 npm 은 .cmd 라서 바로 부를 수 없다. node 와 함께 깔린 npm 을 node 로 부르고, 못 찾을 때만 셸을 거친다.
   const cli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
   const r = existsSync(cli) ? spawnSync(process.execPath, [cli, ...args], opt) : spawnSync(`npm ${args.join(" ")}`, { ...opt, shell: true });
