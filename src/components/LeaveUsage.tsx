@@ -28,19 +28,21 @@ export default function LeaveUsage({ rows, people, today, colorOf }: { rows: Ite
   }, [rows, year, until]);
   if (!totals) return null;
   return (
-    <section aria-label="휴가 소진율" className="contents">
+    <section aria-label="휴가 소진율" className="rounded-lg bg-white p-3 shadow-[0_0_0_1px_#DCE5EA]">
       <h2 className="text-[15px] font-bold" title="반차는 0.5일로 세고, 주말과 공휴일은 세지 않아요">{Number(year)}년 휴가 소진율</h2>
       <button type="button" aria-pressed={planned} onClick={() => setPlanned(p => !p)} title={planned ? "오늘까지 쓴 휴가만 세요" : "올해 안에 넣어 둔 앞으로의 휴가까지 세요"}
-        className={`rounded-md border px-2.5 py-0.5 text-[14px] font-semibold ${planned ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{planned ? "✓ 예정일 포함" : "예정일 포함"}</button>
-      <ul className="order-last flex w-full flex-wrap gap-1.5">
+        className={`mt-1.5 w-full rounded-md border px-2.5 py-1 text-[14px] font-semibold ${planned ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{planned ? "✓ 예정일 포함" : "예정일 포함"}</button>
+      <ul className="mt-1.5 grid sm:max-lg:grid-cols-3 sm:max-lg:gap-x-5">
         {people.map(m => {
-          const n = used.get(m.id) ?? 0, total = totals[m.id], rate = total ? Math.round((n / total) * 100) : null, color = colorOf(m.id);
+          const n = used.get(m.id) ?? 0, total = totals[m.id], rate = total ? Math.round((n / total) * 100) : null, over = (rate ?? 0) > 100, color = colorOf(m.id);
           return (
-            <li key={m.id} className="relative overflow-hidden rounded-md border border-[#DCE5EA] bg-white px-2 pb-1 pt-0.5 text-[13px] tabular-nums">
-              <b className="mr-1.5" style={{ color: `color-mix(in srgb, ${color} 82%, black)` }}>{m.name}</b>
-              소진 <b>{num(n)}</b> / 총 {total ? <b>{num(total)}</b> : <span className="text-[#7C93A2]">미입력</span>}
-              {rate !== null && <span className="ml-1">소진율 <b className={rate > 100 ? "text-[#C0352B]" : "text-[#0B5862]"}>{rate}%</b></span>}
-              <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-[#EEF2F4]"><i className="block h-full" style={{ width: `${Math.min(100, rate ?? 0)}%`, background: (rate ?? 0) > 100 ? "#C0352B" : color }} /></span>
+            <li key={m.id} className="border-t border-[#EEF2F4] py-1.5 text-[13px] leading-snug tabular-nums first:border-t-0">
+              <p className="flex items-baseline justify-between gap-2">
+                <b className="truncate text-[14px]" style={{ color: `color-mix(in srgb, ${color} 82%, black)` }}>{m.name}</b>
+                {rate === null ? <span className="text-[#7C93A2]">총 휴가 미입력</span> : <span>소진율 <b className={over ? "text-[#C0352B]" : "text-[#0B5862]"}>{rate}%</b></span>}
+              </p>
+              <p className="text-[#4C6373]">소진 <b className="text-[#10263A]">{num(n)}</b>{total ? <> / 총 <b className="text-[#10263A]">{num(total)}</b></> : "일"}</p>
+              <span aria-hidden className="mt-1 block h-1 overflow-hidden rounded-full bg-[#EEF2F4]"><i className="block h-full" style={{ width: `${Math.min(100, rate ?? 0)}%`, background: over ? "#C0352B" : color }} /></span>
             </li>
           );
         })}

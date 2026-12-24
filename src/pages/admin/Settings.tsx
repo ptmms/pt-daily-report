@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
 import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import FeeExcel from "../../components/FeeExcel";
 import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -42,14 +43,15 @@ export default function Settings() {
   const [newMember, setNewMember] = useState({ name: "", part: PARTS[0] as string });
   const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
   const [views, setViews] = useState<Views>({});
+  const [editors, setEditors] = useState<number[]>([]);
 
   // 전체 휴가수: 적던 글자. 칸을 벗어나면 저장한다.
   const [totals, setTotals] = useState<Record<string, string>>({}), savedTotals = useRef<Record<string, number>>({});
 
   const load = useCallback(async () => {
-    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number> }>("/api/admin/settings");
+    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number>; scheduleEditors: number[] }>("/api/admin/settings");
     savedTotals.current = r.leaveTotals; setTotals(Object.fromEntries(Object.entries(r.leaveTotals).map(([id, n]) => [id, String(n)])));
-    setMembers(r.members); setDels(r.delegations); setViews(r.views);
+    setMembers(r.members); setDels(r.delegations); setViews(r.views); setEditors(r.scheduleEditors);
     setCfg(c => c ?? mergeConfig(r.config));
   }, []);
   useEffect(() => { load().catch(e => setMsg({ error: e.message })); }, [load]);
@@ -169,17 +171,18 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 맨 오른쪽 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 처음에는 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
               <th scope="col" className="py-2 pr-6 text-left font-medium">이름</th>
               {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-[5.5rem] py-2 text-center font-medium">{MENU_LABEL[k]}</th>)}
+              <th scope="col" className="w-[6.5rem] border-l border-[#DCE5EA] px-1 py-2 text-center font-semibold leading-tight text-[#7A5200] [word-break:keep-all]">모두의 스케줄 고치기</th>
             </tr></thead>
             <tbody>
               {staff.filter(m => m.active).map(m => (
                 <tr key={m.id} className="border-b border-[#EEF2F4] last:border-b-0">
-                  <th scope="row" className="py-1 pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
+                  <th scope="row" className="py-1 whitespace-nowrap pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
                   {VIEW_MENUS.map(k => {
                     const own: View[] = viewsOf(views, m.id), on = own.includes(k);
                     return (
@@ -194,6 +197,20 @@ export default function Settings() {
                       </td>
                     );
                   })}
+                  {(() => {
+                    const on = editors.includes(m.id), seen = viewsOf(views, m.id).includes("schedule");
+                    return (
+                      <td className="border-l border-[#DCE5EA] p-0 text-center">
+                        <label title={seen ? undefined : "전체스케줄 보기를 먼저 켜 주세요"} className={`mx-1 my-0.5 grid place-items-center rounded-md py-2 ${seen ? "cursor-pointer" : "opacity-40"} ${on ? "bg-[#FFF4DC]" : "hover:bg-[#FFFAEE]"}`}>
+                          <input type="checkbox" checked={on} disabled={!seen} aria-label={`${m.name} 모두의 스케줄 고치기`} className="h-4 w-4 accent-[#A86A00]" onChange={() => {
+                            const next = on ? editors.filter(x => x !== m.id) : [...editors, m.id];
+                            setEditors(next);
+                            run(() => api("/api/admin/schedule-editors", { method: "PUT", json: { ids: next } }), `${m.name}님의 모두의 스케줄 고치기 권한을 ${on ? "뺐어요" : "줬어요"}`);
+                          }} />
+                        </label>
+                      </td>
+                    );
+                  })()}
                 </tr>
               ))}
             </tbody>
@@ -273,7 +290,7 @@ export default function Settings() {
                 const own = openRowsOf(cfg, m);
                 return (
                   <tr key={m.id} className="border-b border-[#EEF2F4] last:border-b-0">
-                    <th scope="row" className="py-1 pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
+                    <th scope="row" className="py-1 whitespace-nowrap pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
                     {OPEN_ROWS.map(k => {
                       const on = own.includes(k);
                       return <td key={k} className="p-0 text-center"><label className={`mx-1 my-0.5 grid cursor-pointer place-items-center rounded-md py-2 ${on ? "bg-[#E3F0F2]" : "hover:bg-[#F4F9FA]"}`}>
@@ -347,7 +364,8 @@ export default function Settings() {
       </Fold>
 
       <Fold id="fees" title="치료항목 수가" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">추가처방·토요외래·점심치료에서 고르는 항목이에요. 보고에 적힌 항목 이름이 같으면 단가로 환산돼요. 지금 값은 예시라 실제 항목과 단가로 바꿔 주세요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">추가처방·토요외래·점심치료에서 고르는 항목이에요. 보고에 적힌 항목 이름이 같으면 단가로 환산돼요. 지금 값은 예시라 실제 항목과 단가로 바꿔 주세요. 단가를 바꾸면 지난 보고의 수가도 새 단가로 다시 계산돼요.</p>
+        <FeeExcel fees={cfg.fees} onApply={fees => patchCfg({ ...cfg, fees })} />
         <div className="mt-4 grid gap-2">
           {cfg.fees.map((f, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
