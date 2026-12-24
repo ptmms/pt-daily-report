@@ -1,10 +1,11 @@
 import { Fragment, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Calendar from "../components/Calendar";
+import GoogleSync from "../components/GoogleSync";
 import MonthGoals from "../components/MonthGoals";
 import { inputCls } from "../components/fields";
 import { type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, journalOn, rangeDates, shiftJournal } from "../domain";
 import { api } from "../lib/api";
-import { type IcsEvent, buildIcs, download, rruleFor } from "../lib/ics";
+import { type IcsEvent, buildIcs, download, googleAddUrl, rruleFor } from "../lib/ics";
 import { useDragOrder, useListOrder } from "../lib/dragOrder";
 import { useSession } from "../lib/session";
 
@@ -42,12 +43,13 @@ export default function Journal() {
   const [exportMsg, setExportMsg] = useState("");
   // 마지막으로 읽은 변경 표식. 다른 곳에서 바뀌었는지 알 때 쓴다.
   const stampRef = useRef<string | null>(null);
+  const [stamp, setStamp] = useState("");
 
   const load = useCallback(async () => {
     const r = await api<{ entries: JournalEntry[] }>(`/api/journal?from=${span!.start}&to=${span!.end}`);
     return r.entries;
   }, [span]);
-  const syncStamp = useCallback(() => api<{ stamp: string }>("/api/journal/stamp").then(r => { stampRef.current = r.stamp; }).catch(() => { /* 다음 번에 다시 */ }), []);
+  const syncStamp = useCallback(() => api<{ stamp: string }>("/api/journal/stamp").then(r => { stampRef.current = r.stamp; setStamp(r.stamp); }).catch(() => { /* 다음 번에 다시 */ }), []);
   useEffect(() => {
     if (!allowed || !span) return;
     let live = true;
@@ -65,7 +67,7 @@ export default function Journal() {
         const r = await api<{ stamp: string }>("/api/journal/stamp");
         if (!live) return;
         const changed = stampRef.current !== null && r.stamp !== stampRef.current;
-        stampRef.current = r.stamp;
+        stampRef.current = r.stamp; setStamp(r.stamp);
         if (!changed) return;
         const e = await load();
         if (!live) return;
@@ -183,6 +185,10 @@ export default function Journal() {
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   }
 
+  const toEvent = (e: JournalEntry): IcsEvent => {
+    const name = look(e).name, first = e.text.split("\n")[0].slice(0, 100);
+    return { uid: `journal-${e.id}`, date: e.work_date, summary: `${name}${first ? ` · ${first}` : ""}`, description: e.text || undefined, rrule: rruleFor(e.repeat, e.work_date, e.repeat_until) };
+  };
   async function exportMonth() {
     setExportMsg("");
     try {
@@ -192,7 +198,7 @@ export default function Journal() {
         api<{ goals: Goal[] }>(`/api/journal/goals?month=${month}`),
       ]);
       const events: IcsEvent[] = [
-        ...r.entries.map(e => ({ uid: `journal-${e.id}`, date: e.work_date, summary: `${look(e).name}${e.text ? ` · ${e.text}` : ""}`, description: e.text || undefined, rrule: rruleFor(e.repeat, e.work_date, e.repeat_until) })),
+        ...r.entries.map(toEvent),
         // 월별 중점사항은 그 달 첫날에 종일 일정으로 넣는다.
         ...g.goals.map(x => ({ uid: `goal-${x.id}-${month}`, date: `${month}-01`, summary: `[중점] ${x.text}`, description: x.state === "done" ? "실행함" : x.state === "carried" ? "다음 달로 넘김" : undefined })),
       ];
@@ -250,7 +256,8 @@ export default function Journal() {
                       <li {...drag.row(e.id)} className={`flex items-start gap-2 rounded-r-md border-l-4 px-2.5 py-1 text-[14px] leading-[1.45] ${form.id === e.id ? "outline-2 outline-[#0E6B78]" : ""} ${drag.movingKey === e.id ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`} style={tint(it.color)}>
                         {leader && !grouped && <span {...drag.handle(e.id)} role="button" tabIndex={-1} aria-label={`${it.name} 순서 바꾸기`} title="끌어서 위아래로 순서 바꾸기" className="mt-0.5 cursor-grab touch-none select-none text-[14px] leading-none text-[#9AACB8]">⋮⋮</span>}
                         <input type="checkbox" checked={doneDay} disabled={!leader || busy} onChange={() => toggleDone(e, d)} aria-label={`${it.name} 실행`} title="실행했으면 체크" className="mt-1 h-4 w-4 shrink-0 accent-[#0E6B78] disabled:opacity-60" />
-                        <p className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${doneDay ? "text-[#9AACB8] line-through" : ""}`}>
+                        <p {...(leader && !grouped ? drag.handle(e.id) : {})} title={leader && !grouped ? "끌어서 위아래로 순서 바꾸기" : undefined}
+                          className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${leader && !grouped ? "cursor-grab select-none" : ""} ${doneDay ? "text-[#9AACB8] line-through" : ""}`}>
                           <b className="mr-1.5">{it.name}</b>
                           {many && <span className="mr-1.5 text-[13px] text-[#4C6373]">{Number(d.slice(5, 7))}월 {Number(d.slice(8))}일</span>}
                           {e.repeat && <span className="mr-1.5 text-[13px] text-[#4C6373]">↻ {REPEAT_LABEL[e.repeat]}{e.repeat_until && ` (${e.repeat_until}까지)`}</span>}
@@ -282,7 +289,7 @@ export default function Journal() {
               })}
               {!items.length && <p className="text-sm text-[#7C93A2]">설정에서 항목을 먼저 만들어 주세요.</p>}
             </div>
-            <textarea aria-label="내용" placeholder="내용을 적어 주세요" rows={2} value={form.text} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} name-hint resize-y`} />
+            <textarea aria-label="내용" placeholder="내용을 적어 주세요" rows={2} value={form.text} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} resize-y`} />
 
             {!form.id && extra.map(r => (
               <div key={r.k} className="flex flex-wrap items-center gap-1.5">
@@ -291,7 +298,7 @@ export default function Journal() {
                   {items.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
                 <input aria-label="추가 행 내용" placeholder="내용을 적어 주세요" value={r.text} onChange={e => setExtra(x => x.map(y => (y.k === r.k ? { ...y, text: e.target.value } : y)))}
-                  className={`${inputCls} name-hint min-w-0 flex-1 py-1 text-[14px]`} />
+                  className={`${inputCls} min-w-0 flex-1 py-1 text-[14px]`} />
                 <button type="button" aria-label="이 행 지우기" onClick={() => setExtra(x => x.filter(y => y.k !== r.k))} className={`${mini} text-[#A42A22]`}>×</button>
               </div>
             ))}
@@ -320,13 +327,26 @@ export default function Journal() {
 
       <section aria-label="구글 캘린더 연동" className="mt-4 grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
         <h2 className="text-[18px] font-bold tracking-[-0.01em]">구글 캘린더 연동</h2>
+        {leader && <GoogleSync stamp={stamp} items={items} />}
+        <div className={leader ? "border-t border-[#E3EAEE] pt-2.5" : ""}>
+          <p className="text-[14px] font-semibold">{title} 일지 바로 넣기</p>
+          <p className="text-[14px] text-[#4C6373]">누르면 내용이 채워진 구글 캘린더 화면이 열려요. 거기서 「저장」만 누르면 돼요.</p>
+          {shown.length ? <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {shown.map(({ e, d }) => (
+              <li key={e.id}><a href={googleAddUrl(toEvent(e))} target="_blank" rel="noopener noreferrer" title={e.text || look(e).name} className={`${btn} inline-block max-w-72 truncate align-bottom`}>
+                + {many && `${Number(d.slice(5, 7))}.${Number(d.slice(8))} `}<b>{look(e).name}</b> {e.text}
+              </a></li>
+            ))}
+          </ul> : <p className="mt-1 text-[14px] text-[#7C93A2]">고른 날에 적어 둔 일지가 없어요.</p>}
+        </div>
+        <p className="border-t border-[#E3EAEE] pt-2.5 text-[14px] font-semibold">한 달치 한꺼번에 넣기</p>
         <p className="text-[14px] text-[#4C6373]">{Number(month.slice(5))}월 팀장일지와 월별 중점사항을 구글 캘린더가 읽는 파일(.ics)로 내려받아요. 구글 캘린더 설정의 「가져오기」에서 이 파일을 넣으면 달력에 나와요. 반복 일지는 반복 일정으로 들어가요.</p>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={exportMonth} className={btn}>{Number(month.slice(5))}월 일지 파일(.ics) 내려받기</button>
           <a href="https://calendar.google.com/" target="_blank" rel="noopener noreferrer" className={btn}>구글 캘린더 열기</a>
           {exportMsg && <span role="status" className="text-[14px] text-[#0B6B4F]">{exportMsg}</span>}
         </div>
-        <p className="text-[13px] text-[#7C93A2]">이 방법은 파일을 가져가는 방식이라, 고친 내용은 다시 내려받아 넣어야 해요. 구글 계정과 바로 맞추는 자동 연동은 구글 API 연결 설정이 따로 필요해요.</p>
+        <p className="text-[13px] text-[#7C93A2]">이 방법은 파일을 가져가는 방식이라, 고친 내용은 다시 내려받아 넣어야 해요. 자동 연동을 쓰면 하지 않아도 돼요.</p>
       </section>
     </main>
   );

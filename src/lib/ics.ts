@@ -9,11 +9,12 @@ const nextDay = (d: string) => {
   return t.toISOString().slice(0, 10);
 };
 
-/** 반복 일지를 RRULE 로. 시작일의 날짜(며칠)와 요일, 달을 그대로 따른다. */
+/** 반복 일지를 RRULE 로. 29~31일은 그 날짜가 없는 달이면 그달 마지막 날로 한다(journalOn 과 같게). */
 export function rruleFor(repeat: JournalRepeat, date: string, until: string | null): string | undefined {
   if (!repeat) return undefined;
   const day = Number(date.slice(8, 10)), month = Number(date.slice(5, 7));
-  const parts = repeat === "week" ? ["FREQ=WEEKLY"] : repeat === "month" ? ["FREQ=MONTHLY", `BYMONTHDAY=${day}`] : ["FREQ=YEARLY", `BYMONTH=${month}`, `BYMONTHDAY=${day}`];
+  const md = day <= 28 ? `BYMONTHDAY=${day}` : `BYMONTHDAY=${Array.from({ length: day - 27 }, (_, i) => 28 + i).join(",")};BYSETPOS=-1`;
+  const parts = repeat === "week" ? ["FREQ=WEEKLY"] : repeat === "month" ? ["FREQ=MONTHLY", md] : ["FREQ=YEARLY", `BYMONTH=${month}`, md];
   if (until) parts.push(`UNTIL=${ymd(until)}`);
   return parts.join(";");
 }
@@ -31,6 +32,15 @@ export function buildIcs(events: IcsEvent[], stamp = new Date()): string {
   }
   lines.push("END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
+}
+
+/** 구글 캘린더의 「일정 만들기」 화면을 내용이 채워진 채로 여는 주소. 저장은 구글 화면에서 누른다. */
+export function googleAddUrl(e: IcsEvent): string {
+  const q = new URLSearchParams({ action: "TEMPLATE", text: e.summary, dates: `${ymd(e.date)}/${ymd(nextDay(e.date))}` });
+  // 주소가 너무 길면 열리지 않으므로 긴 내용은 줄인다.
+  if (e.description) q.set("details", e.description.slice(0, 800));
+  if (e.rrule) q.set("recur", `RRULE:${e.rrule}`);
+  return `https://calendar.google.com/calendar/render?${q}`;
 }
 
 /** 만든 내용을 파일로 내려받는다. */

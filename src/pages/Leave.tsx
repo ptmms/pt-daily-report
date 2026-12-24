@@ -29,6 +29,12 @@ export default function LeavePage() {
   // 달력을 멀리까지 넘기면 그만큼 더 읽는다.
   const onRange = useCallback((from: string, to: string) => setSpan(s => (from >= s.from && to <= s.to ? s : { from: from < s.from ? addDays(from, -180) : s.from, to: to > s.to ? addDays(to, 180) : s.to })), []);
   useEffect(() => { load().catch(e => setMsg({ error: (e as Error).message })); }, [load]);
+  // 팀원이 휴가를 새로 넣으면 입력하던 내용은 두고 목록만 다시 읽는다.
+  useEffect(() => {
+    const again = () => { load().catch(() => { /* 다음 소식 때 다시 */ }); };
+    window.addEventListener("pt:news", again);
+    return () => window.removeEventListener("pt:news", again);
+  }, [load]);
   useEffect(() => { if (admin) api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(() => {}); }, [admin]);
 
   if (!me) return null;

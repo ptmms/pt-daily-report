@@ -66,7 +66,7 @@ export default function MonthGoals({ month, onMonth, canEdit, reloadKey = 0, onS
 
       {canEdit && <form onSubmit={add} className="flex flex-wrap items-center gap-2">
         <input aria-label="중점사항 내용" placeholder="중점사항을 적어 주세요" value={text} onChange={e => setText(e.target.value)} maxLength={200}
-          className={`${inputCls} name-hint min-w-0 flex-1 py-1.5 text-[15px]`} />
+          className={`${inputCls} min-w-0 flex-1 py-1.5 text-[15px]`} />
         <label className="inline-flex items-center gap-1.5 text-[14px] text-[#3B5566]">
           <input type="checkbox" checked={yearly} onChange={e => setYearly(e.target.checked)} className="h-4 w-4 accent-[#0E6B78]" />매년 반복
         </label>
