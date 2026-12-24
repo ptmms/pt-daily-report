@@ -5,7 +5,7 @@ import EmojiPicker from "../components/EmojiPicker";
 import JournalItemEditor from "../components/JournalItemEditor";
 import MonthGoals from "../components/MonthGoals";
 import { inputCls } from "../components/fields";
-import { EMOJI, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal } from "../domain";
+import { EMOJI, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
 import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
 import { type IcsEvent, buildIcs, download, googleAddUrl, rruleFor } from "../lib/ics";
@@ -14,7 +14,10 @@ import { useSession } from "../lib/session";
 
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1 text-[13px] hover:border-[#0E6B78]";
 const mini = "rounded border border-[#C9D6DE] bg-white px-1.5 text-[12px] leading-5 hover:border-[#0E6B78]";
-export const REPEAT_LABEL: Record<JournalRepeat, string> = { "": "반복 안 함", week: "매주", month: "매월", year: "매년" };
+export const REPEAT_LABEL: Record<JournalRepeat, string> = { "": "반복 안 함", week: "매주", month: "매월", monthw: "매월", year: "매년", yearw: "매년" };
+/** 처음 고를 때 보이는 반복. 요일로 반복하기(monthw, yearw)는 옆의 단추로 고른다. */
+const REPEAT_MAIN: JournalRepeat[] = ["", "week", "month", "year"];
+const repeatText = (r: JournalRepeat, d: string) => r === "month" ? `매월 ${Number(d.slice(8))}일` : r === "year" ? `매년 ${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일` : r === "monthw" ? `매월 ${weekdayText(d)}` : r === "yearw" ? `매년 ${Number(d.slice(5, 7))}월 ${weekdayText(d)}` : REPEAT_LABEL[r];
 const GONE = "#7C93A2";
 const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
 /** 글에 들어 있는 이모티콘 */
@@ -196,7 +199,7 @@ export default function Journal() {
   }
   const edit = (e: JournalEntry) => { setFiltering(false); setEditing(null); setPicking(false); setForm({ id: e.id, item: emojiOf(e.item) ? "" : e.item, face: emojiOf(e.item) ? [emojiOf(e.item)] : [], text: e.text, repeat: e.repeat, until: e.repeat_until ?? "", start: e.work_date }); setMsg({}); };
   const remove = (e: JournalEntry) => {
-    if (confirm(e.repeat ? `「${look(e).name}」 일지는 ${REPEAT_LABEL[e.repeat]} 반복이에요. 반복되는 날 모두에서 지울까요?` : `「${look(e).name}」 일지를 지울까요?`))
+    if (confirm(e.repeat ? `「${look(e).name}」 일지는 ${repeatText(e.repeat, e.work_date)} 반복이에요. 반복되는 날 모두에서 지울까요?` : `「${look(e).name}」 일지를 지울까요?`))
       run(() => api(`/api/journal/${e.id}`, { method: "DELETE" }), "일지를 지웠어요");
   };
   function move(id: number, from: string, to: string, copy: boolean) {
@@ -206,7 +209,7 @@ export default function Journal() {
     // 반복 일지를 복사하면 놓은 날에 한 번짜리로 넣는다.
     if (copy) { run(() => api("/api/journal", { method: "POST", json: { ...base, date: to, repeat: "", until: null } }), `${day}에 복사했어요`, true); return; }
     if (form.id === id && changed && !confirm("고치던 내용은 저장되지 않아요. 옮길까요?")) return;
-    if (e.repeat && !confirm(`「${look(e).name}」 일지는 ${REPEAT_LABEL[e.repeat]} 반복이에요. 반복되는 날이 모두 함께 옮겨져요. 옮길까요?`)) return;
+    if (e.repeat && !confirm(`「${look(e).name}」 일지는 ${repeatText(e.repeat, e.work_date)} 반복이에요. 반복되는 날이 모두 함께 옮겨져요. 옮길까요?`)) return;
     run(() => api(`/api/journal/${id}`, { method: "PUT", json: { ...base, ...shiftJournal(e, from, to), repeat: e.repeat } }), `${day}로 옮겼어요`, form.id !== id);
   }
   /** 날짜별 실행 체크. 반복 일지는 그날만 바뀐다. */
@@ -282,7 +285,7 @@ export default function Journal() {
                   const it = look(e);
                   return (
                     <li key={e.id} data-entry={e.id} title={`${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`truncate rounded-r border-l-[3px] px-1.5 py-px text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
-                      <b className={emojiOf(e.item) ? "emoji text-[15px]" : "font-semibold"}>{it.name}</b>{e.repeat && <span aria-label="반복"> ↻</span>}{e.text && <span className="text-[#3B5566]"> {e.text}</span>}
+                      <b className={emojiOf(e.item) ? "emoji text-[15px]" : "font-semibold"}>{it.name}</b>{e.text && <span className="text-[#3B5566]"> {e.text}</span>}
                     </li>
                   );
                 })}
@@ -310,7 +313,6 @@ export default function Journal() {
                           className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${sortable ? "cursor-grab select-none" : ""} ${doneDay ? "text-[#9AACB8] line-through" : ""}`}>
                           <b className={`mr-1.5 ${emojiOf(e.item) ? "emoji text-[18px]" : ""}`}>{it.name}</b>
                           {many && <span className="mr-1.5 text-[13px] text-[#4C6373]">{Number(d.slice(5, 7))}월 {Number(d.slice(8))}일</span>}
-                          {e.repeat && <span className="mr-1.5 text-[13px] text-[#4C6373]">↻ {REPEAT_LABEL[e.repeat]}{e.repeat_until && ` (${e.repeat_until}까지)`}</span>}
                           {e.text}
                         </p>
                         {leader && <span className="flex shrink-0 gap-1">
@@ -357,9 +359,21 @@ export default function Journal() {
             <textarea ref={noteRef} aria-label="내용" placeholder="내용을 적어주세요 / 줄바꿈 control+enter" rows={2} value={form.text} onKeyDown={noteKey} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} resize-y`} />
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
               {form.id > 0 && <label className="inline-flex items-center gap-1.5">{form.repeat ? "시작일" : "날짜"}<input type="date" required value={form.start} onChange={e => setForm({ ...form, start: e.target.value })} className={`${inputCls} py-1 text-[14px]`} /></label>}
-              <select aria-label="반복" value={form.repeat} onChange={e => setForm({ ...form, repeat: e.target.value as JournalRepeat })} className={`${inputCls} py-1 text-[14px]`}>
-                {Object.entries(REPEAT_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              <select aria-label="반복" value={form.repeat.replace(/w$/, "")} onChange={e => setForm({ ...form, repeat: e.target.value as JournalRepeat })} className={`${inputCls} py-1 text-[14px]`}>
+                {REPEAT_MAIN.map(k => <option key={k} value={k}>{REPEAT_LABEL[k]}</option>)}
               </select>
+              {/^(month|year)/.test(form.repeat) && (() => {
+                // 해당날짜(매월 7일)와 해당요일(매월 첫째 월요일). 여러 날을 골랐으면 날마다 그날의 날짜나 요일을 따른다.
+                const main = form.repeat.replace(/w$/, "") as "month" | "year", base = form.start || date;
+                return (
+                  <span role="radiogroup" aria-label="반복 기준" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+                    {([[`${main}w`, "해당요일"], [main, "해당날짜"]] as [JournalRepeat, string][]).map(([k, l]) => (
+                      <button key={k} type="button" role="radio" aria-checked={form.repeat === k} onClick={() => setForm({ ...form, repeat: k })}
+                        className={`border-l border-[#C9D6DE] px-2 py-1 text-[13px] first:border-l-0 ${form.repeat === k ? "bg-[#0E6B78] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}{!form.id && many ? "" : ` (${repeatText(k, base).replace(/^매[월년] /, "")})`}</button>
+                    ))}
+                  </span>
+                );
+              })()}
               {form.repeat && <label className="inline-flex items-center gap-1.5">끝나는 날<input type="date" value={form.until} min={form.start || dates[dates.length - 1]} onChange={e => setForm({ ...form, until: e.target.value })} className={`${inputCls} py-1 text-[14px]`} /><span className="text-[13px] text-[#7C93A2]">(비우면 계속)</span></label>}
             </div>
             <div className="flex items-center gap-2">

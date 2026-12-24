@@ -12,6 +12,7 @@ import Dashboard from "./pages/admin/Dashboard";
 const Stats = lazy(() => import("./pages/admin/Stats"));
 const Excel = lazy(() => import("./pages/admin/Excel"));
 const Schedule = lazy(() => import("./pages/Schedule"));
+const NoShow = lazy(() => import("./pages/NoShow"));
 const Settings = lazy(() => import("./pages/admin/Settings"));
 const AnalysisLayout = lazy(() => import("./pages/analysis/Layout"));
 const Team = lazy(() => import("./pages/analysis/Team"));
@@ -31,6 +32,7 @@ export const routes: RouteObject[] = [
       { path: "/leave", element: <LeavePage /> },
       { path: "/journal", element: <Journal />, handle: { owner: true } },
       { path: "/history", element: <History /> },
+      { path: "/noshow", element: wait(<NoShow />), handle: { owner: true } },
       { path: "/account", element: <Account /> },
       { path: "/admin", element: <Dashboard />, handle: { owner: true } },
       { path: "/admin/stats", element: wait(<Stats />), handle: { owner: true } },

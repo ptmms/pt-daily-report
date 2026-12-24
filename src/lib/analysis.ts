@@ -1,5 +1,5 @@
-import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, slotPatients, won } from "../domain";
-import { breakdown } from "./breakdown";
+import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, priceOf, score, shiftBase, shiftYear, slotPatients, won } from "../domain";
+import { breakdown, itemName } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
 type Base = Record<string, number>;
@@ -9,8 +9,9 @@ export const datesOf = (from: string, to: string) => { const out: string[] = [];
 const hasData = (d: DayInput) => !!(d.start || d.end || d.attendance != null);
 const bump = (m: Map<string, number>, src: Map<string, number>) => { for (const [k, v] of src) m.set(k, (m.get(k) ?? 0) + v); };
 
-/** 이전 같은 길이의 기간. */
-export function prevRange(period: Period, base: string, from: string, to: string): [string, string] {
+/** 비교할 기간. lastYear 면 작년 같은 기간(일별은 같은 날짜, 주별은 같은 요일끼리 맞도록 52주 전), 아니면 바로 앞의 같은 길이. */
+export function prevRange(period: Period, base: string, from: string, to: string, lastYear = false): [string, string] {
+  if (lastYear) return period === "week" ? [addDays(from, -364), addDays(to, -364)] : period === "month" || period === "quarter" ? periodRange(period, `${shiftYear(from, -1)}`, "", "") : [shiftYear(from, -1), shiftYear(to, -1)];
   if (period !== "custom") { const [f, t] = periodRange(period, shiftBase(period, base, -1), from, to); return [f, t]; }
   const len = datesOf(from, to).length;
   return [addDays(from, -len), addDays(from, -1)];
@@ -21,14 +22,26 @@ export type Agg = {
   hours: Map<string, number>; dow: { sum: number; days: number }[];
   byDate: Map<string, { treated: number; fee: number; pd: number }>;
   reasons: Map<string, number>; rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>; incidents: Map<string, number>;
+  /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 평균 입원기간, 외래는 1일 금액 × 일수다. */
+  rxFee: Map<string, number>; satFee: Map<string, number>; lunchFee: Map<string, number>;
   points: Base;
 };
+
+/** 하루 한 사람의 치료항목 금액을 항목 이름(순위 목록과 같은 이름)별로 더한다. */
+function itemFees(day: DayInput, cfg: Config, a: Agg) {
+  if (!day.end) return;
+  const e = normalizeEnd(day.end), stay = cfg.stayDays || 1;
+  const add = (m: Map<string, number>, group: string, it: string, etc: string, times: number) => { const v = priceOf(cfg, group, it, etc) * times; if (v) { const k = itemName(it, etc, group); m.set(k, (m.get(k) ?? 0) + v); } };
+  for (const r of e.extra) if (r.name.trim()) for (const it of r.items) add(a.rxFee, r.group, it, r.etc, itemTimes(r, it, cfg) * (r.type === "입원" ? stay : r.type === "외래" ? Math.max(1, r.days) : 1));
+  for (const r of e.saturday) if (r.name.trim()) for (const it of r.items) add(a.satFee, r.group, it, r.etc, itemTimes(r, it, cfg));
+  for (const r of e.lunch) if (r.name.trim()) { const g = lunchGroup(r, cfg); for (const it of r.items) add(a.lunchFee, g, it, r.etc, 1); }
+}
 
 /** 사람 여러 명, 날짜 여러 날의 보고를 한 번에 더한다. pd 는 보고가 있는 사람-일 수. */
 export function aggregate(idx: Index, members: Member[], dates: string[], cfg: Config): Agg {
   const a: Agg = {
     b: {}, m: {}, fee: 0, score: 0, pd: 0, started: 0, ended: 0, hours: new Map(), dow: Array.from({ length: 7 }, () => ({ sum: 0, days: 0 })),
-    byDate: new Map(), reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map(), incidents: new Map(), points: {},
+    byDate: new Map(), reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map(), incidents: new Map(), rxFee: new Map(), satFee: new Map(), lunchFee: new Map(), points: {},
   };
   const w = cfg.weights;
   for (const d of dates) {
@@ -58,6 +71,7 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       bump(a.rx, breakdown(day, cfg, "extra", "items"));
       bump(a.sat, breakdown(day, cfg, "saturday", "items"));
       bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
+      itemFees(day, cfg, a);
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
       // 점수 구성
       for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident" && k !== "extra") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
@@ -100,6 +114,9 @@ export function delta(cur: number, prev: number, unit: string) {
   return { d, text: `${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${num(Math.abs(d))}%` };
 }
 
+/** 순위 목록에 금액을 붙인다. */
+export const withFee = (rows: [string, number][], fees: Map<string, number>): [string, number, number][] => rows.map(([k, v]) => [k, v, fees.get(k) ?? 0]);
+export const sumOf = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
 export const top = (m: Map<string, number>, n = 6) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
 export const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 export const HOURS = ["08시", "09시", "10시", "11시", "12시", "13시", "14시", "15시", "16시", "17시"];

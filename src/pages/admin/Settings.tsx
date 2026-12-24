@@ -1,8 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
+import FeeTable from "../../components/FeeTable";
 import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -18,8 +20,22 @@ function withItems(g: RxGroup, items: string[]): RxGroup {
   return { ...g, items, once: once.filter(x => x === OTHER || items.includes(x)) };
 }
 
+/** 치료 구분이나 항목 하나의 이름을 고치면 적어 둔 풀네임·코드·금액도 새 이름으로 옮긴다. */
+function moveFees(fees: Fee[], was: RxGroup, now: RxGroup): Fee[] {
+  const at = was.items.length === now.items.length ? was.items.flatMap((x, i) => (x === now.items[i] ? [] : [i])) : [];
+  const from = at.length === 1 ? was.items[at[0]] : "", to = at.length === 1 ? now.items[at[0]] : "";
+  if (was.name === now.name && !from) return fees;
+  return fees.map(f => (f.group === was.name ? { ...f, group: now.name, name: from && f.name === from ? to : f.name } : f));
+}
+/** 메뉴 보기와 따로 주는 권한. need 는 먼저 볼 수 있어야 하는 메뉴. */
+const GRANTS: { key: string; label: string; need: View }[] = [
+  { key: "schedule_editors", label: "모두의 스케줄 고치기", need: "schedule" },
+  { key: "memo_editors", label: "휴가 메모 고치기", need: "leave" },
+  { key: "watch_editors", label: "주시 기준 정하기", need: "noshow" },
+];
+
 const OPEN_KEY = "pt.settings.open";
-const FOLDS = ["members", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
+const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
 function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
@@ -43,15 +59,16 @@ export default function Settings() {
   const [newMember, setNewMember] = useState({ name: "", part: PARTS[0] as string });
   const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
   const [views, setViews] = useState<Views>({});
-  const [editors, setEditors] = useState<number[]>([]);
+  const [grants, setGrants] = useState<Record<string, number[]>>({});
+  const [painting, setPainting] = useState(0);
 
   // 전체 휴가수: 적던 글자. 칸을 벗어나면 저장한다.
   const [totals, setTotals] = useState<Record<string, string>>({}), savedTotals = useRef<Record<string, number>>({});
 
   const load = useCallback(async () => {
-    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number>; scheduleEditors: number[] }>("/api/admin/settings");
+    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number>; grants: Record<string, number[]> }>("/api/admin/settings");
     savedTotals.current = r.leaveTotals; setTotals(Object.fromEntries(Object.entries(r.leaveTotals).map(([id, n]) => [id, String(n)])));
-    setMembers(r.members); setDels(r.delegations); setViews(r.views); setEditors(r.scheduleEditors);
+    setMembers(r.members); setDels(r.delegations); setViews(r.views); setGrants(r.grants);
     setCfg(c => c ?? mergeConfig(r.config));
   }, []);
   useEffect(() => { load().catch(e => setMsg({ error: e.message })); }, [load]);
@@ -89,6 +106,11 @@ export default function Settings() {
   useEffect(() => { if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [ready]);
 
   if (!cfg) return <main className="p-8 text-[#5B7180]">불러오는 중…</main>;
+  const colors = personColors(members, cfg.personColors);
+  const saveColor = (id: number, color: string) => run(async () => {
+    const r = await api<{ config: Config }>(`/api/admin/person-color/${id}`, { method: "PUT", json: { color } });
+    setCfg(c => c && { ...c, personColors: r.config.personColors }); setSessionConfig(r.config);
+  }, `${members.find(m => m.id === id)?.name}님의 이름 색을 ${color ? "바꿨어요" : "처음 색으로 돌렸어요"}`);
   const w = cfg.weights;
   const setW = (k: keyof Weights, v: number) => patchCfg({ ...cfg, weights: { ...w, [k]: v } });
   const staff = members.filter(m => m.role !== "leader");
@@ -99,7 +121,7 @@ export default function Settings() {
   const numInput = (value: number, onChange: (n: number) => void, label: string, step = 0.1) => <NumField value={value} onChange={onChange} label={label} step={step} />;
 
   return (
-    <main className="mx-auto grid max-w-5xl gap-2.5 px-4 py-6 pb-28 sm:px-6">
+    <main className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-2.5 px-4 py-6 pb-28 sm:px-6">
       <div>
         <h1 className="text-[26px] font-bold tracking-[-0.02em]">관리자 설정</h1>
         <p className="mt-1 text-[15px] text-[#5B7180]">{leader ? "팀원, 보고 항목, 수가, 점수 기준을 정해요. 팀장만 바꿀 수 있어요." : "보기만 할 수 있어요. 바꾸는 것은 팀장만 해요."} 제목을 누르면 펴지고, 펴 둔 것은 다음에도 펴져 있어요.</p>
@@ -134,6 +156,23 @@ export default function Settings() {
           </select>
           <button disabled={!newMember.name.trim()} className={primary}>팀원 추가</button>
         </form>
+      </Fold>
+
+      <Fold id="colors" title="직원 이름 색" {...fold}>
+        <p className="mt-1 text-sm text-[#5B7180]">이름을 누르고 색상표에서 고르면 바로 저장돼요. 휴가 달력과 통계의 개인별 그래프에 이 색으로 나와요.</p>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {members.filter(m => m.active).map(m => {
+            const color = colors.get(m.id)!;
+            return <button key={m.id} type="button" aria-expanded={painting === m.id} onClick={() => setPainting(p => (p === m.id ? 0 : m.id))} style={{ background: `color-mix(in srgb, ${color} 13%, white)`, color: `color-mix(in srgb, ${color} 82%, black)`, borderColor: color }}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[15px] font-semibold ${painting === m.id ? "outline-2 outline-[#10263A]" : ""}`}><span className="h-3 w-3 rounded-full" style={{ background: color }} />{m.name}</button>;
+          })}
+        </div>
+        {painting > 0 && colors.has(painting) && (
+          <div className="mt-3 grid gap-2">
+            <ColorChart value={colors.get(painting)!} onPick={c => saveColor(painting, c)} />
+            {cfg.personColors[painting] && <button type="button" onClick={() => saveColor(painting, "")} className="justify-self-start rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1 text-[14px] hover:border-[#0E6B78]">처음 색으로</button>}
+          </div>
+        )}
       </Fold>
 
       <Fold id="delegate" title="팀장 권한 위임" {...fold}>
@@ -171,13 +210,13 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 맨 오른쪽 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 처음에는 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·부도율관리·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 오른쪽 노란 칸은 고치는 권한이에요. 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 「휴가 메모 고치기」를 켜면 다른 사람이 「전체보기」로 쓴 메모도 고치고 지울 수 있어요(자기 메모는 누구나 쓰고 고쳐요). 「주시 기준 정하기」를 켜면 부도율관리에서 주시환자 기준 횟수, 전화번호, 엑셀 올리기를 할 수 있어요. 고치는 권한은 처음에 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄·부도율관리가 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
               <th scope="col" className="py-2 pr-6 text-left font-medium">이름</th>
-              {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-[5.5rem] py-2 text-center font-medium">{MENU_LABEL[k]}</th>)}
-              <th scope="col" className="w-[6.5rem] border-l border-[#DCE5EA] px-1 py-2 text-center font-semibold leading-tight text-[#7A5200] [word-break:keep-all]">모두의 스케줄 고치기</th>
+              {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-[4.7rem] whitespace-nowrap py-2 text-center text-[13px] font-medium">{MENU_LABEL[k]}</th>)}
+              {GRANTS.map(g => <th key={g.key} scope="col" className="w-[6rem] border-l border-[#DCE5EA] px-1 py-2 text-center font-semibold leading-tight text-[#7A5200] [word-break:keep-all]">{g.label}</th>)}
             </tr></thead>
             <tbody>
               {staff.filter(m => m.active).map(m => (
@@ -197,20 +236,20 @@ export default function Settings() {
                       </td>
                     );
                   })}
-                  {(() => {
-                    const on = editors.includes(m.id), seen = viewsOf(views, m.id).includes("schedule");
+                  {GRANTS.map(g => {
+                    const list = grants[g.key] ?? [], on = list.includes(m.id), seen = viewsOf(views, m.id).includes(g.need);
                     return (
-                      <td className="border-l border-[#DCE5EA] p-0 text-center">
-                        <label title={seen ? undefined : "전체스케줄 보기를 먼저 켜 주세요"} className={`mx-1 my-0.5 grid place-items-center rounded-md py-2 ${seen ? "cursor-pointer" : "opacity-40"} ${on ? "bg-[#FFF4DC]" : "hover:bg-[#FFFAEE]"}`}>
-                          <input type="checkbox" checked={on} disabled={!seen} aria-label={`${m.name} 모두의 스케줄 고치기`} className="h-4 w-4 accent-[#A86A00]" onChange={() => {
-                            const next = on ? editors.filter(x => x !== m.id) : [...editors, m.id];
-                            setEditors(next);
-                            run(() => api("/api/admin/schedule-editors", { method: "PUT", json: { ids: next } }), `${m.name}님의 모두의 스케줄 고치기 권한을 ${on ? "뺐어요" : "줬어요"}`);
+                      <td key={g.key} className="border-l border-[#DCE5EA] p-0 text-center">
+                        <label title={seen ? undefined : `${MENU_LABEL[g.need]} 보기를 먼저 켜 주세요`} className={`mx-1 my-0.5 grid place-items-center rounded-md py-2 ${seen ? "cursor-pointer" : "opacity-40"} ${on ? "bg-[#FFF4DC]" : "hover:bg-[#FFFAEE]"}`}>
+                          <input type="checkbox" checked={on} disabled={!seen} aria-label={`${m.name} ${g.label}`} className="h-4 w-4 accent-[#A86A00]" onChange={() => {
+                            const next = on ? list.filter(x => x !== m.id) : [...list, m.id];
+                            setGrants({ ...grants, [g.key]: next });
+                            run(() => api(`/api/admin/grants/${g.key}`, { method: "PUT", json: { ids: next } }), `${m.name}님의 ${g.label} 권한을 ${on ? "뺐어요" : "줬어요"}`);
                           }} />
                         </label>
                       </td>
                     );
-                  })()}
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -319,7 +358,7 @@ export default function Settings() {
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 치료 구분(운동치료·작업치료·통증물리)을 누르고 그 안의 항목을 골라요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요.</p>
         <div className="mt-4 grid gap-4">
           {cfg.rxGroups.map((g, i) => {
-            const put = (p: Partial<RxGroup>) => patchCfg({ ...cfg, rxGroups: cfg.rxGroups.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+            const put = (p: Partial<RxGroup>) => { const next = { ...g, ...p }; patchCfg({ ...cfg, rxGroups: cfg.rxGroups.map((x, j) => (j === i ? next : x)), fees: moveFees(cfg.fees, g, next) }); };
             return (
               <div key={i} className="grid gap-2 border-t border-[#EEF2F4] pt-3 first:border-t-0 first:pt-0">
                 <div className="flex items-center gap-2">
@@ -364,19 +403,12 @@ export default function Settings() {
       </Fold>
 
       <Fold id="fees" title="치료항목 수가" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">추가처방·토요외래·점심치료에서 고르는 항목이에요. 보고에 적힌 항목 이름이 같으면 단가로 환산돼요. 지금 값은 예시라 실제 항목과 단가로 바꿔 주세요. 단가를 바꾸면 지난 보고의 수가도 새 단가로 다시 계산돼요.</p>
-        <FeeExcel fees={cfg.fees} onApply={fees => patchCfg({ ...cfg, fees })} />
-        <div className="mt-4 grid gap-2">
-          {cfg.fees.map((f, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2">
-              <input aria-label="치료항목 이름" value={f.name} onChange={e => patchCfg({ ...cfg, fees: cfg.fees.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} className={`${inputCls} w-56`} />
-              {numInput(f.price, n => patchCfg({ ...cfg, fees: cfg.fees.map((x, j) => (j === i ? { ...x, price: n } : x)) }), "단가", 100)}
-              <span className="text-sm text-[#5B7180]">원</span>
-              <button type="button" className="text-sm text-[#A42A22]" onClick={() => patchCfg({ ...cfg, fees: cfg.fees.filter((_, j) => j !== i) })}>삭제</button>
-            </div>
-          ))}
-          <button type="button" className={`${btn} justify-self-start border-dashed`} onClick={() => patchCfg({ ...cfg, fees: [...cfg.fees, { name: "", price: 0 }] })}>+ 치료항목 추가</button>
-        </div>
+        <p className="mt-1 text-sm text-[#5B7180]">항목은 위의 「추가처방·토요외래·점심시간 치료항목」을 그대로 따라요. 풀네임, 코드, 금액을 적어 주세요. 같은 이름이라도 치료 구분마다 금액을 다르게 적을 수 있어요. 금액을 바꾸면 지난 보고의 수가도 새 금액으로 다시 계산돼요.</p>
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-[15px] font-medium">평균 입원기간
+          <input type="number" min={0} max={999} step={0.1} inputMode="decimal" value={cfg.stayDays || ""} placeholder="미입력" onChange={e => patchCfg({ ...cfg, stayDays: Math.min(999, Math.max(0, Number(e.target.value) || 0)) })} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일
+          <span className="text-sm font-normal text-[#5B7180]">분석의 추가처방 금액에서 입원환자는 1일 처방금액에 이 날수를 곱해요(비우면 1일).</span></label>
+        <FeeExcel cfg={cfg} onApply={fees => patchCfg({ ...cfg, fees })} />
+        <FeeTable cfg={cfg} onChange={fees => patchCfg({ ...cfg, fees })} />
       </Fold>
 
       <Fold id="weights" title="항목별 평가 점수" {...fold}>

@@ -1,4 +1,4 @@
-import { type Config, type DayInput, MAIN_TX, OTHER, type RxRow, SEVERE_INCIDENTS, itemTimes, makeSlots, normalizeEnd, normalizeStart, num, rxTimes, slotPatients, won } from "../domain";
+import { type Config, type DayInput, MAIN_TX, type RxRow, SEVERE_INCIDENTS, itemTimes, lunchGroup, makeSlots, normalizeEnd, normalizeStart, num, priceOf, rxTimes, slotPatients, won } from "../domain";
 
 /**
  * 「더보기」 통계: 보고 내용에서 계산해 내는 항목.
@@ -38,14 +38,12 @@ export function baseCounts(day: DayInput, cfg: Config): Base {
         if (r.type === "입원") add(`${key}In`, n);
       }
     }
-    const price = new Map(cfg.fees.map(f => [f.name.trim(), f.price]));
-    const priceOf = (it: string, etc: string) => price.get(it === OTHER ? etc.trim() : it.trim()) ?? 0;
     for (const r of named(e.saturday)) {
-      for (const it of r.items) { const n = itemTimes(r, it, cfg); add("satItems", n); add("satFee", priceOf(it, r.etc) * n); }
+      for (const it of r.items) { const n = itemTimes(r, it, cfg); add("satItems", n); add("satFee", priceOf(cfg, r.group, it, r.etc) * n); }
     }
     const lunch = named(e.lunch);
     add("lunch", lunch.length);
-    for (const r of lunch) { add("lunchItems", r.items.length); for (const it of r.items) add("lunchFee", priceOf(it, r.etc)); }
+    for (const r of lunch) { add("lunchItems", r.items.length); const g = lunchGroup(r, cfg); for (const it of r.items) add("lunchFee", priceOf(cfg, g, it, r.etc)); }
     add("lunchStaff", lunch.filter(r => r.staff).length);
     const inc = e.incidents.filter(i => i.kind);
     add("inc", inc.length);

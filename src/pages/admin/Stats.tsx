@@ -53,7 +53,7 @@ export default function Stats() {
   const view = useMemo(() => {
     if (!data) return null;
     const cfg = data.config, idx = dayIndex(data, from === to);
-    const members = statMembers(data.members, withLeader), colors = personColors(data.members), colorOf = (m: Member) => colors.get(m.id) ?? PART_COLOR[m.part];
+    const members = statMembers(data.members, withLeader), colors = personColors(data.members, data.config.personColors), colorOf = (m: Member) => colors.get(m.id) ?? PART_COLOR[m.part];
     const allParts = [...PARTS, "관리"];
     const items = itemList(cfg);
     const groups: { label: string; color: string; members: Member[] }[] =

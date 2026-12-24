@@ -17,7 +17,7 @@ type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow };
 const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
 export default function Dashboard() {
-  const { today, admin, can } = useSession();
+  const { today, admin, leader, can } = useSession();
   const [period, setPeriod] = useState<Period>("day");
   const [base, setBase] = useState(today);
   const [custom, setCustom] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
@@ -27,6 +27,7 @@ export default function Dashboard() {
   const [open, setOpen] = useState<{ key: string; memberId: number } | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [more, setMore] = useState(false);
+  const [countError, setCountError] = useState("");
   // 지시사항은 하루 단위: 일별이면 그날, 기간이면 오늘로 보낸다.
   const sendDate = single ? from : today;
   // 휴가 표시: 일별이면 그날, 기간이면 오늘(기간 안에 있을 때)을 기준으로 한다.
@@ -77,7 +78,20 @@ export default function Dashboard() {
     ...(view?.config.items ?? []).map(it => ({ key: `custom:${it.id}`, label: it.label })),
   ].filter(r => !view || !isHidden(view.config, r.key));
   const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
-  const cols = (view?.ordered.length ?? 0) + 3;
+  const cols = (view?.ordered.length ?? 0) + 4;
+  // 평균 = 합계 ÷ 적용인원. 줄마다 정한 수, 맨 위에 정한 수, 표에 나온 사람 수 순서로 쓴다.
+  const people = (key: string) => view?.config.boardCounts[key] ?? view?.config.boardCounts["*"] ?? Math.max(1, view?.ordered.length ?? 1);
+  async function saveCount(key: string, raw: string) {
+    try { await api("/api/admin/board-count", { method: "PUT", json: { key, count: raw === "" ? null : Number(raw) } }); setCountError(""); }
+    catch (e) { setCountError((e as Error).message); }
+    reload();
+  }
+  /** 줄마다의 적용인원 칸. 팀장만 고친다. */
+  const countCell = (key: string, name: string) => (
+    <td className="px-1.5 py-1 text-center tabular-nums text-[#3B5566]">
+      {leader ? <CountInput name={`${name} 적용인원`} value={view?.config.boardCounts[key]} fallback={view?.config.boardCounts["*"] ?? view?.ordered.length ?? 0} onSave={v => saveCount(key, v)} /> : people(key)}
+    </td>
+  );
 
   const th = "sticky left-0 z-10 bg-white px-3 py-1.5 text-left font-medium whitespace-nowrap";
   const td = "border-l border-[#E6ECF0] px-3 py-1.5 text-right tabular-nums";
@@ -119,6 +133,7 @@ export default function Dashboard() {
         {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
         <span className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
       </div>
+      {countError && <p role="alert" className="mt-2 text-[#A42A22]">{countError}</p>}
       {error && !data && <p className="mt-4 text-[#A42A22]">{error}</p>}
       {admin && view && (
         <InstructionPanel date={sendDate} members={view.ordered} picked={picked} setPicked={setPicked}
@@ -136,6 +151,10 @@ export default function Dashboard() {
                 ))}
                 <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">합계</th>
                 <th rowSpan={2} className="bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">평균</th>
+                <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-1.5 py-1.5 text-center text-sm font-medium text-white" title="평균은 합계 ÷ 적용인원이에요">
+                  <span className="block whitespace-nowrap">적용인원</span>
+                  {leader && <CountInput name="모든 항목 적용인원" value={view.config.boardCounts["*"]} fallback={view.ordered.length} onSave={v => saveCount("*", v)} />}
+                </th>
               </tr>
               <tr>
                 {view.ordered.map(m => {
@@ -188,7 +207,8 @@ export default function Dashboard() {
                         );
                       })}
                       <td className={`${td} font-semibold`}>{num(sum)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{num(sum / Math.max(1, vals.length))}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{num(sum / people(r.key))}</td>
+                      {countCell(r.key, r.label)}
                     </tr>
                     {openHere && (
                       <tr className="border-t border-[#0E6B78]/30 bg-[#F2F8F9]">
@@ -217,7 +237,7 @@ export default function Dashboard() {
                     </td>
                   ) : <td key={m.id} className={td}>{num(p.m.attendance ?? 0)}</td>;
                 })}
-                {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / Math.max(1, view.ordered.length))}</td></>; })()}
+                {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / people("attendance"))}</td>{countCell("attendance", "근태확인")}</>; })()}
               </tr>
             </tbody>
             {more && (
@@ -236,14 +256,15 @@ export default function Dashboard() {
                       <th scope="row" className={th} title={x.note}><span className="mr-2 inline-block w-5" />{x.label}{x.note && <span className="ml-1.5 text-[13px] font-normal text-[#7C93A2]">{x.note}</span>}</th>
                       {vals.map((v, i) => <td key={i} className={td}>{v ? fmtExtra(x.key, v) : muted}</td>)}
                       <td className={`${td} font-semibold`}>{fmtExtra(x.key, total)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{(() => { const use = x.den ? vals.filter((_, i) => view.per.get(view.ordered[i].id)!.base[x.den!]) : vals; return fmtExtra(x.key, use.reduce((a, b) => a + b, 0) / Math.max(1, use.length)); })()}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{(() => { const use = x.den ? vals.filter((_, i) => view.per.get(view.ordered[i].id)!.base[x.den!]) : vals; return fmtExtra(x.key, use.reduce((a, b) => a + b, 0) / (x.den ? Math.max(1, use.length) : people(x.key))); })()}</td>
+                      {x.den ? <td className="text-center text-[#C2CFD7]" title="비율의 평균은 값이 있는 사람만으로 내요">—</td> : countCell(x.key, x.label)}
                     </tr>
                   );
                 })}
               </tbody>
             )}
             <tfoot>
-              {([["환산 수가", (id: number) => view.per.get(id)!.fee, won], ["총 평가 점수", (id: number) => view.per.get(id)!.score, num]] as const).map(([label, get, fmt]) => {
+              {([["fee", "환산 수가", (id: number) => view.per.get(id)!.fee, won], ["score", "총 평가 점수", (id: number) => view.per.get(id)!.score, num]] as const).map(([key, label, get, fmt]) => {
                 const vals = view.ordered.map(m => get(m.id));
                 const sum = vals.reduce((a, b) => a + b, 0);
                 return (
@@ -251,7 +272,8 @@ export default function Dashboard() {
                     <th scope="row" className={`${th} bg-[#EEF4F7]`}>{label}</th>
                     {vals.map((v, i) => <td key={i} className={td}>{fmt(v)}</td>)}
                     <td className={td}>{fmt(sum)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{fmt(sum / Math.max(1, vals.length))}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmt(sum / people(key))}</td>
+                    {countCell(key, label)}
                   </tr>
                 );
               })}
@@ -264,6 +286,16 @@ export default function Dashboard() {
         </div>
       )}
     </main>
+  );
+}
+
+/** 적용인원 한 칸. 비우면 처음 수(표에 나온 사람 수나 맨 위에 정한 수)로 돌아간다. */
+function CountInput({ name, value, fallback, onSave }: { name: string; value?: number; fallback: number; onSave: (v: string) => void }) {
+  return (
+    <input key={value ?? ""} aria-label={name} title={`${name} (비우면 ${fallback}명)`} inputMode="numeric" defaultValue={value ?? ""} placeholder={String(fallback)} maxLength={3}
+      onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }} onBlur={e => { if (e.target.value !== String(value ?? "")) onSave(e.target.value); }}
+      onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      className="h-6 w-11 rounded border border-[#C9D6DE] bg-white px-1 text-center text-[14px] font-semibold tabular-nums text-[#10263A] outline-none focus:border-[#0E6B78]" />
   );
 }
 

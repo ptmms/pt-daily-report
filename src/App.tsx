@@ -21,9 +21,9 @@ export default function App() {
 }
 
 const link = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-2.5 py-1.5 text-[15px] font-medium max-[1460px]:px-2 max-[1460px]:text-[14px] max-[1380px]:px-1.5 transition-colors ${isActive ? "bg-[#10263A] text-white" : "text-[#3B5566] hover:bg-[#EEF3F6] hover:text-[#10263A]"}`;
+  `rounded-md px-2.5 py-1.5 text-[15px] font-medium max-[1500px]:px-1.5 max-[1500px]:text-[14px] max-[1380px]:px-1 transition-colors ${isActive ? "bg-[#10263A] text-white" : "text-[#3B5566] hover:bg-[#EEF3F6] hover:text-[#10263A]"}`;
 
-const PATH: Record<Menu, string> = { report: "/report", schedule: "/schedule", leave: "/leave", journal: "/journal", history: "/history", admin: "/admin", stats: "/admin/stats", analysis: "/admin/analysis", excel: "/admin/excel", settings: "/admin/settings" };
+const PATH: Record<Menu, string> = { report: "/report", schedule: "/schedule", leave: "/leave", journal: "/journal", history: "/history", noshow: "/noshow", admin: "/admin", stats: "/admin/stats", analysis: "/admin/analysis", excel: "/admin/excel", settings: "/admin/settings" };
 const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).filter(k => p === PATH[k] || p.startsWith(`${PATH[k]}/`)).sort((a, b) => PATH[b].length - PATH[a].length)[0];
 
 /** 위쪽 메뉴. 모두에게 다 보이고, 권한이 없는 것은 흐리게 한다. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. */

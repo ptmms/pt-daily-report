@@ -4,14 +4,14 @@ import Chart from "../../components/Chart";
 import { PARTS, PART_COLOR } from "../../domain";
 import { KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { partInsights } from "../../lib/insights";
-import { Card, Insights, KpiCard, RankList } from "./ui";
+import { Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
 const CARDS = ["treated", "perDay", "missRate", "feePerDay", "score", "endRate"];
 
 export default function Part() {
-  const { cfg, members, cur, prev } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const [sel, setSel] = useState("");
   const r = useMemo(() => {
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -54,7 +54,7 @@ export default function Part() {
 
   if (!r.team.pd) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에는 보고가 없어요. 기간을 바꿔 보세요.</p>;
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Card title="치료실 비교" sub="팀 전체 줄과 함께 봐요">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-[15px]">
@@ -98,8 +98,9 @@ export default function Part() {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-            {CARDS.map(k => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(chosen.a)} compare={chosen.p?.pd ? KPI[k].get(chosen.p) : null} />)}
+            {CARDS.map(k => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(chosen.a)} compare={chosen.p?.pd ? KPI[k].get(chosen.p) : null} compareLabel={was} />)}
           </div>
+          {yearly && prev && <YearCompare a={chosen.a} p={chosen.p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
           <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <Card title={`${chosen.part} 짚어 볼 점`}><Insights items={ins} /></Card>
             <Card title="팀원별" sub="한 사람당 하루 환자 많은 순">
@@ -121,9 +122,11 @@ export default function Part() {
               </div>
             </Card>
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <Card title="미실시 사유"><RankList rows={top(chosen.a.reasons, 5)} unit="명" /></Card>
-            <Card title="추가처방 치료항목"><RankList rows={top(chosen.a.rx, 5)} /></Card>
+            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} fees={chosen.a.rxFee} note={stayNote(cfg.stayDays)} n={5} />
+            <FeeRank title="토요외래 치료항목" count={chosen.a.sat} fees={chosen.a.satFee} n={5} />
+            <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} fees={chosen.a.lunchFee} n={5} />
             <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
           </div>
         </section>

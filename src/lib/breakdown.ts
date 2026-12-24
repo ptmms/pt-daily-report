@@ -16,6 +16,8 @@ export const DIMS: Record<string, Dim[]> = {
 };
 
 const etcLabel = (etc: string) => (etc.trim() ? `기타 · ${etc.trim()}` : "기타");
+/** 치료항목이 순위 목록에 나오는 이름 */
+export const itemName = (it: string, etc: string, group: string) => (it === OTHER ? etcLabel(etc) : group ? `${it} (${group})` : it);
 const pick = (x: string, etc: string) => (x === OTHER ? etcLabel(etc) : x);
 const typeOf = (t: string) => t || "구분 안 함";
 
@@ -44,7 +46,7 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
         if (dim === "type") add(typeOf(r.type), n);
         else if (dim === "group") add(r.group || "구분 안 함", n);
         else if (!r.items.length) add("항목 안 고름", n);
-        else for (const it of r.items) add(it === OTHER ? etcLabel(r.etc) : r.group ? `${it} (${r.group})` : it, itemTimes(r, it, cfg));
+        else for (const it of r.items) add(itemName(it, r.etc, r.group), itemTimes(r, it, cfg));
       }
       break;
     case "incident":
@@ -63,7 +65,7 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
         else if (dim === "staff") add(r.staff ? "교직원" : "일반");
         else if (dim === "group") add(lunchGroup(r, cfg) || "구분 안 함");
         else if (!r.items.length) add("항목 안 고름");
-        else { const g = lunchGroup(r, cfg); for (const it of r.items) add(it === OTHER ? etcLabel(r.etc) : g ? `${it} (${g})` : it); }
+        else { const g = lunchGroup(r, cfg); for (const it of r.items) add(itemName(it, r.etc, g)); }
       }
       break;
     case "consult": case "experience":

@@ -7,7 +7,7 @@ import { PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
 import { HOURS, KPI, aggregate, fmtU, top } from "../../lib/analysis";
 import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
-import { Card, Insights, KpiCard, RankList } from "./ui";
+import { Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
@@ -15,7 +15,7 @@ const RANKED = ["perDay", "feePerDay", "score", "missRate"];
 const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
 
 export default function Person() {
-  const { cfg, members, cur, prev, data } = useAnalysis();
+  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis();
   const { today } = useSession();
   const [id, setId] = useState<number>(0);
   const me = members.find(m => m.id === id) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
@@ -58,15 +58,15 @@ export default function Person() {
     // 평일(월~금) 중 보고를 낸 날
     const weekdays = weekdaysOf(cur.dates, today);
 
-    const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays);
+    const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays, was);
     const voices = data ? voiceEntries(data.reports.filter(x => x.member_id === me.id), [me]) : [];
     return { a, p, perPerson, rank, ins, voices, weekdays, charts: { trend, items, points, hours } };
-  }, [me, cfg, members, cur, prev, data, today]);
+  }, [me, cfg, members, cur, prev, data, today, was]);
 
   if (!me || !r) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에 보고한 팀원이 없어요.</p>;
   const { a, p } = r;
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="who" className="text-[15px] font-medium text-[#5B7180]">팀원</label>
         <select id="who" value={me.id} onChange={e => setId(Number(e.target.value))} className={`${inputCls} min-w-[220px]`}>
@@ -80,10 +80,11 @@ export default function Person() {
       </div>
       {!a.pd ? <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">{me.name} 님은 이 기간에 보고가 없어요.</p> : <>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {CARDS.map((k, i) => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(a)} compare={p?.pd ? KPI[k].get(p) : null} strong={i === 0} />)}
+          {CARDS.map((k, i) => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(a)} compare={p?.pd ? KPI[k].get(p) : null} compareLabel={was} strong={i === 0} />)}
         </div>
+        {yearly && prev && <YearCompare a={a} p={p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Card title="한눈에 보기" sub="팀 평균·지난 기간과 비교">
+          <Card title="한눈에 보기" sub={`팀 평균·${was}과 비교`}>
             <Insights items={r.ins} />
             <div className="mt-4 grid grid-cols-2 gap-2">
               {RANKED.map(k => { const rk = r.rank(k, me.id); return (
@@ -103,11 +104,14 @@ export default function Person() {
             {r.charts.points.data.labels?.length ? <Chart config={r.charts.points} label="평가 점수 구성" height={320} /> : <p className="py-8 text-center text-[#7C93A2]">점수가 없어요.</p>}
           </Card>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-2">
           <Card title="시간대별 스케줄 환자"><Chart config={r.charts.hours} label="시간대별 환자" height={220} /></Card>
           <Card title="미실시 사유"><RankList rows={top(a.reasons, 5)} unit="명" /></Card>
-          <Card title="추가처방 치료항목"><RankList rows={top(a.rx, 5)} /></Card>
-          <Card title="토요·점심 치료항목"><RankList rows={top(new Map([...a.sat].map(([k, v]) => [`토요 · ${k}`, v] as [string, number]).concat([...a.lunch].map(([k, v]) => [`점심 · ${k}`, v]))), 5)} /></Card>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg.stayDays)} n={5} />
+          <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} n={5} />
+          <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} n={5} />
         </div>
         <Card title="칭찬·불만·환자사건" sub={`${r.voices.length}건`}>
           {!r.voices.length ? <p className="text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : (

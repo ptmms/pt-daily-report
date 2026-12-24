@@ -6,18 +6,18 @@ export type Insight = { tone: "good" | "bad" | "info"; text: string };
 export type Person = { m: Member; a: Agg };
 
 /** 물리치료팀 분석 */
-export function teamInsights(a: Agg, p: Agg | null, parts: { part: string; a: Agg }[]): Insight[] {
+export function teamInsights(a: Agg, p: Agg | null, parts: { part: string; a: Agg }[], was = "지난 기간"): Insight[] {
   const ins: Insight[] = [];
   if (!a.pd) return ins;
   const t = KPI.treated.get(a), pt = p ? KPI.treated.get(p) : 0;
   if (p && pt) {
     const d = Math.round(((t - pt) / pt) * 100);
-    ins.push({ tone: d >= 0 ? "good" : "bad", text: `총 치료 환자는 ${num(t)}명으로 지난 기간(${num(pt)}명)보다 ${Math.abs(d)}% ${d >= 0 ? "늘었어요" : "줄었어요"}.` });
+    ins.push({ tone: d >= 0 ? "good" : "bad", text: `총 치료 환자는 ${num(t)}명으로 ${was}(${num(pt)}명)보다 ${Math.abs(d)}% ${d >= 0 ? "늘었어요" : "줄었어요"}.` });
   } else ins.push({ tone: "info", text: `이 기간 총 치료 환자는 ${num(t)}명, 보고가 있는 날 한 사람당 ${num(KPI.perDay.get(a))}명이에요.` });
   const busy = parts.filter(g => g.a.pd).sort((x, y) => KPI.perDay.get(y.a) - KPI.perDay.get(x.a));
   if (busy.length > 1) ins.push({ tone: "info", text: `한 사람이 하루에 가장 많이 본 곳은 ${busy[0].part}(${num(KPI.perDay.get(busy[0].a))}명), 가장 적은 곳은 ${busy[busy.length - 1].part}(${num(KPI.perDay.get(busy[busy.length - 1].a))}명)이에요.` });
   const mr = KPI.missRate.get(a), pmr = p ? KPI.missRate.get(p) : null;
-  if (a.b.sch) ins.push({ tone: pmr != null && mr > pmr ? "bad" : "info", text: `미실시율은 ${num(mr)}%${pmr != null && p?.b.sch ? `(지난 기간 ${num(pmr)}%)` : ""}${top(a.reasons, 1)[0] ? `, 가장 많은 사유는 「${top(a.reasons, 1)[0][0]}」${josa(top(a.reasons, 1)[0][0], "이에요", "예요").slice(top(a.reasons, 1)[0][0].length)}` : "예요"}.` });
+  if (a.b.sch) ins.push({ tone: pmr != null && mr > pmr ? "bad" : "info", text: `미실시율은 ${num(mr)}%${pmr != null && p?.b.sch ? `(${was} ${num(pmr)}%)` : ""}${top(a.reasons, 1)[0] ? `, 가장 많은 사유는 「${top(a.reasons, 1)[0][0]}」${josa(top(a.reasons, 1)[0][0], "이에요", "예요").slice(top(a.reasons, 1)[0][0].length)}` : "예요"}.` });
   const rx = top(a.rx, 1)[0];
   if (rx) ins.push({ tone: "info", text: `추가처방에서 가장 많이 고른 치료는 「${rx[0]}」(${rx[1]}건)이에요.` });
   const dows = a.dow.map((d, i) => ({ i, v: d.days ? d.sum / d.days : 0 })).filter(d => d.v);
@@ -71,7 +71,7 @@ export const pointRows = (a: Agg, cfg: Config): [string, number][] => ([
 ] as [string, number][]).filter(([, v]) => v);
 
 /** 개인별 분석 */
-export function personInsights(id: number, a: Agg, p: Agg | null, { perPerson, rank }: ReturnType<typeof compareTo>, weekdays: number): Insight[] {
+export function personInsights(id: number, a: Agg, p: Agg | null, { perPerson, rank }: ReturnType<typeof compareTo>, weekdays: number, was = "지난 기간"): Insight[] {
   const ins: Insight[] = [];
   if (a.pd) {
     for (const k of ["perDay", "feePerDay", "missRate", "score"]) {
@@ -84,7 +84,7 @@ export function personInsights(id: number, a: Agg, p: Agg | null, { perPerson, r
     }
     const rk = rank("perDay", id);
     if (rk.of > 1) ins.push({ tone: "info", text: `한 사람당 하루 치료 환자로 팀 ${rk.of}명 중 ${rk.n}위예요.` });
-    if (p?.pd) { const t = KPI.treated.get(a), pt = KPI.treated.get(p); if (pt) { const d = Math.round(((t - pt) / pt) * 100); ins.push({ tone: d >= 0 ? "good" : "bad", text: `지난 기간보다 치료 환자가 ${Math.abs(d)}% ${d >= 0 ? "늘었어요" : "줄었어요"}(${num(pt)}명 → ${num(t)}명).` }); } }
+    if (p?.pd) { const t = KPI.treated.get(a), pt = KPI.treated.get(p); if (pt) { const d = Math.round(((t - pt) / pt) * 100); ins.push({ tone: d >= 0 ? "good" : "bad", text: `${was}보다 치료 환자가 ${Math.abs(d)}% ${d >= 0 ? "늘었어요" : "줄었어요"}(${num(pt)}명 → ${num(t)}명).` }); } }
     const hr = top(a.hours, 1)[0];
     if (hr) ins.push({ tone: "info", text: `스케줄 환자가 가장 많은 시간은 ${hr[0]}대예요.` });
     if (a.pd > a.ended) ins.push({ tone: "bad", text: `마감 보고를 안 낸 날이 ${a.pd - a.ended}번 있어요.` });

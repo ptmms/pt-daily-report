@@ -1,7 +1,18 @@
 // 템플릿 공통 Worker 도구. 템플릿마다 그대로 복사해 쓴다(템플릿은 서로 import 하지 않는다).
 import type { Context, MiddlewareHandler } from "hono";
+import type { View } from "../src/domain";
 
-export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string };
+/** SMS_API_URL 은 시험할 때만 쓴다(문자를 진짜로 보내지 않는 가짜 서버 주소, .dev.vars). */
+export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; SMS_API_URL?: string };
+export type Me = { id: number; name: string; part: string; role: string; must_change: number };
+export type Env = { Bindings: Bindings; Variables: { me: Me; admin: boolean; leader: boolean; views: View[] } };
+
+export const now = () => new Date().toISOString();
+export const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+export const realDate = (v: unknown): v is string => isDate(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+/** app_config 에 JSON 으로 저장한다. */
+export const writeSetting = (db: D1Database, key: string, value: unknown) =>
+  db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(key, JSON.stringify(value), now()).run();
 
 /** 문자열만 받고, 앞뒤 공백을 자르고, 길이를 제한한다. 문자열이 아니면 "". */
 export const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");

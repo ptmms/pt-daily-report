@@ -5,9 +5,9 @@ export const inputCls =
   "min-w-0 rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[15px] outline-none focus:border-[#0E6B78] focus:ring-2 focus:ring-[#0E6B78]/20 disabled:bg-[#F5F8FA]";
 
 /** 한 항목. 넓은 화면에서는 제목이 왼쪽, 입력이 오른쪽에 붙어 세로 길이를 줄인다. */
-export function Section({ no, title, count, children, tone }: { no?: string; title: string; count?: string; children: ReactNode; tone?: "alert" }) {
+export function Section({ id, no, title, count, children, tone }: { id?: string; no?: string; title: string; count?: string; children: ReactNode; tone?: "alert" }) {
   return (
-    <section className="grid gap-2 border-t border-[#E3EAEE] py-2.5 first:border-t-0 lg:grid-cols-[8.5rem_minmax(0,1fr)] lg:gap-3">
+    <section id={id} className="scroll-mt-24 grid gap-2 border-t border-[#E3EAEE] py-2.5 first:border-t-0 lg:grid-cols-[8.5rem_minmax(0,1fr)] lg:gap-3">
       <div className="flex items-baseline gap-2 lg:flex-col lg:gap-1 lg:pt-1.5">
         <h3 className="text-[15px] font-semibold tracking-[-0.01em]">
           {no && <span className="mr-1.5 tabular-nums text-[#7C93A2]">{no}</span>}{title}

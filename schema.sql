@@ -180,3 +180,57 @@ CREATE TABLE IF NOT EXISTS own_starts (
   locked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (member_id, work_date)
 );
+
+-- 휴가 달력의 메모. shared 0 은 쓴 사람만, 1 은 모두가 본다.
+CREATE TABLE IF NOT EXISTS leave_memos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  text TEXT NOT NULL,
+  shared INTEGER NOT NULL DEFAULT 0,
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leave_memos_range ON leave_memos (start_date, end_date);
+
+-- 부도율관리: 환자마다 적어 둔 전화번호와 주시 여부. key 는 띄어쓰기를 뺀 이름.
+CREATE TABLE IF NOT EXISTS noshow_patients (
+  key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  watch TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+-- 엑셀로 넣은 부도 기록(보고에 없는 것만). 보고에서 나오는 부도는 저장하지 않고 볼 때마다 센다.
+CREATE TABLE IF NOT EXISTS noshow_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT '',
+  times INTEGER NOT NULL DEFAULT 1,
+  part TEXT NOT NULL DEFAULT '',
+  staff TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS noshow_records_day ON noshow_records (day);
+
+-- 보낸 문자. dedupe 는 자동 문자가 같은 날 두 번 나가지 않게 막는 값(손으로 보낸 것은 NULL).
+CREATE TABLE IF NOT EXISTS sms_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  dedupe TEXT UNIQUE,
+  sent_by TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sms_log_key ON sms_log (key, sent_at);

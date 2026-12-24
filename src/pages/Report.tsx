@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, normalizeEnd, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { api } from "../lib/api";
+import { type Missing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
 
 type Row = { kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -45,7 +46,7 @@ export default function Report() {
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState<"" | "end" | "type">("");
+  const [asking, setAsking] = useState<"" | "end" | "type" | "lack">("");
   const [loaded, setLoaded] = useState(false);
   const editable = date >= today || admin, ahead = date > today;
 
@@ -95,9 +96,11 @@ export default function Report() {
       const ds = dsRaw ? normalizeStart(dsRaw) : null;
       const deRaw = readDraft<EndReport>(draftKey(me.id, date, "end"));
       const de = deRaw ? normalizeEnd(deRaw) : null;
-      setEnd(de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd()));
-      if (ds) setStart(withOff(ds, dsRaw?.off));
-      else if (map.start) setStart(normalizeStart(map.start.data));
+      const e = de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd());
+      const begun = ds ? withOff(ds, dsRaw?.off) : map.start ? normalizeStart(map.start.data) : null;
+      // 아직 안 낸 마감 보고에는 시작 전 보고의 미실시 체크를 채워 둔다.
+      setEnd(begun && !map.end && date <= today ? { ...e, missed: syncMissed(e.missed, missedOf(begun, config.lunch)) } : e);
+      if (begun) setStart(begun);
       else {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
         if (!live) return;
@@ -148,6 +151,7 @@ export default function Report() {
   function take(s: Row) {
     setSaved(x => ({ ...x, start: s })); setStart(normalizeStart(s.data)); setDirty(d => ({ ...d, start: false })); setFresh(null);
     writeDraft(draftKey(me!.id, date, "start"), null);
+    if (!saved.end) fillMissed(normalizeStart(s.data));
     setNote(s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
   }
 
@@ -155,11 +159,25 @@ export default function Report() {
 
   const update = <T,>(k: Kind, set: (v: T) => void) => (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me.id, date, k), k === "start" ? { ...v, off: off.current } : v); setMsg({}); };
 
+  /** 시작 전 보고의 미실시 체크를 마감 보고의 미실시 환자에 옮긴다. 바뀐 것이 없으면 그대로 둔다. */
+  function fillMissed(s: StartReport) {
+    if (ahead || !editable) return;
+    const missed = syncMissed(end.missed, missedOf(s, config.lunch));
+    if (JSON.stringify(missed) !== JSON.stringify(end.missed)) update<EndReport>("end", setEnd)({ ...end, missed });
+  }
+  const changeStart = (v: StartReport) => {
+    update<StartReport>("start", setStart)(v);
+    const was = JSON.stringify(missedOf(start, config.lunch)), next = JSON.stringify(missedOf(v, config.lunch));
+    if (was === next) return;
+    fillMissed(v);
+    if (saved.end && !ahead) setMsg({ ok: "마감 보고의 미실시 환자도 바뀌었어요. 이미 낸 마감 보고는 다시 제출해 주세요" });
+  };
+
   async function loadPrevious() {
     const r = await api<{ report: (Row & { work_date: string }) | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
     const prev = r.report;
     if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
-    update<StartReport>("start", setStart)({ ...carryStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
+    changeStart({ ...carryStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
     setNote(`${dateKo(prev.work_date)}에 내가 보낸 스케줄을 불러왔어요.`);
   }
 
@@ -178,14 +196,29 @@ export default function Report() {
       setDirty(d => ({ ...d, [tab]: false }));
       if (tab === "start") { setFresh(null); setStart(normalizeStart(r.report.data)); }
       writeDraft(draftKey(me!.id, date, tab), null);
+      if (tab === "end" && dirty.start && saved.start && !fresh) {
+        // 시작 전 보고에서 미실시 체크만 바꿨으면 같이 저장한다. 다른 것도 고쳤으면 그대로 두고 직접 내게 한다.
+        const plain = (d: unknown) => JSON.stringify(carryStart(d));
+        if (plain(start) === plain(saved.start.data)) {
+          const s = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", json: { data: start } }).catch(() => null);
+          if (s) { setSaved(x => ({ ...x, start: s.report })); setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me!.id, date, "start"), null); }
+        }
+      }
       setMsg({ ok: saved[tab] ? "수정한 내용을 다시 보냈어요" : "보고를 제출했어요" });
     } catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
   }
 
   const cur = saved[tab];
+  const lack = asking === "lack" || tab === "end" ? missingItems(end, config) : [];
+  /** 덜 적은 첫 칸으로 간다. */
+  const goLack = () => {
+    const box = document.getElementById(`end-${lack[0]?.at}`);
+    setAsking("");
+    requestAnimationFrame(() => { box?.scrollIntoView({ block: "center", behavior: "smooth" }); box?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true }); });
+  };
   const press = () => {
-    if (tab === "end") setAsking("end");
+    if (tab === "end") setAsking(lack.length ? "lack" : "end");
     else if (schedulePatients(start, config.lunch).some(p => !p.type)) setAsking("type");
     else submit();
   };
@@ -238,7 +271,7 @@ export default function Report() {
 
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor value={start} onChange={update("start", setStart)} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
+          ? <div className="py-3"><ScheduleEditor value={start} onChange={changeStart} withMissed config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
           : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} />}
       </fieldset>
 
@@ -254,7 +287,7 @@ export default function Report() {
           </div>
         </div>
       )}
-      {asking && <ConfirmSend kind={asking} onClose={() => setAsking("")} onSend={() => { setAsking(""); submit(); }}
+      {asking && <ConfirmSend kind={asking} lack={lack} onClose={() => (asking === "lack" ? goLack() : setAsking(""))} onSend={() => { setAsking(""); submit(); }}
         names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
     </main>
   );
@@ -262,22 +295,27 @@ export default function Report() {
 
 const ASK = {
   end: { tone: "#4B4FA6", title: "누락된 항목이 있나 다시 한번 확인하세요.", yes: "보고함", no: "다시 확인하기" },
+  lack: { tone: "#C0392B", title: "작성이 부족합니다. 확인해 주세요.", yes: "마저 작성하기", no: "무시하기" },
   type: { tone: "#E08A1E", title: "외래,입원이 선택안된 환자가 있습니다. 이대로 진행하겠습니까 ?", yes: "확인", no: "취소" },
 };
-/** 보고를 내기 전에 한 번 더 묻는다: 마감 보고는 늘(end), 시작 전 보고는 외래·입원을 안 고른 환자가 있을 때(type). 내는 단추가 골라져 있어 Enter 만 치면 제출된다. */
-function ConfirmSend({ kind, names, onSend, onClose }: { kind: keyof typeof ASK; names: string[]; onSend: () => void; onClose: () => void }) {
-  const a = ASK[kind];
+/** 보고를 내기 전에 한 번 더 묻는다: 마감 보고는 늘(end), 덜 적은 곳이 있으면 그 목록(lack), 시작 전 보고는 외래·입원을 안 고른 환자가 있을 때(type). 내는 단추가 골라져 있어 Enter 만 치면 제출된다. */
+function ConfirmSend({ kind, names, lack, onSend, onClose }: { kind: keyof typeof ASK; names: string[]; lack: Missing[]; onSend: () => void; onClose: () => void }) {
+  const a = ASK[kind], isLack = kind === "lack";
   const ref = useRef<HTMLDialogElement>(null), send = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.showModal(); send.current?.focus(); }, []);
   return (
     <dialog ref={ref} onClose={onClose} aria-labelledby="confirm-send" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); /* 제출 단추를 누른 Enter 가 이어져 바로 넘어가지 않게 */ }}
       className="m-auto w-[min(27rem,calc(100vw-2rem))] rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">
       <div className="border-t-4 p-6" style={{ borderColor: a.tone }}>
+        {isLack && <div className="mb-3 rounded-lg bg-[#FDF1EF] p-3">
+          <p className="text-[14px] font-semibold text-[#A42A22]">미작성 항목 {lack.length}개</p>
+          <ul className="mt-1.5 grid max-h-56 gap-1 overflow-y-auto text-[15px] leading-snug">{lack.map((m, i) => <li key={i} className="flex gap-1.5 [word-break:keep-all]"><span aria-hidden className="text-[#C0392B]">•</span>{m.text}</li>)}</ul>
+        </div>}
         <h2 id="confirm-send" className="text-[18px] font-bold leading-relaxed [word-break:keep-all]">{a.title}</h2>
         {names.length > 0 && <p className="mt-2 max-h-32 overflow-y-auto text-[15px] leading-relaxed text-[#4C6373]">{names.join(", ")}</p>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded-md border border-[#C9D6DE] px-4 py-2.5 text-[15px] hover:border-[#10263A]">{a.no}</button>
-          <button ref={send} type="button" onClick={onSend} style={{ background: kind === "type" ? "#A85F00" : a.tone }} className="rounded-md px-7 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:brightness-90 focus:outline-3 focus:outline-[#B9BBE8]">{a.yes}</button>
+          <button type="button" onClick={isLack ? onSend : onClose} className="rounded-md border border-[#C9D6DE] px-4 py-2.5 text-[15px] hover:border-[#10263A]">{a.no}</button>
+          <button ref={send} type="button" onClick={isLack ? onClose : onSend} style={{ background: kind === "type" ? "#A85F00" : a.tone }} className="rounded-md px-7 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:brightness-90 focus:outline-3 focus:outline-[#B9BBE8]">{a.yes}</button>
         </div>
       </div>
     </dialog>

@@ -20,7 +20,7 @@ export default function LeaveUsage({ rows, people, today, colorOf }: { rows: Ite
   const used = useMemo(() => {
     const out = new Map<number, number>(), from = `${year}-01-01`;
     for (const r of rows) {
-      if (r.type === "event" || r.start_date > until || r.end_date < from) continue;
+      if ((r.type !== "leave" && r.type !== "half") || r.start_date > until || r.end_date < from) continue;
       const days = datesBetween(r.start_date < from ? from : r.start_date, r.end_date > until ? until : r.end_date).filter(workday).length;
       out.set(r.member_id, (out.get(r.member_id) ?? 0) + days * (r.type === "half" ? 0.5 : 1));
     }

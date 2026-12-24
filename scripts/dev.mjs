@@ -14,6 +14,8 @@ run(process.execPath, ["scripts/db-init.mjs"]).on("exit", code => {
   if (code) console.error(`db-init exited ${code}; starting the API anyway`);
   run(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "0.0.0.0", "--port", "8787"]);
 });
-const stop = () => { for (const p of procs) p.kill("SIGTERM"); process.exit(0); };
+// 자동 문자: 켜져 있는 동안 1분마다 서버에 시각을 확인하게 한다. 서버가 아직 안 떴거나 실패하면 다음 번에 다시 한다.
+const tick = setInterval(() => { fetch("http://127.0.0.1:8787/api/sms-tick", { method: "POST", signal: AbortSignal.timeout(50_000) }).catch(() => {}); }, 60_000);
+const stop = () => { clearInterval(tick);  for (const p of procs) p.kill("SIGTERM"); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

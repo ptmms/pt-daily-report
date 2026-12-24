@@ -1,0 +1,194 @@
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { type Period, PART_COLOR, addDays, dateKo, num, periodRange, shiftBase } from "../domain";
+import { SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
+import { inputCls } from "../components/fields";
+import { api } from "../lib/api";
+import type { NoShowData, NoShowPlan } from "../lib/excelNoShow";
+import { useSession } from "../lib/session";
+import { type NoShowRow, WATCH_LABEL, type Watch, byPatient, phoneText } from "../noshow";
+
+const excel = () => import("../lib/excelNoShow");
+const RANGES: [Period, string][] = [["week", "주간"], ["month", "월간"], ["custom", "기간별"]];
+const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
+
+type SortKey = "name" | "count" | "booked" | "rate" | "parts" | "staff" | "reasons" | "watch" | "phone";
+const COLS: { key: SortKey; label: string; right?: boolean; title?: string }[] = [
+  { key: "name", label: "환자 이름" }, { key: "count", label: "부도횟수", right: true, title: "BID 는 2회로 세요" }, { key: "booked", label: "스케줄", right: true, title: "이 기간 시작 전 보고의 명단에 오른 횟수" },
+  { key: "rate", label: "부도율", right: true, title: "부도횟수 ÷ 스케줄 횟수" }, { key: "parts", label: "치료실" }, { key: "staff", label: "담당치료사" }, { key: "reasons", label: "부도사유" }, { key: "watch", label: "주시환자" }, { key: "phone", label: "전화번호" },
+];
+const valueOf = (r: NoShowRow, k: SortKey): string | number =>
+  k === "count" || k === "booked" ? r[k] : k === "rate" ? r.rate ?? -1 : k === "watch" ? Number(r.watch) : k === "parts" || k === "staff" ? r[k].join(", ") : k === "reasons" ? r.reasons.map(x => x[0]).join(", ") : r[k];
+/** 숫자는 큰 것부터, 글자는 가나다부터 시작한다. */
+const startsDown = (k: SortKey) => k === "count" || k === "booked" || k === "rate" || k === "watch";
+
+/** 부도율관리: 시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조한 부도 환자 명단 */
+export default function NoShow() {
+  const { today, admin, leader } = useSession();
+  const [period, setPeriod] = useState<Period>("month");
+  const [base, setBase] = useState(today);
+  const [custom, setCustom] = useState({ from: addDays(today, -89), to: today });
+  const [from, to] = periodRange(period, base, custom.from, custom.to);
+  const [data, setData] = useState<NoShowData | null>(null);
+  const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "count", down: true });
+  const [find, setFind] = useState("");
+  const [only, setOnly] = useState(false);
+  const [open, setOpen] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const [plan, setPlan] = useState<NoShowPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [panel, setPanel] = useState<"" | "sms" | "log">("");
+
+  const load = useCallback((a: string, b: string) => api<NoShowData>(`/api/noshow?from=${a}&to=${b}`), []);
+  useEffect(() => {
+    let live = true;
+    load(from, to).then(r => live && setData(r)).catch(e => live && setMsg({ error: e.message }));
+    return () => { live = false; };
+  }, [from, to, tick, load]);
+  useEffect(() => { setPicked([]); setOpen(""); }, [from, to]);
+  const reload = () => setTick(t => t + 1);
+  const run = async (fn: () => Promise<string | void>) => {
+    setBusy(true); setMsg({});
+    try { const ok = await fn(); if (ok) setMsg({ ok }); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
+  };
+
+  const rows = useMemo(() => (data ? byPatient(data.list, data.booked, data.patients, data.limit) : []), [data]);
+  const shown = useMemo(() => {
+    const q = find.replace(/\s/g, ""), dir = sort.down ? -1 : 1;
+    return rows.filter(r => (!only || r.watch) && (!q || [r.name, ...r.staff, ...r.parts, ...r.reasons.map(x => x[0])].some(x => x.replace(/\s/g, "").includes(q))))
+      .sort((a, b) => {
+        const x = valueOf(a, sort.key), y = valueOf(b, sort.key);
+        // 빈 칸은 어느 쪽으로 정렬해도 아래에 둔다.
+        if ((x === "") !== (y === "")) return x === "" ? 1 : -1;
+        return (typeof x === "number" ? x - (y as number) : x.localeCompare(y as string, "ko")) * dir || b.count - a.count || a.name.localeCompare(b.name, "ko");
+      });
+  }, [rows, find, only, sort]);
+  const chosen = rows.filter(r => picked.includes(r.key)), watched = rows.filter(r => r.watch).length, total = rows.reduce((n, r) => n + r.count, 0);
+  const booked = data ? Object.values(data.booked).reduce((a, b) => a + b, 0) + data.list.reduce((n, x) => n + (x.listed ? 0 : x.times), 0) : 0;
+  const all = shown.length > 0 && shown.every(r => picked.includes(r.key)), edit = !!data?.canEdit;
+
+  const savePatient = (r: NoShowRow, p: { phone?: string; watch?: Watch }) => run(async () => {
+    await api("/api/noshow/patient", { method: "PUT", json: { name: r.name, phone: r.phone, watch: r.mode, ...p } });
+    reload();
+    return `${r.name}님의 ${p.phone !== undefined ? "전화번호를" : "주시 설정을"} 저장했어요`;
+  });
+  const saveLimit = (v: string) => { const n = Number(v); if (n && n !== data?.limit) run(async () => { await api("/api/noshow/limit", { method: "PUT", json: { limit: n } }); reload(); return `주시환자 기준을 ${n}회로 바꿨어요`; }); };
+  const pickFile = (file?: File) => { if (file) run(async () => { setPlan(null); setPlan(await (await excel()).planNoShow(file, load)); }); };
+  const apply = () => plan && run(async () => {
+    await api("/api/noshow/import", { method: "POST", json: { patients: plan.patients, records: plan.records } });
+    setPlan(null); reload();
+    return `환자 ${plan.patients.length}명, 부도기록 ${plan.records.length}건을 저장했어요`;
+  });
+
+  return (
+    <main className="mx-auto max-w-[1320px] px-4 pb-16 pt-6 sm:px-6">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div>
+          <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
+          <p className="mt-0.5 text-[15px] text-[#5B7180]">{dateKo(from)} ~ {dateKo(to)}</p>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div role="radiogroup" aria-label="조회 기간" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+            {RANGES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={period === k} onClick={() => setPeriod(k)} className={`border-l border-[#C9D6DE] px-3.5 py-2 text-[15px] first:border-l-0 ${period === k ? "bg-[#10263A] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
+          </div>
+          {period === "custom" ? (
+            <div className="flex items-center gap-2">
+              <input type="date" aria-label="시작일" value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} className={inputCls} />~
+              <input type="date" aria-label="종료일" value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} className={inputCls} />
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button type="button" aria-label="이전" onClick={() => setBase(shiftBase(period, base, -1))} className={btn}>‹</button>
+              <input type="date" aria-label="기준 날짜" value={base} onChange={e => e.target.value && setBase(e.target.value)} className={inputCls} />
+              <button type="button" aria-label="다음" onClick={() => setBase(shiftBase(period, base, 1))} className={btn}>›</button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
+        {([["부도 환자", `${rows.length}명`], ["부도횟수", `${total}회`], ["전체 부도율", booked ? `${num((total / booked) * 100)}%` : "0%"], ["주시환자", `${watched}명`]] as const).map(([l, v], i) => (
+          <div key={l} className={`rounded-lg px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA] ${i === 3 && watched ? "bg-[#FDF1EF]" : "bg-white"}`}><p className="text-[13px] text-[#5B7180]">{l}</p><p className={`text-[22px] font-bold tabular-nums ${i === 3 && watched ? "text-[#B3261E]" : ""}`}>{data ? v : "–"}</p></div>
+        ))}
+      </div>
+
+      <section className="mt-3 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <input value={find} onChange={e => setFind(e.target.value)} placeholder="이름, 치료사, 사유 찾기" aria-label="찾기" className={`${inputCls} w-48`} />
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[14px]"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-4 w-4 accent-[#B3261E]" />주시환자만</label>
+          <span className="inline-flex items-center gap-1.5 text-[14px] text-[#3B5566]">주시 기준: 이 기간에
+            {edit && data ? <input key={data.limit} inputMode="numeric" defaultValue={data.limit} maxLength={3} aria-label="주시환자 기준 부도횟수" onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }} onBlur={e => { if (!Number(e.target.value)) e.target.value = String(data.limit); else saveLimit(e.target.value); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-14 py-1 text-center font-semibold`} /> : <b>{data?.limit}</b>}회 이상</span>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {admin && <button type="button" disabled={!chosen.length || !data?.smsReady} title={data?.smsReady ? "환자를 고르고 눌러 주세요" : "문자 연결을 먼저 설정해 주세요"} onClick={() => setSending(true)} className="h-9 rounded-md bg-[#0E6B78] px-3.5 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-45">문자 보내기{chosen.length ? ` (${chosen.length}명)` : ""}</button>}
+            <button type="button" disabled={busy || !data} onClick={() => run(async () => { (await excel()).downloadNoShow(shown, from, to); return "엑셀 파일을 내려받았어요"; })} className={btn}>엑셀 다운로드</button>
+            {edit && <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-[#0E6B78]`}>엑셀 업로드<input type="file" accept=".xlsx" disabled={busy} className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} /></label>}
+            {admin && <button type="button" aria-expanded={panel === "log"} onClick={() => setPanel(p => (p === "log" ? "" : "log"))} className={`${btn} ${panel === "log" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>보낸 문자</button>}
+            {leader && <button type="button" aria-expanded={panel === "sms"} onClick={() => setPanel(p => (p === "sms" ? "" : "sms"))} className={`${btn} ${panel === "sms" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>자동 문자 설정</button>}
+          </div>
+        </div>
+        {(msg.ok || msg.error) && <p role="status" className={`px-4 pb-2 text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok}</p>}
+        {panel && data && <div className="border-t border-[#E3EAEE] p-4">{panel === "sms" ? <SmsSetting limit={data.limit} onChanged={reload} /> : <SmsHistory tick={tick} />}</div>}
+        {plan && (
+          <div aria-label="올릴 내용 확인" className="mx-4 mb-3 rounded-md border border-[#C9D6DE] bg-[#FAFCFD] p-3 text-[14px]">
+            <p className="font-semibold">{plan.patients.length + plan.records.length ? `환자 정보 ${plan.patients.length}명, 새 부도기록 ${plan.records.length}건을 저장해요` : "새로 저장할 내용이 없어요"}{plan.same > 0 && <span className="ml-2 font-normal text-[#5B7180]">이미 있는 기록 {plan.same}건은 넘겨요</span>}</p>
+            {plan.patients.length > 0 && <p className="mt-1 max-h-24 overflow-y-auto text-[#3B5566]">{plan.patients.slice(0, 100).map(p => `${p.name} ${p.phone && phoneText(p.phone)}${p.watch ? ` ${WATCH_LABEL[p.watch]}` : ""}`).join(", ")}</p>}
+            {plan.records.length > 0 && <p className="mt-1 max-h-24 overflow-y-auto text-[#3B5566]">{plan.records.slice(0, 100).map(x => `${x.date} ${x.name}${x.reason && `(${x.reason})`}`).join(", ")}{plan.records.length > 100 && " 등"}</p>}
+            {plan.problems.length > 0 && <ul className="mt-2 list-disc pl-5 text-[#A42A22]">{plan.problems.slice(0, 30).map(p => <li key={p}>{p}</li>)}</ul>}
+            <div className="mt-2 flex gap-2"><button type="button" onClick={() => setPlan(null)} className={btn}>취소</button><button type="button" disabled={busy || !(plan.patients.length + plan.records.length)} onClick={apply} className="h-9 rounded-md bg-[#0E6B78] px-4 font-semibold text-white disabled:opacity-50">이대로 저장하기</button></div>
+          </div>
+        )}
+        <div className="overflow-x-auto border-t border-[#E3EAEE]">
+          <table className="w-full min-w-[1040px] text-[15px]">
+            <thead className="bg-[#F5F8FA] text-[14px] text-[#3B5566]"><tr>
+              {admin && <th className="w-10 pl-4"><input type="checkbox" aria-label="모두 고르기" checked={all} onChange={() => setPicked(all ? [] : shown.map(r => r.key))} className="h-4 w-4 accent-[#0E6B78]" /></th>}
+              {COLS.map(c => { const on = sort.key === c.key; return (
+                <th key={c.key} aria-sort={on ? (sort.down ? "descending" : "ascending") : "none"} className="p-0 font-medium">
+                  <button type="button" title={`${c.title ? `${c.title}. ` : ""}눌러서 ${on && sort.down ? "오름차순" : on ? "내림차순" : "정렬"}`} onClick={() => setSort({ key: c.key, down: on ? !sort.down : startsDown(c.key) })}
+                    className={`flex w-full items-center gap-1 whitespace-nowrap px-3 py-2.5 hover:bg-[#E9F1F4] ${c.right ? "justify-end" : ""} ${on ? "font-semibold text-[#0B5862]" : ""}`}>{c.label}<span aria-hidden className={`text-[11px] ${on ? "" : "text-[#B5C3CC]"}`}>{on ? (sort.down ? "▼" : "▲") : "↕"}</span></button>
+                </th>
+              ); })}
+            </tr></thead>
+            <tbody>
+              {shown.map(r => (
+                <Fragment key={r.key}>
+                  <tr className={`border-t border-[#E6ECF0] ${r.watch ? "bg-[#FFF7F5]" : ""}`}>
+                    {admin && <td className="pl-4"><input type="checkbox" aria-label={`${r.name} 고르기`} checked={picked.includes(r.key)} onChange={() => setPicked(p => (p.includes(r.key) ? p.filter(k => k !== r.key) : [...p, r.key]))} className="h-4 w-4 accent-[#0E6B78]" /></td>}
+                    <td className="px-3 py-2 font-semibold"><button type="button" aria-expanded={open === r.key} onClick={() => setOpen(o => (o === r.key ? "" : r.key))} title="눌러서 날짜별 기록 보기" className="text-left underline-offset-4 hover:underline">{r.name}<span aria-hidden className={`ml-1 inline-block text-[11px] text-[#8A9BA6] ${open === r.key ? "rotate-180" : ""}`}>▾</span></button></td>
+                    <td className="px-3 py-2 text-right font-bold tabular-nums">{r.count}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-[#5B7180]">{r.booked}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{r.rate === null ? "—" : `${num(r.rate)}%`}</td>
+                    <td className="px-3 py-2">{r.parts.map(p => <span key={p} className="mr-2 inline-flex items-center gap-1 whitespace-nowrap"><span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[p] ?? "#8A9BA6" }} />{p}</span>)}</td>
+                    <td className="px-3 py-2">{r.staff.join(", ") || "—"}</td>
+                    <td className="px-3 py-2 text-[14px]">{r.reasons.map(([k, n]) => `${k} ${n}`).join(", ")}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{r.watch ? <span className="rounded-full bg-[#B3261E] px-2.5 py-0.5 text-[13px] font-semibold text-white">주시</span> : <span className="text-[#A3B3BD]">—</span>}
+                      {r.mode && <span className="ml-1.5 text-[12px] text-[#7C93A2]">{WATCH_LABEL[r.mode]}</span>}</td>
+                    <td className="px-3 py-1.5">{edit ? <input key={r.phone} inputMode="tel" defaultValue={r.phone && phoneText(r.phone)} placeholder="010-0000-0000" maxLength={20} aria-label={`${r.name} 전화번호`} onBlur={e => { const v = e.target.value.trim(); if (v !== (r.phone && phoneText(r.phone))) savePatient(r, { phone: v }); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-40 py-1 tabular-nums`} /> : <span className="text-[13px] text-[#8A9BA6]">권한 필요</span>}</td>
+                  </tr>
+                  {open === r.key && (
+                    <tr className="bg-[#FAFCFD]"><td colSpan={COLS.length + (admin ? 1 : 0)} className="px-4 py-3">
+                      {edit && <div role="radiogroup" aria-label={`${r.name} 주시 설정`} className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[14px]"><span className="font-medium">주시 설정</span>
+                        {(Object.keys(WATCH_LABEL) as Watch[]).map(k => <button key={k} type="button" role="radio" aria-checked={r.mode === k} onClick={() => r.mode !== k && savePatient(r, { watch: k })} className={`rounded-md border px-2.5 py-1 ${r.mode === k ? "border-[#0E6B78] bg-[#0E6B78] font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#0E6B78]"}`}>{WATCH_LABEL[k]}{!k && ` (${data?.limit}회 이상)`}</button>)}</div>}
+                      <ul className="grid gap-1 text-[14px] sm:grid-cols-2 lg:grid-cols-3">
+                        {r.items.map((x, i) => (
+                          <li key={i} className="flex flex-wrap items-center gap-x-2 rounded border border-[#E3EAEE] bg-white px-2.5 py-1.5"><b className="tabular-nums">{dateKo(x.date)}</b><span>{x.type}{x.times > 1 && ` ${x.times}회`}</span><span className="text-[#5B7180]">{x.staff}</span><span>{x.reason || "사유 없음"}</span>
+                            {x.id ? <><span className="rounded bg-[#EEF3F6] px-1.5 text-[12px] text-[#5B7180]">엑셀</span>{edit && <button type="button" aria-label={`${dateKo(x.date)} 기록 지우기`} onClick={() => { if (confirm(`${dateKo(x.date)} ${x.name} 부도기록을 지울까요?`)) run(async () => { await api(`/api/noshow/record/${x.id}`, { method: "DELETE" }); reload(); return "기록을 지웠어요"; }); }} className="ml-auto text-[#A42A22] hover:underline">지우기</button>}</>
+                              : !x.listed && <span className="rounded bg-[#FFF4DC] px-1.5 text-[12px] text-[#7A5200]" title="마감 보고의 미실시 환자에는 있지만 그날 시작 전 보고의 명단에는 없어요">명단에 없음</span>}</li>
+                        ))}
+                      </ul>
+                    </td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+          {data && !shown.length && <p className="p-8 text-center text-[#5B7180]">{rows.length ? "조건에 맞는 환자가 없어요." : "이 기간에는 부도 환자가 없어요."}</p>}
+          {!data && !msg.error && <p className="p-8 text-center text-[#5B7180]">불러오는 중이에요…</p>}
+        </div>
+      </section>
+      <p className="mt-3 text-[13px] leading-relaxed text-[#6B8392] [word-break:keep-all]">시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조해서 만들어요. 마감 보고를 아직 안 냈으면 시작 전 보고의 미실시 체크를 써요. 이름이 같으면 같은 환자로 봐요.</p>
+      {sending && <SendSms rows={chosen} onClose={() => setSending(false)} onSent={m => { setSending(false); setMsg(m); setPicked([]); reload(); }} />}
+    </main>
+  );
+}

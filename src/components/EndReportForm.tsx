@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useState } from "react";
 import {
-  type OpenRow, type Config, type EndReport, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
+  type OpenRow, type Config, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
   blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
@@ -170,18 +170,20 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   return (
     <div>
       {show("am830") && (
-        <Section no="2" title={L("am830")}>
+        <Section id="end-am830" no="2" title={L("am830")}>
           <Toggle label="08:30 환자 치료 여부" value={v.am830} options={["O", "X"] as const} onChange={x => set("am830", x)} />
         </Section>
       )}
 
       {show("missed") && (
-        <Section no="3" title={L("missed")} count={`총 ${heads(v.missed)}명`}>
-          <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={() => ({ name: "", type: "" as PatientType, bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가"
+        <Section id="end-missed" no="3" title={L("missed")} count={`총 ${heads(v.missed)}명`}>
+          {!only && !v.missed.length && !open.includes("missed") && <p className="mb-1.5 text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</p>}
+          <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가"
             render={(r, put) => (<>
               <Line>
-                <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value })} className={nameCls} />
+                <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value, auto: undefined })} className={nameCls} />
                 {typeBoxes(r, put, "미실시 환자", true)}
+                {!only && !r.name.trim() && <span className="text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</span>}
               </Line>
               <PickRow label="사유선택" color="blue">
                 <Boxes label="미실시 사유" options={[...config.missedReasons, OTHER]} value={r.reason} onChange={x => put({ reason: x[0] ?? "" })}
@@ -201,7 +203,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("lunch") && (
-        <Section no="5" title={L("lunch")} count={`총 ${v.lunch.filter(r => r.name.trim()).length}명`}>
+        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${v.lunch.filter(r => r.name.trim()).length}명`}>
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: defGroup("lunch"), items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put)}
@@ -214,19 +216,19 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("saturday") && (
-        <Section no="6" title={L("saturday")} count={`총 ${rxHeads(v.saturday, config)}명`}>
+        <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(v.saturday, config)}명`}>
           <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(defGroup("saturday"))} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
             render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, put))} />
         </Section>
       )}
 
-      {show("extra") && <Section no="7" title={L("extra")} count={`총 ${rxHeads(v.extra, config)}명`}>
+      {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(v.extra, config)}명`}>
         <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(defGroup("extra"))} addLabel="추가처방 환자 추가"
           render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put)}{extraType(r, put)}</>)} />
       </Section>}
 
       {show("consult", "experience") && (
-        <Section no="8" title={L("consult")} count={`총 ${v.consults.filter(c => c.name.trim()).length}건${isHidden(config, "experience") ? "" : ` · 환자경험 ${v.consults.filter(c => c.name.trim() && c.always).length}`}`}>
+        <Section id="end-consult" no="8" title={L("consult")} count={`총 ${v.consults.filter(c => c.name.trim()).length}건${isHidden(config, "experience") ? "" : ` · 환자경험 ${v.consults.filter(c => c.name.trim() && c.always).length}`}`}>
           <Rows rows={v.consults} minOne={open.includes("consult")} onChange={r => set("consults", r)} blank={() => ({ name: "", type: "" as PatientType, topics: [], etc: "", always: false })} addLabel="상담 추가"
             render={(r, put) => (<>
               <Line>
@@ -248,7 +250,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("praise", "complaint") && (
-        <Section no="9" title={fbKinds.map(k => L(k === "칭찬" ? "praise" : "complaint")).join(" / ")} count={`칭찬 ${v.feedback.filter(f => f.kind === "칭찬").length} · 불만 ${v.feedback.filter(f => f.kind === "불만").length}`}>
+        <Section id="end-feedback" no="9" title={fbKinds.map(k => L(k === "칭찬" ? "praise" : "complaint")).join(" / ")} count={`칭찬 ${v.feedback.filter(f => f.kind === "칭찬").length} · 불만 ${v.feedback.filter(f => f.kind === "불만").length}`}>
           <Rows rows={v.feedback} minOne={open.includes("feedback")} onChange={r => set("feedback", r)} blank={() => ({ name: "", kind: fbKinds[0], reason: "" })} addLabel="칭찬/불만 추가"
             render={(r, put) => (
               <Line>
@@ -262,7 +264,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("incident") && (
-        <Section no="10" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
+        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
           <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가"
             render={(r, put) => (
               <div className="flex flex-wrap gap-x-3 gap-y-1 lg:flex-nowrap">

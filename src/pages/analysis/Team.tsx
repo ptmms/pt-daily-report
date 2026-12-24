@@ -4,20 +4,20 @@ import Chart from "../../components/Chart";
 import { MAIN_TX, PARTS, PART_COLOR } from "../../domain";
 import { DOW, HOURS, KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { teamInsights } from "../../lib/insights";
-import { Card, Insights, KpiCard, RankList } from "./ui";
+import { Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
 
 export default function Team() {
-  const { cfg, members, cur, prev } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const r = useMemo(() => {
     const a = aggregate(cur.idx, members, cur.dates, cfg);
     const p = prev ? aggregate(prev.idx, members, prev.dates, cfg) : null;
     const parts = [...PARTS, "관리"].map(part => ({ part, list: members.filter(m => m.part === part) })).filter(g => g.list.length)
       .map(g => ({ ...g, a: aggregate(cur.idx, g.list, cur.dates, cfg) }));
 
-    const ins = teamInsights(a, p, parts);
+    const ins = teamInsights(a, p, parts, was);
     if (!a.pd) return { a, p, parts, ins, charts: null };
 
     const lbl = cur.dates.map(d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`);
@@ -58,15 +58,16 @@ export default function Team() {
       options: { plugins: { legend: { position: "bottom" } } },
     };
     return { a, p, parts, ins, charts: { trend, dow, hours, mix, tx, share } };
-  }, [cfg, members, cur, prev]);
+  }, [cfg, members, cur, prev, was]);
 
   const { a, p, charts } = r;
   if (!charts) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에는 보고가 없어요. 기간을 바꿔 보세요.</p>;
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {CARDS.map((k, i) => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(a)} compare={p?.pd ? KPI[k].get(p) : null} strong={i === 0} />)}
+        {CARDS.map((k, i) => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(a)} compare={p?.pd ? KPI[k].get(p) : null} compareLabel={was} strong={i === 0} />)}
       </div>
+      {yearly && prev && <YearCompare a={a} p={p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="한눈에 보기" sub="보고 내용으로 자동 정리">
           <Insights items={r.ins} />
@@ -90,14 +91,14 @@ export default function Team() {
       </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card title="미실시 사유"><RankList rows={top(a.reasons)} unit="명" /></Card>
-        <Card title="추가처방 치료항목"><RankList rows={top(a.rx)} /></Card>
-        <Card title="토요외래 치료항목"><RankList rows={top(a.sat)} /></Card>
-        <Card title="점심시간 치료항목"><RankList rows={top(a.lunch)} /></Card>
+        <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg.stayDays)} />
+        <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} />
+        <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} />
       </div>
-      <Card title="전체 지표" sub="지난 기간과 비교">
+      <Card title="전체 지표" sub={`${was}과 비교`}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-[15px]">
-            <thead className="bg-[#F5F8FA] text-sm text-[#5B7180]"><tr><th className="px-3 py-2 text-left font-medium">지표</th><th className="px-3 py-2 text-right font-medium">이번 기간</th><th className="px-3 py-2 text-right font-medium">지난 기간</th><th className="px-3 py-2 text-left font-medium">설명</th></tr></thead>
+            <thead className="bg-[#F5F8FA] text-sm text-[#5B7180]"><tr><th className="px-3 py-2 text-left font-medium">지표</th><th className="px-3 py-2 text-right font-medium">이번 기간</th><th className="px-3 py-2 text-right font-medium">{was}</th><th className="px-3 py-2 text-left font-medium">설명</th></tr></thead>
             <tbody>
               {KPIS.map(k => (
                 <tr key={k.key} className="border-t border-[#E6ECF0]">

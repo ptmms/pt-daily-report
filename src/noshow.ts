@@ -1,0 +1,84 @@
+// 부도율관리: 시작 전 보고의 명단과 미실시 환자를 대조한 기록, 주시환자, 문자. 화면과 서버가 같이 쓴다.
+import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeEnd, normalizeStart, schedulePatients } from "./domain";
+
+/** 부도 한 건. id 가 있으면 엑셀로 넣은 기록이다. listed 는 그날 그 치료사의 스케줄에 이름이 있었는가. */
+export type NoShow = { id?: number; date: string; name: string; type: string; times: number; part: string; staff: string; reason: string; listed: boolean };
+/** 환자마다 저장하는 것. watch: 빈 값은 기준 횟수대로, on 은 늘 주시, off 는 늘 제외. */
+export type Watch = "" | "on" | "off";
+export type NoShowPatient = { name: string; phone: string; watch: Watch };
+export const WATCH_LABEL: Record<Watch, string> = { "": "기준대로", on: "항상 주시", off: "제외" };
+export const cleanWatch = (v: unknown): Watch => (v === "on" || v === "off" ? v : "");
+
+type Report = { work_date: string; member_id: number; kind: string; data: unknown };
+type Who = { id: number; name: string; part: string };
+const reasonOf = (r: MissedRow) => (r.reason === OTHER ? r.etc.trim() || OTHER : r.reason);
+
+/**
+ * 보고에서 부도 기록과 예약(스케줄) 횟수를 뽑는다. 마감 보고가 있으면 그 미실시 환자를, 아직 없으면 시작 전 보고의 미실시 체크를 쓴다.
+ * BID 는 두 번으로 센다(현황판의 미실시와 같다).
+ */
+export function collect(reports: Report[], members: Who[], cfg: Config) {
+  const byId = new Map(members.map(m => [m.id, m])), days = new Map<string, { start?: StartReport; end?: MissedRow[]; date: string; m: Who }>();
+  for (const r of reports) {
+    const m = byId.get(r.member_id);
+    if (!m) continue;
+    const k = `${r.work_date}|${r.member_id}`, d = days.get(k) ?? { date: r.work_date, m };
+    if (r.kind === "start") d.start = normalizeStart(r.data); else d.end = normalizeEnd(r.data as never).missed;
+    days.set(k, d);
+  }
+  const list: NoShow[] = [], booked: Record<string, number> = {};
+  for (const d of days.values()) {
+    const names = new Set<string>();
+    if (d.start) for (const p of schedulePatients(d.start, cfg.lunch)) { const k = nameKey(p.name); names.add(k); booked[k] = (booked[k] ?? 0) + 1; }
+    for (const r of d.end ?? (d.start ? missedOf(d.start, cfg.lunch) : [])) if (r.name.trim())
+      list.push({ date: d.date, name: r.name.trim(), type: r.type, times: r.bid ? 2 : 1, part: d.m.part, staff: d.m.name, reason: reasonOf(r), listed: names.has(nameKey(r.name)) });
+  }
+  return { list, booked };
+}
+
+export type NoShowRow = {
+  key: string; name: string; count: number; /** 스케줄에 오른 횟수. 엑셀로만 넣은 환자는 0 */ booked: number; rate: number | null;
+  parts: string[]; staff: string[]; reasons: [string, number][]; watch: boolean; mode: Watch; phone: string; last: string; items: NoShow[];
+};
+const uniq = (l: string[]) => [...new Set(l.filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
+
+/** 환자마다 한 줄로 모은다. 이름이 같으면 같은 환자로 본다. */
+export function byPatient(list: NoShow[], booked: Record<string, number>, saved: NoShowPatient[], limit: number): NoShowRow[] {
+  const info = new Map(saved.map(p => [nameKey(p.name), p])), groups = new Map<string, NoShow[]>();
+  for (const x of list) { const k = nameKey(x.name), g = groups.get(k); if (g) g.push(x); else groups.set(k, [x]); }
+  return [...groups].map(([key, items]) => {
+    const p = info.get(key), count = items.reduce((n, x) => n + x.times, 0), mode = p?.watch ?? "", reasons = new Map<string, number>();
+    items.sort((a, b) => b.date.localeCompare(a.date));
+    for (const x of items) reasons.set(x.reason || "사유 없음", (reasons.get(x.reason || "사유 없음") ?? 0) + x.times);
+    // 스케줄에 없던 부도(엑셀 기록 등)도 예약은 있었던 것으로 본다. 그래야 부도율이 100%를 넘지 않는다.
+    const all = (booked[key] ?? 0) + items.reduce((n, x) => n + (x.listed ? 0 : x.times), 0);
+    return {
+      key, name: items[0].name, count, booked: all, rate: all ? Math.min(100, (count / all) * 100) : null, parts: uniq(items.map(x => x.part)), staff: uniq(items.map(x => x.staff)),
+      reasons: [...reasons].sort((a, b) => b[1] - a[1]), watch: mode === "on" || (mode === "" && count >= limit), mode, phone: p?.phone ?? "", last: items[0].date, items,
+    };
+  });
+}
+
+// --- 전화번호·문자 ---------------------------------------------------------------------------
+const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+/** 휴대전화 번호면 숫자만, 아니면 "". 엑셀에서 앞의 0 이 빠진 번호도 읽는다. */
+export const mobile = (v: unknown) => { const d = digits(v).replace(/^82(?=1)/, "0").replace(/^(?=1[016789]\d{7,8}$)/, "0"); return /^01[016789]\d{7,8}$/.test(d) ? d : ""; };
+/** 발신번호: 휴대전화, 지역번호가 있는 전화, 대표번호(1588 등) */
+export const senderNumber = (v: unknown) => { const d = digits(v); return /^(0\d{8,10}|1\d{7})$/.test(d) ? d : ""; };
+export const phoneText = (d: string) => (d.length === 8 ? d.replace(/(\d{4})(\d{4})/, "$1-$2") : d.startsWith("02") ? d.replace(/(02)(\d{3,4})(\d{4})/, "$1-$2-$3") : d.replace(/(\d{3})(\d{3,4})(\d{4})/, "$1-$2-$3"));
+export const SMS_MAX = 1000;
+/** 문자 길이(바이트). 한글은 2바이트이고, 90바이트를 넘으면 장문(LMS)으로 나간다. */
+export const smsBytes = (s: string) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 127 ? 2 : 1), 0);
+export const fillText = (t: string, name: string, count: number) => t.replaceAll("{이름}", name).replaceAll("{횟수}", String(count));
+export const SMS_DEFAULT = "{이름}님, 물리치료팀입니다. 예약하신 치료에 오지 못하신 날이 있어 안내드립니다. 일정을 바꾸셔야 하면 치료 전에 미리 연락 부탁드립니다.";
+
+/** 자동 문자 설정. days: 최근 며칠의 부도횟수로 고르는가. gap: 같은 환자에게 다시 보내기까지의 날수. */
+export type SmsAuto = { on: boolean; time: string; days: number; gap: number; text: string };
+export const cleanAuto = (v: unknown): SmsAuto => {
+  const r = (v ?? {}) as Record<string, unknown>, int = (x: unknown, d: number) => Math.min(365, Math.max(1, Math.floor(Number(x)) || d));
+  const time = String(r.time ?? "");
+  return { on: r.on === true, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : "10:00", days: int(r.days, 30), gap: int(r.gap, 7), text: (typeof r.text === "string" ? r.text.trim().slice(0, SMS_MAX) : "") || SMS_DEFAULT };
+};
+/** 밤에는 자동으로 보내지 않는다. */
+export const AUTO_HOURS = { from: "08:00", to: "20:00" } as const;
+export type SmsLog = { id: number; name: string; phone: string; text: string; kind: "manual" | "auto"; status: "sending" | "ok" | "fail"; error: string; sent_by: string; sent_at: string };

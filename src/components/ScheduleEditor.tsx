@@ -27,7 +27,9 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed }: {
+  /** CCR 옆에 미실시 체크 칸을 둔다(일일 보고에서만) */
+  withMissed?: boolean;
   /** 휴가나 반차가 들어 있는 날: 반휴는 휴가 메뉴를 따르고 여기서 바꾸지 않는다 */
   halfLocked?: boolean;
   value: StartReport; onChange: (v: StartReport) => void; config: Config; onLoadPrevious?: () => void;
@@ -135,9 +137,13 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         <Bar hide />
         {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
       </span>
-      <span className="w-5" />
+      {withMissed && <span className="relative -my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#FAD7E3] text-[11.5px] font-semibold tracking-[-0.03em] text-[#8A1F44]" title="체크하면 업무 마감 보고의 미실시 환자에 바로 들어가요">미실시</span>}
+      <span className="w-5 shrink-0" />
     </div>
   );
+  /** 미실시 칸 전체에 까는 옅은 분홍 띠. 칸의 자리(오른쪽 여백 8 + × 20 + 사이 6)에 맞춘다. */
+  const strip = withMissed && <span aria-hidden className="pointer-events-none absolute inset-y-0 right-[34px] w-10 bg-[#FDEDF3]" />;
+  const wide = withMissed ? "relative min-w-[32.5rem]" : "min-w-[30rem]";
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
@@ -174,6 +180,12 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                   </Fragment>
                 ))}
               </span>
+              {withMissed && (
+                <label className="relative grid w-10 shrink-0 cursor-pointer place-items-center self-stretch">
+                  <input type="checkbox" className={typeBox} disabled={disabled || !p.name.trim()} checked={!!p.missed} aria-label={`${s.time} ${p.name || "환자"} 미실시`}
+                    onChange={e => setPatient(s.time, i, { missed: e.target.checked || undefined })} />
+                </label>
+              )}
               <button type="button" onClick={() => removePatient(s.time, i)} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
                 aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-5 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
             </div>
@@ -193,7 +205,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         </button>
       </div>
       <div className={`overflow-x-auto rounded-lg border border-[#DCE5EA] bg-white ${value[flag] ? "opacity-45" : ""}`}>
-        <div className="min-w-[30rem]">
+        <div className={wide}>
+          {strip}
           {head}
           {value[flag] ? <p className="px-3 py-1 text-center text-[13px] font-semibold text-[#7A5200]">{halfLabel}라 입력하지 않아요</p> : null}
           {slotRows(part)}
@@ -211,7 +224,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
               {value.lunchOn ? "점심시간 입력 중 (끄기)" : "점심시간 활성화"}
             </button>
           </div>
-          {value.lunchOn && <div className="overflow-x-auto"><div className="min-w-[30rem]">{slotRows("lunch")}</div></div>}
+          {value.lunchOn && <div className="overflow-x-auto"><div className={wide}>{strip}{slotRows("lunch")}</div></div>}
         </div>
       )}
       {part === "pm" && (

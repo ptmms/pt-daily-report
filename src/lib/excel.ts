@@ -18,6 +18,8 @@ const L = {
 const FLAGS = { halfAm: "오전반휴", halfPm: "오후반휴", lunchOn: "점심시간 활성화" } as const;
 /** 반휴·휴가로 쉬는 시간에 일부러 넣은 환자(값 칸) */
 const IN_OFF = "쉬는 시간에 넣음";
+/** 시작 전 보고에서 미실시로 체크한 환자(값 칸) */
+const MISSED = "미실시";
 
 export function detailRows(date: string, name: string, startRaw: StartReport | undefined, endRaw: EndReport | undefined, att: number | undefined, cfg: Config): Cell[][] {
   const out: Cell[][] = [];
@@ -27,7 +29,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     const s = normalizeStart(startRaw);
     for (const [k, label] of Object.entries(FLAGS)) if (s[k as keyof typeof FLAGS]) out.push(row(L.startFlag, { value: label, sub: `${s.interval}분 텀` }));
     for (const [t, list] of Object.entries(s.slots).sort())
-      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx, value: p.inOff ? IN_OFF : "" }));
+      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx, value: [p.inOff && IN_OFF, p.missed && MISSED].filter(Boolean).join(", ") }));
   }
   if (endRaw) {
     const e = normalizeEnd(endRaw);
@@ -95,7 +97,7 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
     const t = totals.get(mem.id) ?? { days: 0, m: metricHead(cfg).map(() => 0), fee: 0, score: 0 };
     summary.push([mem.part, mem.name, t.days, ...t.m, t.fee, Math.round(t.score * 10) / 10, t.days ? Math.round((t.score / t.days) * 10) / 10 : 0]);
   }
-  summary.push([], ["치료항목", "단가(원)"], ...cfg.fees.map(f => [f.name, f.price]));
+  summary.push([], ["치료 구분", "치료항목", "풀네임", "코드", "금액(원)"], ...cfg.fees.map(f => [f.group, f.name, f.full, f.code, f.price]));
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet(daily, [12, 10, 8, ...daily[0].slice(3).map(() => 12)]), "일일집계");
@@ -203,7 +205,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
       }
       case L.schedule: {
         const st = start();
-        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick), ...(s(value) === IN_OFF ? { inOff: true as const } : {}) });
+        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick), ...(s(value).includes(IN_OFF) ? { inOff: true as const } : {}), ...(s(value).includes(MISSED) ? { missed: true as const } : {}) });
         break;
       }
       case L.am830: end().am830 = s(value).toUpperCase() === "O" ? "O" : s(value).toUpperCase() === "X" ? "X" : ""; break;
@@ -258,12 +260,12 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
 function canon(kind: "start" | "end", data: unknown) {
   if (kind === "start") {
     const s = normalizeStart(data);
-    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx, !!p.inOff])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
+    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx, !!p.inOff, !!p.missed])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
     return JSON.stringify([slots.length || s.halfAm || s.halfPm || s.lunchOn ? s.interval : 0, s.halfAm, s.halfPm, s.lunchOn, slots]);
   }
   const e = normalizeEnd(data as Partial<EndReport>);
   const sort = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]);
-  const rows = (l: object[]) => l.map(sort);
+  const rows = (l: object[]) => l.map(({ auto: _, ...x }: { auto?: true }) => sort(x));
   const custom = sort(e.custom).filter(([, v]) => v !== "" && v !== 0 && !(Array.isArray(v) && !v.length));
   return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), rows(e.consults), custom]);
 }

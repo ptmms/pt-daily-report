@@ -1,5 +1,5 @@
 // 구글 캘린더 등으로 가져갈 수 있는 .ics 파일을 만든다. 모든 일정은 종일 일정이다.
-import type { JournalRepeat } from "../domain";
+import { type JournalRepeat, nthOf } from "../domain";
 
 const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const ymd = (d: string) => d.replaceAll("-", "");
@@ -14,7 +14,9 @@ export function rruleFor(repeat: JournalRepeat, date: string, until: string | nu
   if (!repeat) return undefined;
   const day = Number(date.slice(8, 10)), month = Number(date.slice(5, 7));
   const md = day <= 28 ? `BYMONTHDAY=${day}` : `BYMONTHDAY=${Array.from({ length: day - 27 }, (_, i) => 28 + i).join(",")};BYSETPOS=-1`;
-  const parts = repeat === "week" ? ["FREQ=WEEKLY"] : repeat === "month" ? ["FREQ=MONTHLY", md] : ["FREQ=YEARLY", `BYMONTH=${month}`, md];
+  // 몇째 무슨 요일. 다섯째는 journalOn 처럼 그달 마지막으로 한다.
+  const wd = `BYDAY=${nthOf(date) > 4 ? -1 : nthOf(date)}${["SU", "MO", "TU", "WE", "TH", "FR", "SA"][new Date(`${date}T00:00:00Z`).getUTCDay()]}`;
+  const parts = repeat === "week" ? ["FREQ=WEEKLY"] : repeat.startsWith("month") ? ["FREQ=MONTHLY", repeat === "monthw" ? wd : md] : ["FREQ=YEARLY", `BYMONTH=${month}`, repeat === "yearw" ? wd : md];
   if (until) parts.push(`UNTIL=${ymd(until)}`);
   return parts.join(";");
 }
