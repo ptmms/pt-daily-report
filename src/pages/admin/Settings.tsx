@@ -210,7 +210,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·부도율관리·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 오른쪽 노란 칸은 고치는 권한이에요. 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 「휴가 메모 고치기」를 켜면 다른 사람이 「전체보기」로 쓴 메모도 고치고 지울 수 있어요(자기 메모는 누구나 쓰고 고쳐요). 「주시 기준 정하기」를 켜면 부도율관리에서 주시환자 기준 횟수, 전화번호, 엑셀 올리기를 할 수 있어요. 고치는 권한은 처음에 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄·부도율관리가 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 부도율관리도 처음부터 켜져 있고, 팀원도 전화번호, 엑셀, 문자, 카카오톡, 자동 문자를 쓸 수 있어요. 내 이력은 모두에게 보여요. 오른쪽 노란 칸은 고치는 권한이에요. 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 「휴가 메모 고치기」를 켜면 다른 사람이 「전체보기」로 쓴 메모도 고치고 지울 수 있어요(자기 메모는 누구나 쓰고 고쳐요). 「주시 기준 정하기」를 켜면 부도율관리에서 주시환자 기준(횟수, 비율)을 바꿀 수 있어요. 고치는 권한은 처음에 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄·부도율관리가 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
@@ -404,7 +404,7 @@ export default function Settings() {
 
       <Fold id="fees" title="치료항목 수가" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">항목은 위의 「추가처방·토요외래·점심시간 치료항목」을 그대로 따라요. 풀네임, 코드, 금액을 적어 주세요. 같은 이름이라도 치료 구분마다 금액을 다르게 적을 수 있어요. 금액을 바꾸면 지난 보고의 수가도 새 금액으로 다시 계산돼요.</p>
-        <label className="mt-3 flex flex-wrap items-center gap-2 text-[15px] font-medium">평균 입원기간
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-[15px] font-medium">입원환자 평균 치료일수
           <input type="number" min={0} max={999} step={0.1} inputMode="decimal" value={cfg.stayDays || ""} placeholder="미입력" onChange={e => patchCfg({ ...cfg, stayDays: Math.min(999, Math.max(0, Number(e.target.value) || 0)) })} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일
           <span className="text-sm font-normal text-[#5B7180]">분석의 추가처방 금액에서 입원환자는 1일 처방금액에 이 날수를 곱해요(비우면 1일).</span></label>
         <FeeExcel cfg={cfg} onApply={fees => patchCfg({ ...cfg, fees })} />

@@ -1,17 +1,17 @@
 // 부도율관리 엑셀(.xlsx). 「부도환자」는 환자마다 한 줄(전화번호·주시 설정을 읽는다), 「부도기록」은 부도 한 건마다 한 줄(보고에 없는 것을 더한다).
 import * as XLSX from "xlsx";
 import { addDays, nameKey, todayKst } from "../domain";
-import { type NoShow, type NoShowPatient, type NoShowRow, WATCH_LABEL, type Watch, mobile, phoneText } from "../noshow";
+import { type Booked, type Limit, type NoShow, type NoShowPatient, type NoShowRow, WATCH_LABEL, type Watch, kindsText, mobile, phoneText } from "../noshow";
 import { addSheet, cellDate, download, newBook } from "./excel";
 
 const PATIENTS = "부도환자", RECORDS = "부도기록";
-export type NoShowData = { list: NoShow[]; booked: Record<string, number>; patients: NoShowPatient[]; limit: number; canEdit: boolean; smsReady: boolean };
+export type NoShowData = { list: NoShow[]; booked: Booked; patients: NoShowPatient[]; limit: Limit; canLimit: boolean; smsReady: boolean; /** 등록해 둔 알림톡 템플릿. 없으면 null */ kakao: string | null };
 
 export function downloadNoShow(rows: NoShowRow[], from: string, to: string) {
   const wb = newBook();
-  addSheet(wb, PATIENTS, [["환자 이름", "부도횟수", "스케줄 횟수", "부도율(%)", "치료실", "담당치료사", "부도사유", "주시환자", "주시 설정", "전화번호", "마지막 부도"],
-    ...rows.map(r => [r.name, r.count, r.booked, r.rate === null ? "" : Math.round(r.rate * 10) / 10, r.parts.join(", "), r.staff.join(", "), r.reasons.map(([k, n]) => `${k} ${n}`).join(", "), r.watch ? "O" : "", WATCH_LABEL[r.mode], r.phone && phoneText(r.phone), r.last])],
-  [14, 10, 12, 10, 16, 18, 34, 10, 12, 16, 13]);
+  addSheet(wb, PATIENTS, [["환자 이름", "입원/외래", "부도횟수", "스케줄 횟수", "부도율(%)", "치료실", "담당치료사", "부도사유", "주시환자", "주시 설정", "전화번호", "마지막 부도"],
+    ...rows.map(r => [r.name, kindsText(r), r.count, r.booked, Math.round(r.rate * 10) / 10, r.parts.join(", "), r.staff.join(", "), r.reasons.map(([k, n]) => `${k} ${n}`).join(", "), r.watch ? "O" : "", WATCH_LABEL[r.mode], r.phone && phoneText(r.phone), r.last])],
+  [14, 16, 10, 12, 10, 16, 18, 34, 10, 12, 16, 13]);
   addSheet(wb, RECORDS, [["날짜", "환자 이름", "외래/입원", "횟수", "치료실", "담당치료사", "부도사유"],
     ...rows.flatMap(r => r.items).sort((a, b) => a.date.localeCompare(b.date)).map(x => [x.date, x.name, x.type, x.times, x.part, x.staff, x.reason])], [13, 14, 10, 8, 14, 14, 24]);
   download(wb, `부도율관리_${from}_${to}.xlsx`);

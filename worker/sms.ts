@@ -18,7 +18,8 @@ const KNOWN: Record<string, string> = {
 };
 /** 답을 못 받아 나갔는지 알 수 없는 경우. 자동으로 다시 보내지 않는다. */
 export class SmsUnsure extends Error {}
-export type SmsMessage = { to: string; text: string };
+/** kakao 가 있으면 알림톡으로 보낸다. 대신 문자(disableSms)는 등록된 발신번호로 솔라피가 보낸다. */
+export type SmsMessage = { to: string; text: string; kakao?: { pfId: string; templateId: string; variables: Record<string, string>; disableSms: boolean } };
 
 /**
  * 한꺼번에 보낸다. 돌려주는 값은 받는 번호마다의 실패 이유이고, 없으면 접수된 것이다.
@@ -29,7 +30,7 @@ export async function sendSms(keys: SmsKeys, messages: SmsMessage[], host = HOST
   try {
     r = await fetch(`${host}/messages/v4/send-many/detail`, {
       method: "POST", headers: { "content-type": "application/json", authorization: await authorization(keys) }, signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({ messages: messages.map(m => ({ ...m, from: keys.sender })), allowDuplicates: true }),
+      body: JSON.stringify({ messages: messages.map(({ kakao, ...m }) => (kakao ? { to: m.to, from: keys.sender, kakaoOptions: kakao } : { ...m, from: keys.sender })), allowDuplicates: true }),
     });
   } catch { throw new SmsUnsure("문자 서비스에 연결하지 못했어요. 인터넷을 확인하고, 솔라피의 발송 기록을 본 뒤 다시 보내 주세요"); }
   const b = (await r.json().catch(() => ({}))) as { errorCode?: string; errorMessage?: string; failedMessageList?: { to?: string; statusMessage?: string; statusCode?: string }[] };

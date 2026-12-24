@@ -22,7 +22,7 @@ export type Agg = {
   hours: Map<string, number>; dow: { sum: number; days: number }[];
   byDate: Map<string, { treated: number; fee: number; pd: number }>;
   reasons: Map<string, number>; rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>; incidents: Map<string, number>;
-  /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 평균 입원기간, 외래는 1일 금액 × 일수다. */
+  /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 입원환자 평균 치료일수, 외래는 1일 금액 × 일수다. */
   rxFee: Map<string, number>; satFee: Map<string, number>; lunchFee: Map<string, number>;
   points: Base;
 };

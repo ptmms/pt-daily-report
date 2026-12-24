@@ -541,10 +541,13 @@ app.get("/reports/last-start", async c => {
 });
 
 app.get("/reports/history", async c => {
-  // 한 달치만 읽는다.
+  // 한 달치나 고른 기간(1년까지)만 읽는다.
   const id = c.get("me").id, m = c.req.query("month");
-  if (!ymOk(m)) return bad(c, "달을 골라 주세요");
-  const from = `${m}-01`, to = `${m}-31`;
+  const [from, to] = m === undefined ? [c.req.query("from"), c.req.query("to")] : [`${m}-01`, `${m}-31`];
+  if (m === undefined) {
+    if (!isDate(from) || !isDate(to) || from > to) return bad(c, "기간을 골라 주세요");
+    if (to > addDays(from, 366)) return bad(c, "한 번에 1년까지만 볼 수 있어요");
+  } else if (!ymOk(m)) return bad(c, "달을 골라 주세요");
   const [reports, att, leaves, worked, mine, halves] = await c.env.DB.batch<Record<string, unknown>>([
     c.env.DB.prepare("SELECT work_date, kind, data, submitted_at, updated_at, edited_by FROM reports WHERE member_id = ? AND work_date BETWEEN ? AND ? ORDER BY work_date").bind(id, from, to),
     c.env.DB.prepare("SELECT work_date, score FROM attendance WHERE member_id = ? AND work_date BETWEEN ? AND ?").bind(id, from, to),
@@ -817,7 +820,7 @@ app.put("/admin/grants/:key", leaderOnly, async c => {
 app.put("/admin/viewers", leaderOnly, async c => {
   const views = cleanViews((await body(c)).views);
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('viewers', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(JSON.stringify({ v: 3, views }), now()).run();
+    .bind(JSON.stringify({ v: 4, views }), now()).run();
   return c.json({ views });
 });
 

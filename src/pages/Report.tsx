@@ -4,7 +4,7 @@ import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
 import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { api } from "../lib/api";
-import { type Missing, missingItems } from "../lib/missing";
+import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
 
 type Row = { kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -211,12 +211,8 @@ export default function Report() {
 
   const cur = saved[tab];
   const lack = asking === "lack" || tab === "end" ? missingItems(end, config) : [];
-  /** 덜 적은 첫 칸으로 간다. */
-  const goLack = () => {
-    const box = document.getElementById(`end-${lack[0]?.at}`);
-    setAsking("");
-    requestAnimationFrame(() => { box?.scrollIntoView({ block: "center", behavior: "smooth" }); box?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true }); });
-  };
+  /** 덜 적은 곳으로 간다. 고르지 않으면 첫 번째로. */
+  const goLack = (m: Missing | undefined = lack[0]) => { setAsking(""); if (m) requestAnimationFrame(() => goMissing(m)); };
   const press = () => {
     if (tab === "end") setAsking(lack.length ? "lack" : "end");
     else if (schedulePatients(start, config.lunch).some(p => !p.type)) setAsking("type");
@@ -287,7 +283,7 @@ export default function Report() {
           </div>
         </div>
       )}
-      {asking && <ConfirmSend kind={asking} lack={lack} onClose={() => (asking === "lack" ? goLack() : setAsking(""))} onSend={() => { setAsking(""); submit(); }}
+      {asking && <ConfirmSend kind={asking} lack={lack} onGo={goLack} onClose={() => (asking === "lack" ? goLack() : setAsking(""))} onSend={() => { setAsking(""); submit(); }}
         names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
     </main>
   );
@@ -299,7 +295,7 @@ const ASK = {
   type: { tone: "#E08A1E", title: "외래,입원이 선택안된 환자가 있습니다. 이대로 진행하겠습니까 ?", yes: "확인", no: "취소" },
 };
 /** 보고를 내기 전에 한 번 더 묻는다: 마감 보고는 늘(end), 덜 적은 곳이 있으면 그 목록(lack), 시작 전 보고는 외래·입원을 안 고른 환자가 있을 때(type). 내는 단추가 골라져 있어 Enter 만 치면 제출된다. */
-function ConfirmSend({ kind, names, lack, onSend, onClose }: { kind: keyof typeof ASK; names: string[]; lack: Missing[]; onSend: () => void; onClose: () => void }) {
+function ConfirmSend({ kind, names, lack, onGo, onSend, onClose }: { onGo: (m: Missing) => void; kind: keyof typeof ASK; names: string[]; lack: Missing[]; onSend: () => void; onClose: () => void }) {
   const a = ASK[kind], isLack = kind === "lack";
   const ref = useRef<HTMLDialogElement>(null), send = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.showModal(); send.current?.focus(); }, []);
@@ -308,8 +304,8 @@ function ConfirmSend({ kind, names, lack, onSend, onClose }: { kind: keyof typeo
       className="m-auto w-[min(27rem,calc(100vw-2rem))] rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">
       <div className="border-t-4 p-6" style={{ borderColor: a.tone }}>
         {isLack && <div className="mb-3 rounded-lg bg-[#FDF1EF] p-3">
-          <p className="text-[14px] font-semibold text-[#A42A22]">미작성 항목 {lack.length}개</p>
-          <ul className="mt-1.5 grid max-h-56 gap-1 overflow-y-auto text-[15px] leading-snug">{lack.map((m, i) => <li key={i} className="flex gap-1.5 [word-break:keep-all]"><span aria-hidden className="text-[#C0392B]">•</span>{m.text}</li>)}</ul>
+          <p className="text-[14px] font-semibold text-[#A42A22]">미작성 항목 {lack.length}개 <span className="font-normal text-[#7A4A44]">누르면 그 칸으로 가요</span></p>
+          <ul className="mt-1.5 grid max-h-56 gap-1 overflow-y-auto text-[15px] leading-snug">{lack.map((m, i) => <li key={i}><button type="button" onClick={() => onGo(m)} className="flex w-full gap-1.5 rounded px-1 py-0.5 text-left underline-offset-4 [word-break:keep-all] hover:bg-white hover:underline"><span aria-hidden className="text-[#C0392B]">•</span>{m.text}</button></li>)}</ul>
         </div>}
         <h2 id="confirm-send" className="text-[18px] font-bold leading-relaxed [word-break:keep-all]">{a.title}</h2>
         {names.length > 0 && <p className="mt-2 max-h-32 overflow-y-auto text-[15px] leading-relaxed text-[#4C6373]">{names.join(", ")}</p>}

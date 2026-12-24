@@ -77,7 +77,7 @@ export function FeeRank({ title, count, fees, note, n = 6 }: { title: string; co
     </Card>
   );
 }
-export const stayNote = (days: number) => `입원은 1일 처방금액 × 평균 입원기간 ${days ? `${days}일` : "1일(설정에서 정해 주세요)"}, 외래는 1일 처방금액 × 일수로 계산했어요.`;
+export const stayNote = (days: number) => `입원은 1일 처방금액 × 입원환자 평균 치료일수 ${days ? `${days}일` : "1일(설정에서 정해 주세요)"}, 외래는 1일 처방금액 × 일수로 계산했어요.`;
 
 /** 전년과 비교를 켰을 때: 올해와 작년 같은 기간을 나란히 놓는다. */
 export function YearCompare({ a, p, dates, prevDates, unfinished }: { a: Agg; p: Agg | null; dates: string[]; prevDates: string[]; /** 아직 끝나지 않은 기간 */ unfinished: boolean }) {

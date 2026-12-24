@@ -1,29 +1,29 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { type Period, PART_COLOR, addDays, dateKo, num, periodRange, shiftBase } from "../domain";
-import { SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
+import { SendKakao, SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
 import { inputCls } from "../components/fields";
 import { api } from "../lib/api";
 import type { NoShowData, NoShowPlan } from "../lib/excelNoShow";
 import { useSession } from "../lib/session";
-import { type NoShowRow, WATCH_LABEL, type Watch, byPatient, phoneText } from "../noshow";
+import { type Kind, type NoShowRow, WATCH_LABEL, type Watch, byPatient, kindsText, limitText, phoneText } from "../noshow";
 
 const excel = () => import("../lib/excelNoShow");
-const RANGES: [Period, string][] = [["week", "주간"], ["month", "월간"], ["custom", "기간별"]];
+const RANGES: [Period, string][] = [["day", "당일"], ["week", "주간"], ["month", "월간"], ["quarter", "분기별"], ["custom", "기간별"]];
 const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 
-type SortKey = "name" | "count" | "booked" | "rate" | "parts" | "staff" | "reasons" | "watch" | "phone";
+type SortKey = "name" | "kinds" | "count" | "booked" | "rate" | "parts" | "staff" | "reasons" | "watch" | "phone";
 const COLS: { key: SortKey; label: string; right?: boolean; title?: string }[] = [
-  { key: "name", label: "환자 이름" }, { key: "count", label: "부도횟수", right: true, title: "BID 는 2회로 세요" }, { key: "booked", label: "스케줄", right: true, title: "이 기간 시작 전 보고의 명단에 오른 횟수" },
+  { key: "name", label: "환자 이름" }, { key: "kinds", label: "입원·외래" }, { key: "count", label: "부도횟수", right: true, title: "BID 는 2회로 세요" }, { key: "booked", label: "스케줄", right: true, title: "이 기간 시작 전 보고의 명단에 오른 횟수" },
   { key: "rate", label: "부도율", right: true, title: "부도횟수 ÷ 스케줄 횟수" }, { key: "parts", label: "치료실" }, { key: "staff", label: "담당치료사" }, { key: "reasons", label: "부도사유" }, { key: "watch", label: "주시환자" }, { key: "phone", label: "전화번호" },
 ];
 const valueOf = (r: NoShowRow, k: SortKey): string | number =>
-  k === "count" || k === "booked" ? r[k] : k === "rate" ? r.rate ?? -1 : k === "watch" ? Number(r.watch) : k === "parts" || k === "staff" ? r[k].join(", ") : k === "reasons" ? r.reasons.map(x => x[0]).join(", ") : r[k];
+  k === "count" || k === "booked" ? r[k] : k === "rate" ? r.rate : k === "kinds" ? kindsText(r) : k === "watch" ? Number(r.watch) : k === "parts" || k === "staff" ? r[k].join(", ") : k === "reasons" ? r.reasons.map(x => x[0]).join(", ") : r[k];
 /** 숫자는 큰 것부터, 글자는 가나다부터 시작한다. */
 const startsDown = (k: SortKey) => k === "count" || k === "booked" || k === "rate" || k === "watch";
 
 /** 부도율관리: 시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조한 부도 환자 명단 */
 export default function NoShow() {
-  const { today, admin, leader } = useSession();
+  const { today, leader } = useSession();
   const [period, setPeriod] = useState<Period>("month");
   const [base, setBase] = useState(today);
   const [custom, setCustom] = useState({ from: addDays(today, -89), to: today });
@@ -33,9 +33,10 @@ export default function NoShow() {
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "count", down: true });
   const [find, setFind] = useState("");
   const [only, setOnly] = useState(false);
+  const [kind, setKind] = useState<Kind>("");
   const [open, setOpen] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<"" | "sms" | "kakao">("");
   const [plan, setPlan] = useState<NoShowPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
@@ -54,7 +55,8 @@ export default function NoShow() {
     try { const ok = await fn(); if (ok) setMsg({ ok }); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   };
 
-  const rows = useMemo(() => (data ? byPatient(data.list, data.booked, data.patients, data.limit) : []), [data]);
+  const every = useMemo(() => (data ? byPatient(data.list, data.booked, data.patients, data.limit) : []), [data]);
+  const rows = useMemo(() => (data && kind ? byPatient(data.list, data.booked, data.patients, data.limit, kind) : every), [data, kind, every]);
   const shown = useMemo(() => {
     const q = find.replace(/\s/g, ""), dir = sort.down ? -1 : 1;
     return rows.filter(r => (!only || r.watch) && (!q || [r.name, ...r.staff, ...r.parts, ...r.reasons.map(x => x[0])].some(x => x.replace(/\s/g, "").includes(q))))
@@ -65,16 +67,27 @@ export default function NoShow() {
         return (typeof x === "number" ? x - (y as number) : x.localeCompare(y as string, "ko")) * dir || b.count - a.count || a.name.localeCompare(b.name, "ko");
       });
   }, [rows, find, only, sort]);
-  const chosen = rows.filter(r => picked.includes(r.key)), watched = rows.filter(r => r.watch).length, total = rows.reduce((n, r) => n + r.count, 0);
-  const booked = data ? Object.values(data.booked).reduce((a, b) => a + b, 0) + data.list.reduce((n, x) => n + (x.listed ? 0 : x.times), 0) : 0;
-  const all = shown.length > 0 && shown.every(r => picked.includes(r.key)), edit = !!data?.canEdit;
+  const chosen = every.filter(r => picked.includes(r.key)), watched = rows.filter(r => r.watch).length, total = rows.reduce((n, r) => n + r.count, 0);
+  const booked = data ? Object.values(data.booked).reduce((a, b) => a + b[kind === "입원" ? 1 : kind === "외래" ? 2 : 0], 0) + data.list.reduce((n, x) => n + (x.listed || (kind && x.type !== kind) ? 0 : x.times), 0) : 0;
+  const all = shown.length > 0 && shown.every(r => picked.includes(r.key)), split = (k: string) => data?.list.reduce((n, x) => n + (x.type === k ? x.times : 0), 0) ?? 0;
 
+  const sent = (m: { ok?: string; error?: string }) => { setSending(""); setMsg(m); setPicked([]); reload(); };
   const savePatient = (r: NoShowRow, p: { phone?: string; watch?: Watch }) => run(async () => {
     await api("/api/noshow/patient", { method: "PUT", json: { name: r.name, phone: r.phone, watch: r.mode, ...p } });
     reload();
     return `${r.name}님의 ${p.phone !== undefined ? "전화번호를" : "주시 설정을"} 저장했어요`;
   });
-  const saveLimit = (v: string) => { const n = Number(v); if (n && n !== data?.limit) run(async () => { await api("/api/noshow/limit", { method: "PUT", json: { limit: n } }); reload(); return `주시환자 기준을 ${n}회로 바꿨어요`; }); };
+  const saveLimit = (key: "count" | "rate", v: string) => {
+    const n = Number(v) || null;
+    if (!data || n === data.limit[key]) return;
+    const limit = { ...data.limit, [key]: n };
+    if (limit.count === null && limit.rate === null) { setMsg({ error: "횟수나 비율 가운데 하나는 있어야 해요. 다른 칸을 먼저 적고 지워 주세요" }); reload(); return; }
+    run(async () => { await api("/api/noshow/limit", { method: "PUT", json: { limit } }); reload(); return `주시환자 기준을 「${limitText(limit)}」으로 바꿨어요`; });
+  };
+  const limitBox = (key: "count" | "rate", unit: string, name: string) => data && (
+    data.canLimit ? <span className="inline-flex items-center gap-1"><input key={`${tick}${data.limit[key]}`} inputMode="numeric" defaultValue={data.limit[key] ?? ""} placeholder="–" maxLength={3} aria-label={`주시환자 기준 ${name}`} title="비우면 이 기준은 쓰지 않아요" onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }} onBlur={e => saveLimit(key, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-14 py-1 text-center font-semibold`} />{unit}</span>
+      : <span className={data.limit[key] === null ? "text-[#A3B3BD]" : ""}><b>{data.limit[key] ?? "–"}</b>{unit}</span>
+  );
   const pickFile = (file?: File) => { if (file) run(async () => { setPlan(null); setPlan(await (await excel()).planNoShow(file, load)); }); };
   const apply = () => plan && run(async () => {
     await api("/api/noshow/import", { method: "POST", json: { patients: plan.patients, records: plan.records } });
@@ -87,7 +100,7 @@ export default function NoShow() {
       <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
         <div>
           <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
-          <p className="mt-0.5 text-[15px] text-[#5B7180]">{dateKo(from)} ~ {dateKo(to)}</p>
+          <p className="mt-0.5 text-[15px] text-[#5B7180]">{dateKo(from)}{from !== to && ` ~ ${dateKo(to)}`}</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div role="radiogroup" aria-label="조회 기간" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
@@ -109,7 +122,7 @@ export default function NoShow() {
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        {([["부도 환자", `${rows.length}명`], ["부도횟수", `${total}회`], ["전체 부도율", booked ? `${num((total / booked) * 100)}%` : "0%"], ["주시환자", `${watched}명`]] as const).map(([l, v], i) => (
+        {([["부도 환자", `${rows.length}명`], ["부도횟수", kind ? `${total}회` : `${total}회 (입원 ${split("입원")} · 외래 ${split("외래")})`], ["전체 부도율", booked ? `${num((total / booked) * 100)}%` : "0%"], ["주시환자", `${watched}명`]] as const).map(([l, v], i) => (
           <div key={l} className={`rounded-lg px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA] ${i === 3 && watched ? "bg-[#FDF1EF]" : "bg-white"}`}><p className="text-[13px] text-[#5B7180]">{l}</p><p className={`text-[22px] font-bold tabular-nums ${i === 3 && watched ? "text-[#B3261E]" : ""}`}>{data ? v : "–"}</p></div>
         ))}
       </div>
@@ -117,15 +130,21 @@ export default function NoShow() {
       <section className="mt-3 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
         <div className="flex flex-wrap items-center gap-2 px-4 py-3">
           <input value={find} onChange={e => setFind(e.target.value)} placeholder="이름, 치료사, 사유 찾기" aria-label="찾기" className={`${inputCls} w-48`} />
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[14px]"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-4 w-4 accent-[#B3261E]" />주시환자만</label>
-          <span className="inline-flex items-center gap-1.5 text-[14px] text-[#3B5566]">주시 기준: 이 기간에
-            {edit && data ? <input key={data.limit} inputMode="numeric" defaultValue={data.limit} maxLength={3} aria-label="주시환자 기준 부도횟수" onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }} onBlur={e => { if (!Number(e.target.value)) e.target.value = String(data.limit); else saveLimit(e.target.value); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-14 py-1 text-center font-semibold`} /> : <b>{data?.limit}</b>}회 이상</span>
+          <div role="radiogroup" aria-label="입원·외래 구분" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+            {([["", "전체"], ["입원", "입원"], ["외래", "외래"]] as [Kind, string][]).map(([k, l]) => <button key={l} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[15px] first:border-l-0 ${kind === k ? "bg-[#A9446B] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDEDF3]"}`}>{l}</button>)}
+          </div>
+          <label className={`ml-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[17px] font-semibold ${only ? "border-[#B3261E] bg-[#FDF1EF] text-[#B3261E]" : "border-[#C9D6DE] hover:border-[#B3261E]"}`}><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-5 w-5 accent-[#B3261E]" />주시환자만 보기</label>
+          <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="하나만 적으면 그 기준만, 둘 다 적으면 둘 다 넘는 환자를 주시환자로 봐요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">/</span>{limitBox("rate", "%", "부도율")}이상</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2F4] px-4 py-2.5">
+          <span className="text-[14px] text-[#5B7180]">{chosen.length ? `환자 ${chosen.length}명을 골랐어요` : "보낼 환자를 표에서 골라 주세요"}</span>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            {admin && <button type="button" disabled={!chosen.length || !data?.smsReady} title={data?.smsReady ? "환자를 고르고 눌러 주세요" : "문자 연결을 먼저 설정해 주세요"} onClick={() => setSending(true)} className="h-9 rounded-md bg-[#0E6B78] px-3.5 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-45">문자 보내기{chosen.length ? ` (${chosen.length}명)` : ""}</button>}
+            <button type="button" disabled={!chosen.length} title={chosen.length ? undefined : "환자를 고르고 눌러 주세요"} onClick={() => setSending("kakao")} className="h-9 rounded-md bg-[#FEE500] px-3.5 text-[14px] font-semibold text-[#191600] hover:brightness-95 disabled:opacity-50">카카오톡으로 보내기</button>
+            <button type="button" disabled={!chosen.length || !data?.smsReady} title={!data?.smsReady ? "팀장이 「자동 문자 설정」에서 문자 연결을 먼저 해야 해요" : chosen.length ? undefined : "환자를 고르고 눌러 주세요"} onClick={() => setSending("sms")} className="h-9 rounded-md bg-[#0E6B78] px-3.5 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-45">문자 보내기</button>
             <button type="button" disabled={busy || !data} onClick={() => run(async () => { (await excel()).downloadNoShow(shown, from, to); return "엑셀 파일을 내려받았어요"; })} className={btn}>엑셀 다운로드</button>
-            {edit && <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-[#0E6B78]`}>엑셀 업로드<input type="file" accept=".xlsx" disabled={busy} className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} /></label>}
-            {admin && <button type="button" aria-expanded={panel === "log"} onClick={() => setPanel(p => (p === "log" ? "" : "log"))} className={`${btn} ${panel === "log" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>보낸 문자</button>}
-            {leader && <button type="button" aria-expanded={panel === "sms"} onClick={() => setPanel(p => (p === "sms" ? "" : "sms"))} className={`${btn} ${panel === "sms" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>자동 문자 설정</button>}
+            <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-[#0E6B78]`}>엑셀 업로드<input type="file" accept=".xlsx" disabled={busy} className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
+            <button type="button" aria-expanded={panel === "log"} onClick={() => setPanel(p => (p === "log" ? "" : "log"))} className={`${btn} ${panel === "log" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>보낸 문자</button>
+            <button type="button" aria-expanded={panel === "sms"} onClick={() => setPanel(p => (p === "sms" ? "" : "sms"))} className={`${btn} ${panel === "sms" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>자동 문자 설정</button>
           </div>
         </div>
         {(msg.ok || msg.error) && <p role="status" className={`px-4 pb-2 text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok}</p>}
@@ -140,9 +159,9 @@ export default function NoShow() {
           </div>
         )}
         <div className="overflow-x-auto border-t border-[#E3EAEE]">
-          <table className="w-full min-w-[1040px] text-[15px]">
+          <table className="w-full min-w-[1120px] text-[15px]">
             <thead className="bg-[#F5F8FA] text-[14px] text-[#3B5566]"><tr>
-              {admin && <th className="w-10 pl-4"><input type="checkbox" aria-label="모두 고르기" checked={all} onChange={() => setPicked(all ? [] : shown.map(r => r.key))} className="h-4 w-4 accent-[#0E6B78]" /></th>}
+              <th className="w-10 pl-4"><input type="checkbox" aria-label="모두 고르기" checked={all} onChange={() => setPicked(all ? [] : shown.map(r => r.key))} className="h-4 w-4 accent-[#0E6B78]" /></th>
               {COLS.map(c => { const on = sort.key === c.key; return (
                 <th key={c.key} aria-sort={on ? (sort.down ? "descending" : "ascending") : "none"} className="p-0 font-medium">
                   <button type="button" title={`${c.title ? `${c.title}. ` : ""}눌러서 ${on && sort.down ? "오름차순" : on ? "내림차순" : "정렬"}`} onClick={() => setSort({ key: c.key, down: on ? !sort.down : startsDown(c.key) })}
@@ -154,26 +173,27 @@ export default function NoShow() {
               {shown.map(r => (
                 <Fragment key={r.key}>
                   <tr className={`border-t border-[#E6ECF0] ${r.watch ? "bg-[#FFF7F5]" : ""}`}>
-                    {admin && <td className="pl-4"><input type="checkbox" aria-label={`${r.name} 고르기`} checked={picked.includes(r.key)} onChange={() => setPicked(p => (p.includes(r.key) ? p.filter(k => k !== r.key) : [...p, r.key]))} className="h-4 w-4 accent-[#0E6B78]" /></td>}
+                    <td className="pl-4"><input type="checkbox" aria-label={`${r.name} 고르기`} checked={picked.includes(r.key)} onChange={() => setPicked(p => (p.includes(r.key) ? p.filter(k => k !== r.key) : [...p, r.key]))} className="h-4 w-4 accent-[#0E6B78]" /></td>
                     <td className="px-3 py-2 font-semibold"><button type="button" aria-expanded={open === r.key} onClick={() => setOpen(o => (o === r.key ? "" : r.key))} title="눌러서 날짜별 기록 보기" className="text-left underline-offset-4 hover:underline">{r.name}<span aria-hidden className={`ml-1 inline-block text-[11px] text-[#8A9BA6] ${open === r.key ? "rotate-180" : ""}`}>▾</span></button></td>
+                    <td className="whitespace-nowrap px-3 py-2 text-[14px]">{r.kinds.map(([k, n]) => <span key={k} className={`mr-1 rounded px-1.5 py-0.5 ${k === "입원" ? "bg-[#FCE8EF] text-[#8A1F44]" : k === "외래" ? "bg-[#E3F0F2] text-[#0B5862]" : "bg-[#EEF3F6] text-[#5B7180]"}`}>{k}{r.kinds.length > 1 && ` ${n}`}</span>)}</td>
                     <td className="px-3 py-2 text-right font-bold tabular-nums">{r.count}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-[#5B7180]">{r.booked}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.rate === null ? "—" : `${num(r.rate)}%`}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{num(r.rate)}%</td>
                     <td className="px-3 py-2">{r.parts.map(p => <span key={p} className="mr-2 inline-flex items-center gap-1 whitespace-nowrap"><span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[p] ?? "#8A9BA6" }} />{p}</span>)}</td>
                     <td className="px-3 py-2">{r.staff.join(", ") || "—"}</td>
                     <td className="px-3 py-2 text-[14px]">{r.reasons.map(([k, n]) => `${k} ${n}`).join(", ")}</td>
                     <td className="whitespace-nowrap px-3 py-2">{r.watch ? <span className="rounded-full bg-[#B3261E] px-2.5 py-0.5 text-[13px] font-semibold text-white">주시</span> : <span className="text-[#A3B3BD]">—</span>}
                       {r.mode && <span className="ml-1.5 text-[12px] text-[#7C93A2]">{WATCH_LABEL[r.mode]}</span>}</td>
-                    <td className="px-3 py-1.5">{edit ? <input key={r.phone} inputMode="tel" defaultValue={r.phone && phoneText(r.phone)} placeholder="010-0000-0000" maxLength={20} aria-label={`${r.name} 전화번호`} onBlur={e => { const v = e.target.value.trim(); if (v !== (r.phone && phoneText(r.phone))) savePatient(r, { phone: v }); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-40 py-1 tabular-nums`} /> : <span className="text-[13px] text-[#8A9BA6]">권한 필요</span>}</td>
+                    <td className="px-3 py-1.5"><input key={r.phone} inputMode="tel" defaultValue={r.phone && phoneText(r.phone)} placeholder="010-0000-0000" maxLength={20} aria-label={`${r.name} 전화번호`} onBlur={e => { const v = e.target.value.trim(); if (v !== (r.phone && phoneText(r.phone))) savePatient(r, { phone: v }); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-40 py-1 tabular-nums`} /></td>
                   </tr>
                   {open === r.key && (
-                    <tr className="bg-[#FAFCFD]"><td colSpan={COLS.length + (admin ? 1 : 0)} className="px-4 py-3">
-                      {edit && <div role="radiogroup" aria-label={`${r.name} 주시 설정`} className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[14px]"><span className="font-medium">주시 설정</span>
-                        {(Object.keys(WATCH_LABEL) as Watch[]).map(k => <button key={k} type="button" role="radio" aria-checked={r.mode === k} onClick={() => r.mode !== k && savePatient(r, { watch: k })} className={`rounded-md border px-2.5 py-1 ${r.mode === k ? "border-[#0E6B78] bg-[#0E6B78] font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#0E6B78]"}`}>{WATCH_LABEL[k]}{!k && ` (${data?.limit}회 이상)`}</button>)}</div>}
+                    <tr className="bg-[#FAFCFD]"><td colSpan={COLS.length + 1} className="px-4 py-3">
+                      <div role="radiogroup" aria-label={`${r.name} 주시 설정`} className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[14px]"><span className="font-medium">주시 설정</span>
+                        {(Object.keys(WATCH_LABEL) as Watch[]).map(k => <button key={k} type="button" role="radio" aria-checked={r.mode === k} onClick={() => r.mode !== k && savePatient(r, { watch: k })} className={`rounded-md border px-2.5 py-1 ${r.mode === k ? "border-[#0E6B78] bg-[#0E6B78] font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#0E6B78]"}`}>{WATCH_LABEL[k]}{!k && data && ` (${limitText(data.limit)})`}</button>)}</div>
                       <ul className="grid gap-1 text-[14px] sm:grid-cols-2 lg:grid-cols-3">
                         {r.items.map((x, i) => (
                           <li key={i} className="flex flex-wrap items-center gap-x-2 rounded border border-[#E3EAEE] bg-white px-2.5 py-1.5"><b className="tabular-nums">{dateKo(x.date)}</b><span>{x.type}{x.times > 1 && ` ${x.times}회`}</span><span className="text-[#5B7180]">{x.staff}</span><span>{x.reason || "사유 없음"}</span>
-                            {x.id ? <><span className="rounded bg-[#EEF3F6] px-1.5 text-[12px] text-[#5B7180]">엑셀</span>{edit && <button type="button" aria-label={`${dateKo(x.date)} 기록 지우기`} onClick={() => { if (confirm(`${dateKo(x.date)} ${x.name} 부도기록을 지울까요?`)) run(async () => { await api(`/api/noshow/record/${x.id}`, { method: "DELETE" }); reload(); return "기록을 지웠어요"; }); }} className="ml-auto text-[#A42A22] hover:underline">지우기</button>}</>
+                            {x.id ? <><span className="rounded bg-[#EEF3F6] px-1.5 text-[12px] text-[#5B7180]">엑셀</span><button type="button" aria-label={`${dateKo(x.date)} 기록 지우기`} onClick={() => { if (confirm(`${dateKo(x.date)} ${x.name} 부도기록을 지울까요?`)) run(async () => { await api(`/api/noshow/record/${x.id}`, { method: "DELETE" }); reload(); return "기록을 지웠어요"; }); }} className="ml-auto text-[#A42A22] hover:underline">지우기</button></>
                               : !x.listed && <span className="rounded bg-[#FFF4DC] px-1.5 text-[12px] text-[#7A5200]" title="마감 보고의 미실시 환자에는 있지만 그날 시작 전 보고의 명단에는 없어요">명단에 없음</span>}</li>
                         ))}
                       </ul>
@@ -188,7 +208,8 @@ export default function NoShow() {
         </div>
       </section>
       <p className="mt-3 text-[13px] leading-relaxed text-[#6B8392] [word-break:keep-all]">시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조해서 만들어요. 마감 보고를 아직 안 냈으면 시작 전 보고의 미실시 체크를 써요. 이름이 같으면 같은 환자로 봐요.</p>
-      {sending && <SendSms rows={chosen} onClose={() => setSending(false)} onSent={m => { setSending(false); setMsg(m); setPicked([]); reload(); }} />}
+      {sending === "sms" && <SendSms rows={chosen} onClose={() => setSending("")} onSent={sent} />}
+      {sending === "kakao" && <SendKakao rows={chosen} template={data?.kakao ?? null} leader={leader} onClose={() => setSending("")} onSent={sent} />}
     </main>
   );
 }

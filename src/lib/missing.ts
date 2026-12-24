@@ -1,6 +1,8 @@
 import { type Config, type EndReport, OTHER, isHidden, itemLabel } from "../domain";
 
-export type Missing = { /** EndReportForm 의 칸 id(end-…) */ at: string; text: string };
+export type Missing = { /** EndReportForm 의 칸 id(end-…) */ at: string; text: string; /** 몇 번째 줄 */ row?: number; /** 처음 덜 적은 칸 */ need?: Need };
+/** type 외래·입원, pick 색 띠의 고르기, etc 「기타」 내용, text 글 칸 */
+export type Need = "type" | "pick" | "etc" | "text";
 
 /**
  * 마감 보고에서 덜 적은 곳. 08:30 치료를 안 골랐거나, 이름은 적었는데 나머지를 안 고른 줄이다.
@@ -8,22 +10,35 @@ export type Missing = { /** EndReportForm 의 칸 id(end-…) */ at: string; tex
  */
 export function missingItems(v: EndReport, cfg: Config): Missing[] {
   const out: Missing[] = [], shown = (...k: string[]) => k.some(x => !isHidden(cfg, x));
-  const add = (at: string, label: string, name: string, lack: (string | false)[]) => {
-    const l = lack.filter(Boolean);
-    if (l.length) out.push({ at, text: `${label}: ${name.trim() || "이름 없음"} (${l.join(", ")})` });
+  const add = (at: string, label: string, name: string, row: number, lack: [string | false, Need][]) => {
+    const l = lack.filter(x => x[0]);
+    if (l.length) out.push({ at, text: `${label}: ${name.trim() || "이름 없음"} (${l.map(x => x[0]).join(", ")})`, row, need: l[0][1] });
   };
   /** 고른 것이 없거나, 「기타」만 고르고 내용을 안 적었다 */
   const empty = (picked: string[], etc: string) => !picked.length || (picked.length === 1 && picked[0] === OTHER && !etc.trim());
-  const named = <T extends { name: string }>(rows: T[]) => rows.filter(r => r.name.trim());
+  const need = (picked: string[]): Need => (picked.length ? "etc" : "pick");
+  const named = <T extends { name: string }>(rows: T[]) => rows.map((r, i) => [r, i] as const).filter(([r]) => r.name.trim());
+  const type = (ok: unknown): [string | false, Need] => [!ok && "외래·입원", "type"];
   if (shown("am830") && !v.am830) out.push({ at: "am830", text: `${itemLabel(cfg, "am830")} (O, X 선택)` });
-  if (shown("missed")) for (const r of named(v.missed)) add("missed", itemLabel(cfg, "missed"), r.name, [!r.type && "외래·입원", empty(r.reason ? [r.reason] : [], r.etc) && "사유"]);
-  if (shown("lunch")) for (const r of named(v.lunch)) add("lunch", itemLabel(cfg, "lunch"), r.name, [!r.type && !r.staff && "외래·입원", empty(r.items, r.etc) && "치료항목"]);
-  if (shown("saturday")) for (const r of named(v.saturday)) add("saturday", itemLabel(cfg, "saturday"), r.name, [empty(r.items, r.etc) && "치료항목"]);
-  if (shown("extra")) for (const r of named(v.extra)) add("extra", itemLabel(cfg, "extra"), r.name, [!r.type && "외래·입원", empty(r.items, r.etc) && "치료항목"]);
-  if (shown("consult", "experience")) for (const r of named(v.consults)) add("consult", itemLabel(cfg, "consult"), r.name, [!r.type && "외래·입원", !r.always && empty(r.topics, r.etc) && "상담내용"]);
-  if (shown("praise", "complaint")) for (const r of named(v.feedback)) add("feedback", r.kind, r.name, [!r.reason.trim() && "간단 사유"]);
+  if (shown("missed")) for (const [r, i] of named(v.missed)) { const p = r.reason ? [r.reason] : []; add("missed", itemLabel(cfg, "missed"), r.name, i, [type(r.type), [empty(p, r.etc) && "사유", need(p)]]); }
+  if (shown("lunch")) for (const [r, i] of named(v.lunch)) add("lunch", itemLabel(cfg, "lunch"), r.name, i, [type(r.type || r.staff), [empty(r.items, r.etc) && "치료항목", need(r.items)]]);
+  if (shown("saturday")) for (const [r, i] of named(v.saturday)) add("saturday", itemLabel(cfg, "saturday"), r.name, i, [[empty(r.items, r.etc) && "치료항목", need(r.items)]]);
+  if (shown("extra")) for (const [r, i] of named(v.extra)) add("extra", itemLabel(cfg, "extra"), r.name, i, [type(r.type), [empty(r.items, r.etc) && "치료항목", need(r.items)]]);
+  if (shown("consult", "experience")) for (const [r, i] of named(v.consults)) add("consult", itemLabel(cfg, "consult"), r.name, i, [type(r.type), [!r.always && empty(r.topics, r.etc) && "상담내용", need(r.topics)]]);
+  if (shown("praise", "complaint")) for (const [r, i] of named(v.feedback)) add("feedback", r.kind, r.name, i, [[!r.reason.trim() && "간단 사유", "text"]]);
   // 환자사건은 이름 칸이 따로 없고 「환자이름(병실), 간단내용」에 함께 적는다.
-  if (shown("incident")) for (const r of v.incidents) if (r.reason.trim() || r.type || r.items.length)
-    add("incident", itemLabel(cfg, "incident"), r.reason.trim().slice(0, 20), [!r.reason.trim() && "환자이름·간단내용", !r.type && "외래·입원", empty(r.items, r.etc) && "사유"]);
+  if (shown("incident")) v.incidents.forEach((r, i) => { if (r.reason.trim() || r.type || r.items.length)
+    add("incident", itemLabel(cfg, "incident"), r.reason.trim().slice(0, 20), i, [type(r.type), [empty(r.items, r.etc) && "사유", need(r.items)], [!r.reason.trim() && "환자이름·간단내용", "text"]]); });
   return out;
+}
+
+const SELECT: Record<Need, string> = { type: '[role="group"][aria-label$="외래/입원"] input', pick: "[data-pick] input", etc: '[aria-label$="기타 내용"]', text: 'textarea, [aria-label$="간단 사유"]' };
+/** 덜 적은 바로 그 줄의 그 칸으로 간다. */
+export function goMissing(m: Missing) {
+  const box = document.getElementById(`end-${m.at}`), row = m.row === undefined ? box : box?.querySelector<HTMLElement>(`[data-row="${m.row}"]`) ?? box;
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  (row.querySelector<HTMLElement>(m.need ? SELECT[m.need] : "button, input") ?? row.querySelector<HTMLElement>("input, button"))?.focus({ preventScroll: true });
+  // 어느 줄인지 잠깐 테두리로 알린다.
+  row.animate?.([{ boxShadow: "0 0 0 3px #E0563F" }, { boxShadow: "0 0 0 3px #E0563F", offset: 0.75 }, { boxShadow: "0 0 0 3px transparent" }], { duration: 2600 });
 }

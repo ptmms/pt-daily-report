@@ -82,7 +82,7 @@ export type Config = {
   personColors: Record<string, string>;
   /** 현황판 평균을 나누는 적용인원. "*" 는 모든 줄, 항목 키는 그 줄만. 없으면 표에 나온 사람 수. */
   boardCounts: Record<string, number>;
-  /** 평균 입원기간(일). 분석에서 입원환자 추가처방 금액에 곱한다. 0 이면 정하지 않은 것(1일로 계산). */
+  /** 입원환자 평균 치료일수. 분석에서 입원환자 추가처방 금액에 곱한다. 0 이면 정하지 않은 것(1일로 계산). */
   stayDays: number;
 };
 
@@ -635,8 +635,8 @@ export function menuOrder(raw: unknown): Menu[] {
 export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
 export const ADMIN_VIEWS = [...REPORT_VIEWS, "schedule", "noshow"] as const satisfies readonly Menu[];
 /** 따로 빼지 않으면 누구나 보는 메뉴. 전체스케줄에서 팀원은 자기 환자만 고친다. */
-export const BASE_VIEWS = ["report", "leave", "schedule"] as const satisfies readonly Menu[];
-export const VIEW_MENUS = [...BASE_VIEWS, ...REPORT_VIEWS, "journal", "noshow", "settings"] as const satisfies readonly Menu[];
+export const BASE_VIEWS = ["report", "leave", "schedule", "noshow"] as const satisfies readonly Menu[];
+export const VIEW_MENUS = [...BASE_VIEWS, ...REPORT_VIEWS, "journal", "settings"] as const satisfies readonly Menu[];
 export type View = (typeof VIEW_MENUS)[number];
 export type Views = Record<string, View[]>;
 /** 이 팀원이 볼 수 있는 메뉴. 정한 적이 없으면 기본 메뉴만 본다. */
@@ -651,14 +651,14 @@ export function cleanViews(raw: unknown): Views {
   return out;
 }
 /**
- * 저장된 보기 권한을 읽는다. 지금은 { v: 3, views }. v 2 에서는 전체스케줄이 기본이 아니었으므로 켠 채로 읽고,
+ * 저장된 보기 권한을 읽는다. 지금은 { v: 4, views }. v 3 에서는 부도율관리가, v 2 에서는 전체스케줄도 기본이 아니었으므로 켠 채로 읽고,
  * 그 전 것에는 일일 보고·휴가도 없었으므로(모두에게 보였다) 함께 켠다.
  * 더 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다.
  */
 export function storedViews(raw: unknown): Views {
   const r = raw as { v?: unknown; views?: unknown } | null;
-  if (r && !Array.isArray(r) && r.v === 3) return cleanViews(r.views);
-  if (r && !Array.isArray(r) && r.v === 2) return Object.fromEntries(Object.entries(cleanViews(r.views)).map(([id, l]) => [id, VIEW_MENUS.filter(k => k === "schedule" || l.includes(k))]));
+  if (r && !Array.isArray(r) && r.v === 4) return cleanViews(r.views);
+  if (r && !Array.isArray(r) && (r.v === 3 || r.v === 2)) return Object.fromEntries(Object.entries(cleanViews(r.views)).map(([id, l]) => [id, VIEW_MENUS.filter(k => k === "noshow" || (k === "schedule" && r.v === 2) || l.includes(k))]));
   const old = cleanViews(Array.isArray(raw) ? Object.fromEntries(raw.map(id => [String(id), ["admin", "stats", "analysis"]])) : raw);
   return Object.fromEntries(Object.entries(old).map(([id, l]) => [id, VIEW_MENUS.filter(k => l.includes(k) || (BASE_VIEWS as readonly View[]).includes(k))]));
 }

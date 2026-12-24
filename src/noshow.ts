@@ -26,36 +26,60 @@ export function collect(reports: Report[], members: Who[], cfg: Config) {
     if (r.kind === "start") d.start = normalizeStart(r.data); else d.end = normalizeEnd(r.data as never).missed;
     days.set(k, d);
   }
-  const list: NoShow[] = [], booked: Record<string, number> = {};
+  const list: NoShow[] = [], booked: Booked = {};
   for (const d of days.values()) {
     const names = new Set<string>();
-    if (d.start) for (const p of schedulePatients(d.start, cfg.lunch)) { const k = nameKey(p.name); names.add(k); booked[k] = (booked[k] ?? 0) + 1; }
+    if (d.start) for (const p of schedulePatients(d.start, cfg.lunch)) {
+      const k = nameKey(p.name), n = (booked[k] ??= [0, 0, 0]);
+      names.add(k); n[0]++; if (p.type) n[p.type === "입원" ? 1 : 2]++;
+    }
     for (const r of d.end ?? (d.start ? missedOf(d.start, cfg.lunch) : [])) if (r.name.trim())
       list.push({ date: d.date, name: r.name.trim(), type: r.type, times: r.bid ? 2 : 1, part: d.m.part, staff: d.m.name, reason: reasonOf(r), listed: names.has(nameKey(r.name)) });
   }
   return { list, booked };
 }
+/** 환자(이름) → 스케줄에 오른 횟수 [모두, 입원, 외래]. 구분을 안 고른 것은 모두에만 센다. */
+export type Booked = Record<string, [number, number, number]>;
+export type Kind = "" | "입원" | "외래";
+
+/** 주시환자 기준. 하나만 있으면 그것만, 둘 다 있으면 둘 다 넘어야 주시환자다. */
+export type Limit = { count: number | null; rate: number | null };
+export function cleanLimit(v: unknown): Limit | null {
+  // 예전에는 횟수(숫자)만 저장했다.
+  const r = (typeof v === "number" ? { count: v } : v ?? {}) as Record<string, unknown>;
+  const n = (x: unknown, max: number) => { const k = Math.floor(Number(x)); return x !== null && x !== "" && k >= 1 && k <= max ? k : null; };
+  const limit = { count: n(r.count, 999), rate: n(r.rate, 100) };
+  return limit.count === null && limit.rate === null ? null : limit;
+}
+export const limitText = (l: Limit) => [l.count !== null && `${l.count}회 이상`, l.rate !== null && `${l.rate}% 이상`].filter(Boolean).join(", 부도율 ").replace(/^(?=\d+%)/, "부도율 ");
+const over = (l: Limit, count: number, rate: number) => (l.count === null || count >= l.count) && (l.rate === null || rate >= l.rate);
 
 export type NoShowRow = {
-  key: string; name: string; count: number; /** 스케줄에 오른 횟수. 엑셀로만 넣은 환자는 0 */ booked: number; rate: number | null;
-  parts: string[]; staff: string[]; reasons: [string, number][]; watch: boolean; mode: Watch; phone: string; last: string; items: NoShow[];
+  key: string; name: string; count: number; /** 스케줄에 오른 횟수. 엑셀로만 넣은 환자는 부도횟수와 같다 */ booked: number; rate: number;
+  /** 부도횟수의 입원·외래 나눔 */ kinds: [string, number][]; parts: string[]; staff: string[]; reasons: [string, number][]; watch: boolean; mode: Watch; phone: string; last: string; items: NoShow[];
 };
 const uniq = (l: string[]) => [...new Set(l.filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
+const tally = (items: NoShow[], of: (x: NoShow) => string) => { const m = new Map<string, number>(); for (const x of items) m.set(of(x), (m.get(of(x)) ?? 0) + x.times); return [...m].sort((a, b) => b[1] - a[1]); };
+export const kindsText = (r: NoShowRow) => r.kinds.map(([k, n]) => (r.kinds.length > 1 ? `${k} ${n}` : k)).join(", ");
 
-/** 환자마다 한 줄로 모은다. 이름이 같으면 같은 환자로 본다. */
-export function byPatient(list: NoShow[], booked: Record<string, number>, saved: NoShowPatient[], limit: number): NoShowRow[] {
-  const info = new Map(saved.map(p => [nameKey(p.name), p])), groups = new Map<string, NoShow[]>();
+/** 환자마다 한 줄로 모은다. 이름이 같으면 같은 환자로 본다. only 를 주면 입원이나 외래만 센다(주시 여부는 늘 모두로 정한다). */
+export function byPatient(list: NoShow[], booked: Booked, saved: NoShowPatient[], limit: Limit, only: Kind = ""): NoShowRow[] {
+  const info = new Map(saved.map(p => [nameKey(p.name), p])), groups = new Map<string, NoShow[]>(), at = only === "입원" ? 1 : only === "외래" ? 2 : 0;
   for (const x of list) { const k = nameKey(x.name), g = groups.get(k); if (g) g.push(x); else groups.set(k, [x]); }
-  return [...groups].map(([key, items]) => {
-    const p = info.get(key), count = items.reduce((n, x) => n + x.times, 0), mode = p?.watch ?? "", reasons = new Map<string, number>();
+  const sum = (items: NoShow[], base: number) => {
+    // 스케줄에 없던 부도(엑셀 기록 등)도 예약은 있었던 것으로 본다. BID 로 한 칸에 두 번이어도 100%를 넘지 않는다.
+    const count = items.reduce((n, x) => n + x.times, 0), all = base + items.reduce((n, x) => n + (x.listed ? 0 : x.times), 0);
+    return { count, booked: all, rate: all ? Math.min(100, (count / all) * 100) : 100 };
+  };
+  return [...groups].flatMap(([key, every]) => {
+    const items = only ? every.filter(x => x.type === only) : every;
+    if (!items.length) return [];
+    const p = info.get(key), mode = p?.watch ?? "", whole = sum(every, booked[key]?.[0] ?? 0);
     items.sort((a, b) => b.date.localeCompare(a.date));
-    for (const x of items) reasons.set(x.reason || "사유 없음", (reasons.get(x.reason || "사유 없음") ?? 0) + x.times);
-    // 스케줄에 없던 부도(엑셀 기록 등)도 예약은 있었던 것으로 본다. 그래야 부도율이 100%를 넘지 않는다.
-    const all = (booked[key] ?? 0) + items.reduce((n, x) => n + (x.listed ? 0 : x.times), 0);
-    return {
-      key, name: items[0].name, count, booked: all, rate: all ? Math.min(100, (count / all) * 100) : null, parts: uniq(items.map(x => x.part)), staff: uniq(items.map(x => x.staff)),
-      reasons: [...reasons].sort((a, b) => b[1] - a[1]), watch: mode === "on" || (mode === "" && count >= limit), mode, phone: p?.phone ?? "", last: items[0].date, items,
-    };
+    return [{
+      key, name: items[0].name, ...(only ? sum(items, booked[key]?.[at] ?? 0) : whole), kinds: tally(items, x => x.type || "구분 없음"), parts: uniq(items.map(x => x.part)), staff: uniq(items.map(x => x.staff)),
+      reasons: tally(items, x => x.reason || "사유 없음"), watch: mode === "on" || (mode === "" && over(limit, whole.count, whole.rate)), mode, phone: p?.phone ?? "", last: items[0].date, items,
+    }];
   });
 }
 
@@ -81,4 +105,14 @@ export const cleanAuto = (v: unknown): SmsAuto => {
 };
 /** 밤에는 자동으로 보내지 않는다. */
 export const AUTO_HOURS = { from: "08:00", to: "20:00" } as const;
-export type SmsLog = { id: number; name: string; phone: string; text: string; kind: "manual" | "auto"; status: "sending" | "ok" | "fail"; error: string; sent_by: string; sent_at: string };
+export type SmsLog = { id: number; name: string; phone: string; text: string; kind: "manual" | "auto" | "kakao"; status: "sending" | "ok" | "fail"; error: string; sent_by: string; sent_at: string };
+
+/**
+ * 알림톡(카카오톡). 카카오가 심사한 템플릿으로만 나가므로, 솔라피에 등록한 템플릿 내용을 그대로 적어 두고 #{이름}, #{횟수} 만 바꿔 보낸다.
+ */
+export type Kakao = { pfId: string; templateId: string; text: string };
+export const KAKAO_DEFAULT = "[물리치료 예약 안내]\n#{이름}님, 예약하신 물리치료에 오지 못하신 날이 있어 안내드립니다.\n일정을 바꾸셔야 하면 치료 전에 물리치료팀으로 연락 부탁드립니다.";
+const KAKAO_VARS = ["#{이름}", "#{횟수}"];
+export const kakaoUnknown = (t: string) => [...new Set(t.match(/#\{[^}]*\}/g) ?? [])].filter(v => !KAKAO_VARS.includes(v));
+export const kakaoVars = (t: string, name: string, count: number): Record<string, string> => Object.fromEntries(([["#{이름}", name], ["#{횟수}", String(count)]] as const).filter(([k]) => t.includes(k)));
+export const fillKakao = (t: string, name: string, count: number) => t.replaceAll("#{이름}", name).replaceAll("#{횟수}", String(count));

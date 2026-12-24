@@ -66,7 +66,7 @@ const PICK = {
 export function PickRow({ label, color, children }: { label: string; color: keyof typeof PICK; children: ReactNode }) {
   const [bg, line, ink] = PICK[color];
   return (
-    <div className="flex items-center gap-2 rounded-md border px-2 py-1" style={{ background: bg, borderColor: line }}>
+    <div data-pick className="flex items-center gap-2 rounded-md border px-2 py-1" style={{ background: bg, borderColor: line }}>
       <span className="shrink-0 border-r pr-2 text-[13px] font-semibold" style={{ color: ink, borderColor: line }}>{label}</span>
       {children}
     </div>
@@ -116,7 +116,7 @@ export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, mi
   return (
     <div className="grid gap-1.5">
       {shown.map((r, i) => (
-        <div key={i} className="relative grid gap-1 rounded-md border border-[#E3EAEE] bg-[#FAFCFD] px-2 py-1.5 [&>div:first-child]:pr-11">
+        <div key={i} data-row={i} className="relative grid gap-1 rounded-md border border-[#E3EAEE] bg-[#FAFCFD] px-2 py-1.5 [&>div:first-child]:pr-11">
           {render(r, p => onChange(shown.map((x, j) => (j === i ? { ...x, ...p } : x))), i)}
           <button type="button" onClick={() => onChange(shown.filter((_, j) => j !== i))} aria-label={`${i + 1}번째 줄 삭제`}
             className="absolute right-1 top-1 rounded px-2 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]">삭제</button>
