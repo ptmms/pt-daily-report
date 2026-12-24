@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
 import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type Views, type JournalItem, type JournalRepeat, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import GoogleSetting from "../../components/GoogleSetting";
 import MonthGoals from "../../components/MonthGoals";
 import { REPEAT_LABEL } from "../Journal";
 import { api } from "../../lib/api";
@@ -62,6 +63,10 @@ export default function Settings() {
       setCfg(c => c && { ...c, boardHidden: r.config.boardHidden }); setSessionConfig(r.config); setHideMsg({ ok });
     } catch (e) { setHideMsg({ error: (e as Error).message }); }
   };
+
+  // 다른 화면에서 「설정」의 한 부분으로 바로 온 경우(#google) 그 자리로 옮긴다.
+  const ready = !!cfg;
+  useEffect(() => { if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [ready]);
 
   if (!cfg) return <main className="p-8 text-[#5B7180]">불러오는 중…</main>;
   const w = cfg.weights;
@@ -215,6 +220,12 @@ export default function Settings() {
         <div className="mt-4">
           <MonthGoals month={goalMonth} onMonth={setGoalMonth} canEdit />
         </div>
+      </section>
+
+      <section id="google" className={`${card} scroll-mt-20`}>
+        <h2 className="text-[19px] font-semibold">구글 캘린더 자동 연동</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">구글 클라이언트 ID를 한 번 넣으면, 팀장일지와 월별 중점사항을 구글 캘린더에 저절로 저장할 수 있어요. 이 프로그램이 만든 달력만 다루고 다른 개인 일정은 보지 않아요.</p>
+        <GoogleSetting />
       </section>
 
       <section className={card}>

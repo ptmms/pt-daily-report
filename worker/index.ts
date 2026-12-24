@@ -297,6 +297,40 @@ app.put("/journal/:id/done", async c => {
   return c.json({ ok: true });
 });
 
+// --- 구글 캘린더 자동 연동 (팀장만) -----------------------------------------------------------------
+// 구글과는 팀장 브라우저가 직접 주고받는다. 여기에는 클라이언트 ID(비밀값 아님)와 만든 달력 번호만 둔다.
+async function readGoogle(db: D1Database): Promise<{ clientId: string; calendarId: string }> {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'google'").first<{ value: string }>();
+  try { const v = r ? JSON.parse(r.value) : {}; return { clientId: clean(v.clientId, 200), calendarId: clean(v.calendarId, 300) }; } catch { return { clientId: "", calendarId: "" }; }
+}
+const writeGoogle = (db: D1Database, v: { clientId: string; calendarId: string }) =>
+  db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('google', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(JSON.stringify(v), now()).run();
+app.get("/journal/google/setting", leaderOnly, async c => c.json({ clientId: (await readGoogle(c.env.DB)).clientId }));
+app.put("/journal/google/setting", leaderOnly, async c => {
+  const clientId = clean((await body(c)).clientId, 200), old = await readGoogle(c.env.DB);
+  if (clientId && !/^[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(clientId)) return bad(c, "클라이언트 ID는 .apps.googleusercontent.com 으로 끝나요. 다시 확인해 주세요");
+  // 다른 ID 로 바꾸면 예전 달력에는 손댈 수 없으므로 새로 만들게 한다.
+  await writeGoogle(c.env.DB, { clientId, calendarId: clientId === old.clientId ? old.calendarId : "" });
+  return c.json({ clientId });
+});
+app.put("/journal/google/calendar", leaderOnly, async c => {
+  const calendarId = clean((await body(c)).calendarId, 300);
+  if (!calendarId) return bad(c, "달력 번호가 없어요");
+  await writeGoogle(c.env.DB, { ...(await readGoogle(c.env.DB)), calendarId });
+  return c.json({ ok: true });
+});
+// 구글에 맞출 전체 일지와 중점사항. 실행 표시는 한 번짜리 일지와 그 달의 중점사항에만 붙인다.
+app.get("/journal/google", leaderOnly, async c => {
+  const db = c.env.DB;
+  const [g, e, m] = await Promise.all([
+    readGoogle(db),
+    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, d.day FROM journal j
+      LEFT JOIN journal_done d ON d.entry_id = j.id AND d.day = j.work_date ORDER BY j.id`).all<Record<string, unknown>>(),
+    db.prepare("SELECT g.id, g.month, g.text, g.yearly, s.state FROM goals g LEFT JOIN goal_state s ON s.goal_id = g.id AND s.period = g.month ORDER BY g.id").all(),
+  ]);
+  return c.json({ ...g, entries: e.results.map(({ day, ...x }) => ({ ...x, checked: day ? [day] : [] })), goals: m.results });
+});
+
 // --- 월별 중점사항 ---------------------------------------------------------------------------
 const ymOk = (v: unknown): v is string => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 // 이 달에 보이는 중점사항: 그 달에 적은 것, 그리고 해마다 반복하는 것(같은 달이 돌아온 해).

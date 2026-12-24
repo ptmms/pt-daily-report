@@ -1,5 +1,6 @@
 import { Fragment, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Calendar from "../components/Calendar";
+import GoogleSync from "../components/GoogleSync";
 import MonthGoals from "../components/MonthGoals";
 import { inputCls } from "../components/fields";
 import { type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, journalOn, rangeDates, shiftJournal } from "../domain";
@@ -42,12 +43,13 @@ export default function Journal() {
   const [exportMsg, setExportMsg] = useState("");
   // 마지막으로 읽은 변경 표식. 다른 곳에서 바뀌었는지 알 때 쓴다.
   const stampRef = useRef<string | null>(null);
+  const [stamp, setStamp] = useState("");
 
   const load = useCallback(async () => {
     const r = await api<{ entries: JournalEntry[] }>(`/api/journal?from=${span!.start}&to=${span!.end}`);
     return r.entries;
   }, [span]);
-  const syncStamp = useCallback(() => api<{ stamp: string }>("/api/journal/stamp").then(r => { stampRef.current = r.stamp; }).catch(() => { /* 다음 번에 다시 */ }), []);
+  const syncStamp = useCallback(() => api<{ stamp: string }>("/api/journal/stamp").then(r => { stampRef.current = r.stamp; setStamp(r.stamp); }).catch(() => { /* 다음 번에 다시 */ }), []);
   useEffect(() => {
     if (!allowed || !span) return;
     let live = true;
@@ -65,7 +67,7 @@ export default function Journal() {
         const r = await api<{ stamp: string }>("/api/journal/stamp");
         if (!live) return;
         const changed = stampRef.current !== null && r.stamp !== stampRef.current;
-        stampRef.current = r.stamp;
+        stampRef.current = r.stamp; setStamp(r.stamp);
         if (!changed) return;
         const e = await load();
         if (!live) return;
@@ -325,7 +327,8 @@ export default function Journal() {
 
       <section aria-label="구글 캘린더 연동" className="mt-4 grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
         <h2 className="text-[18px] font-bold tracking-[-0.01em]">구글 캘린더 연동</h2>
-        <div>
+        {leader && <GoogleSync stamp={stamp} items={items} />}
+        <div className={leader ? "border-t border-[#E3EAEE] pt-2.5" : ""}>
           <p className="text-[14px] font-semibold">{title} 일지 바로 넣기</p>
           <p className="text-[14px] text-[#4C6373]">누르면 내용이 채워진 구글 캘린더 화면이 열려요. 거기서 「저장」만 누르면 돼요.</p>
           {shown.length ? <ul className="mt-1.5 flex flex-wrap gap-1.5">
@@ -343,7 +346,7 @@ export default function Journal() {
           <a href="https://calendar.google.com/" target="_blank" rel="noopener noreferrer" className={btn}>구글 캘린더 열기</a>
           {exportMsg && <span role="status" className="text-[14px] text-[#0B6B4F]">{exportMsg}</span>}
         </div>
-        <p className="text-[13px] text-[#7C93A2]">이 방법은 파일을 가져가는 방식이라, 고친 내용은 다시 내려받아 넣어야 해요. 구글 계정과 바로 맞추는 자동 연동은 구글 API 연결 설정이 따로 필요해요.</p>
+        <p className="text-[13px] text-[#7C93A2]">이 방법은 파일을 가져가는 방식이라, 고친 내용은 다시 내려받아 넣어야 해요. 자동 연동을 쓰면 하지 않아도 돼요.</p>
       </section>
     </main>
   );
