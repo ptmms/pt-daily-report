@@ -59,6 +59,13 @@ export function useRange(from: string, to: string, poll = 0) {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [load, poll, from, to]);
 
+  // 팀장에게 새 소식이 오면(components/LeaderNews) 기다리지 않고 바로 다시 읽는다.
+  useEffect(() => {
+    const now = () => load(true);
+    window.addEventListener("pt:news", now);
+    return () => window.removeEventListener("pt:news", now);
+  }, [load]);
+
   // 보고 마감 시각(DUE)이 지나면 바뀐 보고가 없어도 점수를 다시 계산한다.
   useEffect(() => {
     let last = JSON.stringify(dueNow());

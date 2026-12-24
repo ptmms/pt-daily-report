@@ -242,8 +242,8 @@ app.get("/journal/stamp", async c => {
     db.prepare("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') t FROM journal"),
     db.prepare("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') t FROM goals"),
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(sort), 0) t FROM journal_order"),
-    db.prepare("SELECT COUNT(*) n, 0 t FROM journal_done"),
-    db.prepare("SELECT COUNT(*) n, 0 t FROM goal_state"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(entry_id * CAST(julianday(day) AS INTEGER)), 0) t FROM journal_done"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(goal_id * CAST(julianday(period || '-01') AS INTEGER) * (CASE state WHEN 'done' THEN 1 ELSE 2 END)), 0) t FROM goal_state"),
   ]);
   return c.json({ stamp: r.map(x => { const v = (x.results[0] ?? {}) as { n?: number; t?: number | string }; return `${v.n ?? 0}:${v.t ?? ""}`; }).join("|") });
 });
@@ -454,6 +454,24 @@ app.get("/admin/version", async c => {
   return c.json({ version: await rangeVersion(c.env.DB, from, to) });
 });
 
+// 팀장에게 알릴 새 소식: after 뒤에 팀원이 직접 낸 보고, 지시사항 회신, 팀원이 넣은 휴가.
+app.get("/admin/news", leaderOnly, async c => {
+  const at = now(), q = c.req.query("after") ?? "", me = c.get("me"), db = c.env.DB;
+  // 처음이거나 값이 이상하면 지금부터 센다. 오래 비웠어도 7일 앞까지만 본다.
+  if (Number.isNaN(Date.parse(q))) return c.json({ at, items: [] });
+  const after = [new Date(q).toISOString(), new Date(Date.now() - 7 * 86400e3).toISOString()].sort()[1];
+  const [r, i, l] = await db.batch([
+    db.prepare(`SELECT r.kind, r.work_date date, r.updated_at at, r.submitted_at <> r.updated_at edited, m.id member_id, m.name FROM reports r JOIN members m ON m.id = r.member_id
+      WHERE r.updated_at > ? AND r.updated_at <= ? AND r.edited_by = '' AND r.member_id <> ? ORDER BY r.updated_at DESC LIMIT 50`).bind(after, at, me.id),
+    db.prepare(`SELECT 'reply' kind, i.id, i.work_date date, i.reply_at at, 0 edited, m.id member_id, m.name FROM instructions i JOIN members m ON m.id = i.member_id
+      WHERE i.reply_at > ? AND i.reply_at <= ? AND i.reply <> '' AND i.member_id <> ? ORDER BY i.reply_at DESC LIMIT 50`).bind(after, at, me.id),
+    db.prepare(`SELECT 'leave' kind, l.id, l.start_date date, l.updated_at at, 0 edited, m.id member_id, m.name FROM leaves l JOIN members m ON m.id = l.member_id
+      WHERE l.updated_at > ? AND l.updated_at <= ? AND l.edited_by <> ? ORDER BY l.updated_at DESC LIMIT 50`).bind(after, at, me.name),
+  ]);
+  const items = [...r.results, ...i.results, ...l.results] as { at: string }[];
+  return c.json({ at, items: items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50) });
+});
+
 // --- 팀장 지시사항 ---
 app.post("/admin/instructions", async c => {
   const b = await body(c);
@@ -534,6 +552,14 @@ app.put("/admin/viewers", leaderOnly, async c => {
 // --- 팀장 전용 설정 ---------------------------------------------------------------------------
 app.put("/admin/config", leaderOnly, async c => {
   const cfg = mergeConfig((await body(c)).config as never);
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(cfg), now()).run();
+  return c.json({ config: cfg });
+});
+
+// 「관리자 보여주지 않기」는 누르는 즉시 저장한다. 다른 설정은 건드리지 않는다.
+app.put("/admin/board-hidden", leaderOnly, async c => {
+  const cfg = mergeConfig({ ...(await readConfig(c.env.DB)), boardHidden: (await body(c)).ids as number[] });
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
+import LeaderNews from "./components/LeaderNews";
 import { content } from "./content";
 import { MENU_LABEL, type Menu, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
@@ -79,6 +80,7 @@ function Shell() {
         </div>
       </header>
       <Outlet />
+      {leader && <LeaderNews key={me.id} memberId={me.id} />}
     </div>
   );
 }

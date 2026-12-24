@@ -7,8 +7,9 @@ import { readWranglerConfig } from "./wrangler-config.mjs";
 const cfg = readWranglerConfig();
 const db = cfg.d1_databases?.[0]?.database_name;
 if (!db) process.exit(0);
+// 윈도우에서는 npx 를 바로 실행할 수 없어 표가 만들어지지 않는다. wrangler 를 node 로 직접 부른다.
 for (const file of ["schema.sql", "seed.sql"]) {
   if (!existsSync(file)) continue;
-  const r = spawnSync("npx", ["wrangler", "d1", "execute", db, "--local", `--file=${file}`], { stdio: "inherit" });
+  const r = spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "d1", "execute", db, "--local", `--file=${file}`], { stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }

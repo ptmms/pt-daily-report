@@ -53,6 +53,16 @@ export default function Settings() {
     setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false);
   }, "설정을 저장했어요");
 
+  // 현황판에서 관리자 가리기: 누르면 바로 저장하고, 아직 저장하지 않은 다른 설정은 그대로 둔다.
+  const [hideMsg, setHideMsg] = useState<{ ok?: string; error?: string; busy?: boolean }>({});
+  const saveHidden = async (ids: number[], ok: string) => {
+    setHideMsg({ busy: true });
+    try {
+      const r = await api<{ config: Config }>("/api/admin/board-hidden", { method: "PUT", json: { ids } });
+      setCfg(c => c && { ...c, boardHidden: r.config.boardHidden }); setSessionConfig(r.config); setHideMsg({ ok });
+    } catch (e) { setHideMsg({ error: (e as Error).message }); }
+  };
+
   if (!cfg) return <main className="p-8 text-[#5B7180]">불러오는 중…</main>;
   const w = cfg.weights;
   const setW = (k: keyof Weights, v: number) => patchCfg({ ...cfg, weights: { ...w, [k]: v } });
@@ -169,7 +179,7 @@ export default function Settings() {
 
       <section className={card}>
         <h2 className="text-[19px] font-semibold">현황판에서 보이기</h2>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 체크를 바꾼 뒤에는 아래 「설정 저장」을 눌러 주세요. 「관리자 보여주지 않기」는 누르면 바로 저장돼요.</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {members.filter(m => m.active).map(m => {
             const on = !cfg.boardHidden.includes(m.id);
@@ -185,16 +195,17 @@ export default function Settings() {
         <div className="mt-3 flex flex-wrap gap-2 text-[14px]">
           <button type="button" className={btn} onClick={() => patchCfg({ ...cfg, boardHidden: [] })}>모두 보이기</button>
           {(() => {
-            // 파트가 「관리」인 사람(관리자) 전부를 한 번에 가리거나 다시 보인다.
-            const adminIds = members.filter(m => m.active && m.part === "관리").map(m => m.id);
+            // 파트가 「관리」이거나 팀장인 사람(관리자) 전부를 한 번에 가리거나 다시 보인다.
+            const adminIds = members.filter(m => m.active && (m.part === "관리" || m.role === "leader")).map(m => m.id);
             const hidden = adminIds.length > 0 && adminIds.every(id => cfg.boardHidden.includes(id));
             return (
-              <button type="button" disabled={!adminIds.length} aria-pressed={hidden} className={`${btn} disabled:opacity-50 ${hidden ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
-                onClick={() => patchCfg({ ...cfg, boardHidden: hidden ? cfg.boardHidden.filter(x => !adminIds.includes(x)) : [...new Set([...cfg.boardHidden, ...adminIds])] })}>
+              <button type="button" disabled={!adminIds.length || hideMsg.busy} aria-pressed={hidden} className={`${btn} disabled:opacity-50 ${hidden ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
+                onClick={() => saveHidden(hidden ? cfg.boardHidden.filter(x => !adminIds.includes(x)) : [...new Set([...cfg.boardHidden, ...adminIds])], hidden ? "현황판에 관리자를 다시 보여요" : "현황판에서 관리자를 가렸어요")}>
                 {hidden ? "관리자 다시 보이기" : "관리자 보여주지 않기"}
               </button>
             );
           })()}
+          <span role="status" className={`self-center ${hideMsg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{hideMsg.error ?? hideMsg.ok}</span>
         </div>
       </section>
 
