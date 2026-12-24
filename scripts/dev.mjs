@@ -2,6 +2,9 @@
 // dist 가 없으면 wrangler 가 assets.directory 오류로 죽으므로 먼저 만든다. 한쪽이 죽어도 다른 쪽은 유지한다.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { ensureInstalled } from "./install.mjs";
+
+if (!ensureInstalled()) process.exit(1);
 
 mkdirSync("dist", { recursive: true });
 const procs = [];

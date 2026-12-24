@@ -48,5 +48,5 @@
 - 이름이 바뀐 항목(CPT→SP, SE→SP, 아차사고→근접오류)은 저장된 값을 고치지 않고 읽을 때 새 이름으로 맞춘다(mergeConfig, normalizeStart, normalizeEnd).
 - 새로고침 깜빡임을 줄이려고 로그인 정보·명단을 브라우저에 캐시하고, 연결이 끊기면 다시 시도한다.
 - 칸 안내 글자(placeholder)는 모두 같은 연한 색(#A3B3BD, styles.css)이다.
-- 로컬 실행은 「업무보고 실행.bat」. 처음이거나 package-lock.json 이 바뀌면 설치부터 하고, 켤 때마다 db-init 이 schema.sql 로 빠진 표를 더한다. 윈도우에서는 npx 를 바로 부를 수 없어 wrangler 를 node 로 직접 부른다.
+- 로컬 실행은 「업무보고 실행.bat」. 처음이거나 package-lock.json 이 바뀌면 설치부터 하고(scripts/install.mjs, dev.mjs 도 먼저 부른다), 켤 때마다 db-init 이 schema.sql 로 빠진 표를 더한다. 윈도우에서는 npx 를 바로 부를 수 없어 wrangler 를 node 로 직접 부른다.
 - 코드는 GitHub 공개 저장소 ptmms/pt-daily-report (main)에 올려 둔다. 로컬 데이터(.wrangler)·비밀값은 올리지 않는다.
