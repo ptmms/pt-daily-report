@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type HalfLeave, type Leave, type Member, type StartReport, dueNow, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, withHalf } from "../domain";
+import { type Config, type DayInput, type EndReport, type HalfLeave, type Leave, type Member, type StartReport, dueNow, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -77,12 +77,14 @@ export function useRange(from: string, to: string, poll = 0) {
   return { data, error, reload, busy, stale: shownKey !== key };
 }
 
-/** (날짜, 사람) 별 하루 입력. */
-export function dayIndex(d: RangeData) {
+/** (날짜, 사람) 별 하루 입력. future 를 끄면 미리 낸 앞날의 보고는 넣지 않는다(기간 합계와 점수는 그날이 되어야 더한다). */
+export function dayIndex(d: RangeData, future = true) {
+  const today = todayKst();
   const map = new Map<string, DayInput & { startRow?: ReportRow; endRow?: ReportRow }>();
   const key = (date: string, id: number) => `${date}|${id}`;
   const get = (date: string, id: number) => { const k = key(date, id); if (!map.has(k)) map.set(k, {}); return map.get(k)!; };
   for (const r of d.reports) {
+    if (!future && r.work_date > today) continue;
     const x = get(r.work_date, r.member_id);
     if (r.kind === "start") { x.start = normalizeStart(r.data); x.startRow = r; } else { x.end = r.data as EndReport; x.endRow = r; }
     if (isLate(r)) x.late = { ...x.late, [r.kind]: true };

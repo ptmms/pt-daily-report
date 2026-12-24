@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Calendar from "../components/Calendar";
+import LeaveUsage from "../components/LeaveUsage";
 import { inputCls } from "../components/fields";
 import { type DateRange, HALF_COLOR, HALF_LABEL, type Half, type HalfLeave, type Leave, type Member, type TeamEvent, WEEKDAYS, addDays, datesBetween, inRanges, personColors, shiftRange } from "../domain";
+import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -53,14 +55,18 @@ export default function LeavePage() {
   // 이름 색은 명단 순서로 정하므로 누구나 명단을 읽는다.
   useEffect(() => { api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(() => {}); }, []);
   const colors = useMemo(() => personColors(members), [members]);
+  const leads = useMemo(() => new Set(members.filter(m => m.role === "leader").map(m => m.id)), [members]);
   const colorOf = (l: Row) => (l.type === "event" ? "#5B3FA0" : colors.get(l.member_id) ?? "#475569");
 
   // 날짜마다 보일 일정. 달력 칸마다 전체를 훑지 않게 한 번만 나눠 둔다.
   const byDay = useMemo(() => {
     const out = new Map<string, Row[]>();
     for (const l of rows ?? []) if (!onlyMine || (l.type !== "event" && l.member_id === me?.id)) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
+    // 칸 안의 순서: 행사, 팀장, 먼저 넣은 휴가(번호 순), 반차. 고친 휴가도 처음 넣은 번호를 이어받는다.
+    const rank = (l: Row) => (l.type === "event" ? 0 : leads.has(l.member_id) ? 1 : l.type === "leave" ? 2 : 3);
+    for (const x of out.values()) x.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
     return out;
-  }, [rows, onlyMine, me?.id]);
+  }, [rows, onlyMine, me?.id, leads]);
 
   if (!me) return null;
 
@@ -109,12 +115,16 @@ export default function LeavePage() {
   list.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.key - b.key);
   if (past) list.reverse();
 
+  // 관리자는 모두의 소진율을, 팀원은 자기 것만 본다.
+  const people = admin ? [...members].sort((a, b) => Number(b.role === "leader") - Number(a.role === "leader")) : [me];
+
   return (
     <main className="mx-auto grid max-w-7xl gap-2.5 px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">휴가</h1>
         <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(v => !v)} title={onlyMine ? "모두의 휴가와 행사를 다시 보여요" : "내 휴가와 반차만 보여요"}
           className={`rounded-md border px-3 py-1 text-[14px] font-semibold ${onlyMine ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyMine ? "모두 보기" : "내 휴가만 보기"}</button>
+        {rows && <LeaveUsage rows={rows} people={people} today={today} colorOf={id => colors.get(id) ?? "#475569"} />}
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </div>
 
@@ -154,12 +164,15 @@ export default function LeavePage() {
         {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className={`${btn} py-2`}>취소</button>}
       </form>
 
-      <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange}
+      <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange} holiday={holidayOf}
         onMove={move} preview={(key, from, to) => { const l = rows?.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
         extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span></>}>
-        {d => (
-          <div className="flex flex-wrap gap-1">
-            {(byDay.get(d) ?? []).map(l => {
+        {d => {
+          const all = byDay.get(d) ?? [], at = all.findIndex(l => l.type === "half" && !leads.has(l.member_id));
+          // 반차는 칸의 아래쪽에 모은다.
+          const parts = at < 0 ? [all] : [all.slice(0, at), all.slice(at)];
+          return <div className="flex min-h-full flex-col justify-between gap-1">{parts.map((list, p) => <div key={p} className="flex flex-wrap gap-1">
+            {list.map(l => {
               const own = l.member_id === me.id, can = admin || own, event = l.type === "event", on = picked(l) && inRanges(form.ranges, d);
               const cls = `inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[14px] leading-tight ${event ? "w-full border-[#B7A6DE] bg-[#EFE9FB] text-[#46307A]" : own ? "!border-2 border-[#F08C2E] !px-[5px] !py-px font-bold" : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
               // 이름마다 통계와 같은 색. 옅은 바탕에서도 읽히게 글자만 조금 짙게 한다.
@@ -171,12 +184,12 @@ export default function LeavePage() {
                 ? <button key={l.key} type="button" data-entry={l.key} title={`${what}\n누르면 고치기${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} style={style} className={`${cls} hover:brightness-95`}>{inside}</button>
                 : <span key={l.key} title={what} style={style} className={cls}>{inside}</span>;
             })}
-          </div>
-        )}
+          </div>)}</div>;
+        }}
       </Calendar>
       <div>
         <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
-        <p className="mt-1 text-[15px] text-[#5B7180]">오전반차인 날은 시작 전 보고를, 오후반차인 날은 마감 보고를 못 내도 평가 점수에 반영하지 않아요. 반차는 그날 시작 전 보고의 「오전반휴·오후반휴」에 자동으로 켜져요.</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">오전반차인 날은 시작 전 보고를, 오후반차인 날은 마감 보고를 못 내도 평가 점수에 반영하지 않아요. 반차는 그날 시작 전 보고의 「오전반휴·오후반휴」에 자동으로 켜지고, 휴가는 둘 다 켜져요. 소진율에서 반차는 0.5일이고 주말과 공휴일은 세지 않아요.</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">여러 날 휴가는 이름을 한 번 누르면 전체, 한 번 더 누르면 누른 날만 골라져요. 행사는 누구나 넣을 수 있고, 넣은 사람과 관리자가 고칠 수 있어요.</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 위 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
       </div>

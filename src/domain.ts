@@ -73,7 +73,16 @@ export type Config = {
   boardHidden: number[];
   /** 현황판에서 뺀 사람을 전체스케줄에서도 뺀다 */
   boardOnSchedule: boolean;
+  /** 팀원 id → 마감 보고에서 빈 줄 하나를 미리 열어 둘 항목. 정한 적이 없으면 openRowsOf 의 기본값. */
+  openRows: Record<string, OpenRow[]>;
 };
+
+/** 마감 보고에서 환자를 한 줄씩 적는 항목(보고 화면 순서). 토요외래는 열어 두기로 해도 토요일에만 열린다. */
+export const OPEN_ROWS = ["missed", "lunch", "saturday", "extra", "consult", "feedback", "incident"] as const;
+export type OpenRow = (typeof OPEN_ROWS)[number];
+export const OPEN_ROW_LABEL: Record<OpenRow, string> = { missed: "미실시 환자", lunch: "점심시간 치료", saturday: "토요외래", extra: "추가처방", consult: "환자상담", feedback: "칭찬/불만", incident: "환자사건" };
+export const openRowsOf = (cfg: Config, m: { id: number; part: string }): OpenRow[] =>
+  cfg.openRows[m.id] ?? OPEN_ROWS.filter(k => k === "missed" || k === "saturday" || (k === "lunch" && m.part === "통증물리실"));
 
 export const OTHER = "기타";
 export const PATIENT_TYPES = ["외래", "입원"] as const;
@@ -137,6 +146,7 @@ export const DEFAULT_CONFIG: Config = {
   hidden: [],
   boardHidden: [],
   boardOnSchedule: false,
+  openRows: {},
 };
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
 export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
@@ -190,11 +200,13 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
     boardHidden: Array.isArray(c.boardHidden) ? c.boardHidden.map(Number).filter(n => Number.isInteger(n) && n > 0) : [],
     boardOnSchedule: c.boardOnSchedule === true,
+    openRows: c.openRows && typeof c.openRows === "object" ? Object.fromEntries(Object.entries(c.openRows).filter(([id, v]) => /^[1-9]\d*$/.test(id) && Array.isArray(v)).map(([id, v]) => [id, OPEN_ROWS.filter(k => v.includes(k))])) : {},
   };
 }
 
 // --- 보고서 모양 ---------------------------------------------------------------------------
-export type Patient = { name: string; type: PatientType; tx: string[] };
+/** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string };
 /** 추가처방·토요외래 한 줄: 묶음(운동/작업/통증) 안에서 여러 치료항목을 고른다. days 는 외래 추가처방의 일수(0 = 안 적음, 1일로 센다). */
@@ -234,7 +246,7 @@ export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))] }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -278,15 +290,18 @@ export function makeSlots(interval: number, lunch: { from: string; to: string })
   return out;
 }
 
-/** 반휴로 막힌 칸과 닫힌 점심 칸을 뺀, 실제로 센 환자. */
-export function schedulePatients(s: StartReport, lunch: Config["lunch"]) {
-  const out: (Patient & { time: string })[] = [];
-  for (const slot of makeSlots(s.interval, lunch)) {
-    if ((slot.part === "am" && s.halfAm) || (slot.part === "pm" && s.halfPm) || (slot.part === "lunch" && !s.lunchOn)) continue;
-    for (const p of s.slots[slot.time] ?? []) if (p.name.trim()) out.push({ ...p, time: slot.time });
-  }
-  return out;
-}
+/** 반휴로 쉬는 구간인가 */
+export const halfOff = (s: StartReport, part: SlotPart) => (part === "am" && s.halfAm) || (part === "pm" && s.halfPm);
+/** 이 칸에서 실제로 세는 환자. 닫힌 점심은 빼고, 반휴인 구간은 일부러 넣은 환자(inOff)만 센다. */
+export const slotPatients = (s: StartReport, slot: { time: string; part: SlotPart }) =>
+  slot.part === "lunch" && !s.lunchOn ? [] : (s.slots[slot.time] ?? []).filter(p => p.name.trim() && (p.inOff || !halfOff(s, slot.part)));
+export const schedulePatients = (s: StartReport, lunch: Config["lunch"]) =>
+  makeSlots(s.interval, lunch).flatMap(slot => slotPatients(s, slot).map(p => ({ ...p, time: slot.time })));
+/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴와 쉬는 시간에 넣은 표시는 그날 것이라 버린다. */
+export const carryStart = (d: unknown): StartReport => {
+  const s = normalizeStart(d);
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, ...p }) => p)])) };
+};
 
 export const choiceText = (picked: string[] | string, etc: string) =>
   (Array.isArray(picked) ? picked : picked ? [picked] : []).map(x => (x === OTHER ? `기타(${etc.trim()})` : x)).join(", ");
@@ -315,9 +330,9 @@ export function lunchGroup(r: LunchRow, cfg: Config) {
   return g && r.items.every(x => x === OTHER || g.items.includes(x)) ? g.name : "";
 }
 
-/** 보고 항목 1~12. 현황판의 행, 통계의 항목. */
+/** 보고 항목. 일일 보고 화면의 순서이고, 현황판의 행·통계의 항목·설정의 점수도 이 순서다. */
 export const ITEM_KEYS = [
-  "schedule", "am830", "missed", "extra", "d3", "tetrax", "praise", "complaint", "incident", "saturday", "lunch", "consult", "experience", "attendance",
+  "schedule", "am830", "missed", "d3", "tetrax", "lunch", "saturday", "extra", "consult", "experience", "praise", "complaint", "incident", "attendance",
 ] as const;
 export type ItemKey = (typeof ITEM_KEYS)[number];
 export const ITEM_LABEL: Record<ItemKey, string> = {
@@ -326,8 +341,8 @@ export const ITEM_LABEL: Record<ItemKey, string> = {
   lunch: "점심시간 치료", consult: "환자상담", experience: "환자경험 설명", attendance: "근태확인",
 };
 export const ITEM_NO: Record<ItemKey, string> = {
-  schedule: "1", am830: "2", missed: "3", extra: "4", d3: "5", tetrax: "5", praise: "6", complaint: "6",
-  incident: "7", saturday: "8", lunch: "9", consult: "10", experience: "10", attendance: "11",
+  schedule: "1", am830: "2", missed: "3", d3: "4", tetrax: "4", lunch: "5", saturday: "6", extra: "7",
+  consult: "8", experience: "8", praise: "9", complaint: "9", incident: "10", attendance: "11",
 };
 export const ITEM_UNIT: Record<ItemKey, string> = {
   schedule: "명", am830: "회", missed: "명", extra: "명", d3: "건", tetrax: "건", praise: "건", complaint: "건",
@@ -473,6 +488,11 @@ export const withHalf = (e: Expected, half?: Half): Expected => ({ start: e.star
 export const HALF_COLOR: Record<Half, string> = { am: "#B45309", pm: "#4648A8" };
 /** 휴가 달력에 누구나 넣는 행사. */
 export type TeamEvent = { id: number; member_id: number; start_date: string; end_date: string; text: string; name: string };
+/** 그날 쉬는 시간. 휴가는 오전과 오후 모두, 반차는 그쪽만. 시작 전 보고의 오전반휴·오후반휴가 이대로 켜진다. */
+export const offHalves = (leaves: Leave[], halves: HalfLeave[], memberId: number, date: string) => {
+  const h = halfOf(halves, memberId, date), all = onLeave(leaves, memberId, date);
+  return { am: all || h === "am", pm: all || h === "pm" };
+};
 export const onLeave = (leaves: Leave[], memberId: number, date: string) => leaves.some(l => l.member_id === memberId && l.start_date <= date && date <= l.end_date);
 
 const kstDate = (utc: string) => { const t = Date.parse(`${utc.replace(" ", "T")}Z`); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ""; };
@@ -534,9 +554,9 @@ export function menuOrder(raw: unknown): Menu[] {
 /** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. REPORT_VIEWS 는 같은 자료(/admin/range)를 읽는 메뉴, ADMIN_VIEWS 는 위임 관리자에게 늘 있는 메뉴. */
 export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
 export const ADMIN_VIEWS = [...REPORT_VIEWS, "schedule"] as const satisfies readonly Menu[];
-/** 따로 빼지 않으면 누구나 보는 메뉴. */
-export const BASE_VIEWS = ["report", "leave"] as const satisfies readonly Menu[];
-export const VIEW_MENUS = [...BASE_VIEWS, ...ADMIN_VIEWS, "journal", "settings"] as const satisfies readonly Menu[];
+/** 따로 빼지 않으면 누구나 보는 메뉴. 전체스케줄에서 팀원은 자기 환자만 고친다. */
+export const BASE_VIEWS = ["report", "leave", "schedule"] as const satisfies readonly Menu[];
+export const VIEW_MENUS = [...BASE_VIEWS, ...REPORT_VIEWS, "journal", "settings"] as const satisfies readonly Menu[];
 export type View = (typeof VIEW_MENUS)[number];
 export type Views = Record<string, View[]>;
 /** 이 팀원이 볼 수 있는 메뉴. 정한 적이 없으면 기본 메뉴만 본다. */
@@ -551,12 +571,14 @@ export function cleanViews(raw: unknown): Views {
   return out;
 }
 /**
- * 저장된 보기 권한을 읽는다. 지금은 { v: 2, views }. 예전 것에는 일일 보고·휴가가 없었으므로(모두에게 보였다) 켠 채로 읽는다.
+ * 저장된 보기 권한을 읽는다. 지금은 { v: 3, views }. v 2 에서는 전체스케줄이 기본이 아니었으므로 켠 채로 읽고,
+ * 그 전 것에는 일일 보고·휴가도 없었으므로(모두에게 보였다) 함께 켠다.
  * 더 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다.
  */
 export function storedViews(raw: unknown): Views {
   const r = raw as { v?: unknown; views?: unknown } | null;
-  if (r && !Array.isArray(r) && r.v === 2) return cleanViews(r.views);
+  if (r && !Array.isArray(r) && r.v === 3) return cleanViews(r.views);
+  if (r && !Array.isArray(r) && r.v === 2) return Object.fromEntries(Object.entries(cleanViews(r.views)).map(([id, l]) => [id, VIEW_MENUS.filter(k => k === "schedule" || l.includes(k))]));
   const old = cleanViews(Array.isArray(raw) ? Object.fromEntries(raw.map(id => [String(id), ["admin", "stats", "analysis"]])) : raw);
   return Object.fromEntries(Object.entries(old).map(([id, l]) => [id, VIEW_MENUS.filter(k => l.includes(k) || (BASE_VIEWS as readonly View[]).includes(k))]));
 }
@@ -619,5 +641,14 @@ function rxPrefs(raw: unknown): RxPrefs {
     }),
   };
 }
+
+/** 팀원 id → 한 해 전체 휴가수(0.5일 단위). 0 이나 빈 값은 정하지 않은 것이다. */
+export function cleanTotals(raw: unknown): Record<string, number> {
+  const src: [string, unknown][] = raw && typeof raw === "object" ? Object.entries(raw) : [];
+  return Object.fromEntries(src.slice(0, 200).map(([id, v]) => [id, Math.round(Number(v) * 2) / 2] as const).filter(([id, v]) => /^[1-9]\d*$/.test(id) && v > 0 && v <= 366));
+}
+
+/** 팀장일지 달력이 차지하는 너비(%). 사람마다 저장하고, 0 이면 처음 너비. */
+export const cleanWidth = (v: unknown) => { const n = Math.round(Number(v) * 10) / 10; return n >= 30 && n <= 85 ? n : 0; };
 
 export const isSaturday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay() === 6;

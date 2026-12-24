@@ -1,4 +1,4 @@
-import { type Config, type DayInput, MAIN_TX, OTHER, type RxRow, SEVERE_INCIDENTS, itemTimes, makeSlots, normalizeEnd, normalizeStart, num, rxTimes, won } from "../domain";
+import { type Config, type DayInput, MAIN_TX, OTHER, type RxRow, SEVERE_INCIDENTS, itemTimes, makeSlots, normalizeEnd, normalizeStart, num, rxTimes, slotPatients, won } from "../domain";
 
 /**
  * 「더보기」 통계: 보고 내용에서 계산해 내는 항목.
@@ -12,13 +12,12 @@ export function baseCounts(day: DayInput, cfg: Config): Base {
   if (day.start) {
     const s = normalizeStart(day.start);
     add("startDay");
-    if (s.halfAm) add("half", 0.5);
-    if (s.halfPm) add("half", 0.5);
+    // 휴가인 날은 오전·오후반휴가 함께 켜지지만 반휴로 세지 않는다.
+    if (s.halfAm && !day.leave) add("half", 0.5);
+    if (s.halfPm && !day.leave) add("half", 0.5);
     if (s.lunchOn) add("lunchOn");
     for (const slot of makeSlots(s.interval, cfg.lunch)) {
-      if ((slot.part === "am" && s.halfAm) || (slot.part === "pm" && s.halfPm) || (slot.part === "lunch" && !s.lunchOn)) continue;
-      for (const p of s.slots[slot.time] ?? []) {
-        if (!p.name.trim()) continue;
+      for (const p of slotPatients(s, slot)) {
         add("sch"); add(`sch_${slot.part}`);
         if (p.type === "외래") add("schOut");
         if (p.type === "입원") add("schIn");

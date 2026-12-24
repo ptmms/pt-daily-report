@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients } from "../domain";
+import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients, slotPatients } from "../domain";
 
 import { boxCls } from "./fields";
 
@@ -197,6 +197,9 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
           {slotRows(part)}
         </div>
       </div>
+      {value[flag] && slots.some(s => s.part === part && slotPatients(value, s).length > 0) && (
+        <p className="mt-1.5 rounded-md bg-[#FFF4DC] px-2.5 py-1.5 text-[14px] text-[#7A5200]"><b>반휴 중에 넣은 환자</b> {slots.filter(s => s.part === part).flatMap(s => slotPatients(value, s).map(p => `${s.time} ${p.name}`)).join(", ")} <span className="text-[13px]">(전체스케줄에서 고쳐요)</span></p>
+      )}
       {part === "am" && (
         <div className={`mt-2 overflow-hidden rounded-lg border ${value.lunchOn ? "border-[#D9C98F] bg-white" : "border-dashed border-[#D9C98F] bg-[#FBF8EF]"}`}>
           <div className="flex items-center gap-2 bg-[#F1EEE4] px-2 py-1.5">

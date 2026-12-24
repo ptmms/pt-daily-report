@@ -24,13 +24,13 @@ export function Section({ no, title, count, children, tone }: { no?: string; tit
 export function Stepper({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
   return (
     <div className="inline-flex items-stretch overflow-hidden rounded-md border border-[#C9D6DE] bg-white">
-      <button type="button" aria-label={`${label} 하나 빼기`} onClick={() => onChange(Math.max(0, value - 1))} className="w-9 text-lg text-[#3B5566] hover:bg-[#EEF3F6]">−</button>
+      <button type="button" aria-label={`${label} 하나 빼기`} onClick={() => onChange(Math.max(0, value - 1))} className="w-9 bg-[#E0566B] text-lg font-bold text-white hover:bg-[#C8405A]">−</button>
       <input
         aria-label={label} inputMode="numeric" value={value}
         onChange={e => onChange(Math.max(0, Number(e.target.value.replace(/\D/g, "")) || 0))}
         className="w-12 border-x border-[#C9D6DE] py-1 text-center text-[16px] font-semibold tabular-nums outline-none focus:bg-[#F2F8F9]"
       />
-      <button type="button" aria-label={`${label} 하나 더하기`} onClick={() => onChange(value + 1)} className="w-9 text-lg text-[#3B5566] hover:bg-[#EEF3F6]">+</button>
+      <button type="button" aria-label={`${label} 하나 더하기`} onClick={() => onChange(value + 1)} className="w-9 bg-[#0E8A6B] text-lg font-bold text-white hover:bg-[#0B7359]">+</button>
       <span className="grid place-items-center border-l border-[#C9D6DE] bg-[#F5F8FA] px-2 text-sm text-[#5B7180]">건</span>
     </div>
   );
