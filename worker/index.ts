@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type DateRange, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, todayKst } from "../src/domain";
+import { type DateRange, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, shiftMonth, todayKst } from "../src/domain";
 import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
 type Me = { id: number; name: string; part: string; role: string; must_change: number };
@@ -222,9 +222,30 @@ app.delete("/leaves/:id", async c => {
 app.get("/journal", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const { results } = await c.env.DB.prepare(`SELECT id, work_date, item, item_name, text, repeat, repeat_until FROM journal
-    WHERE work_date BETWEEN ? AND ? OR (repeat <> '' AND work_date <= ? AND (repeat_until IS NULL OR repeat_until >= ?)) ORDER BY work_date, id`).bind(from, to, to, from).all();
-  return c.json({ entries: results });
+  const db = c.env.DB;
+  const [e, d] = await db.batch([
+    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, o.sort FROM journal j
+      LEFT JOIN journal_order o ON o.entry_id = j.id
+      WHERE j.work_date BETWEEN ? AND ? OR (j.repeat <> '' AND j.work_date <= ? AND (j.repeat_until IS NULL OR j.repeat_until >= ?)) ORDER BY j.work_date, j.id`).bind(from, to, to, from),
+    db.prepare("SELECT entry_id, day FROM journal_done WHERE day BETWEEN ? AND ?").bind(from, to),
+  ]);
+  // 실행 체크한 날들을 일지마다 묶는다.
+  const checked = new Map<number, string[]>();
+  for (const r of d.results as { entry_id: number; day: string }[]) checked.set(r.entry_id, [...(checked.get(r.entry_id) ?? []), r.day]);
+  const entries = (e.results as { id: number }[]).map(x => ({ ...x, checked: checked.get(x.id) ?? [] }));
+  return c.json({ entries });
+});
+// 팀장일지가 바뀌었는지 알아보는 짧은 표식. 화면은 이것만 자주 묻고, 달라졌을 때만 다시 읽는다.
+app.get("/journal/stamp", async c => {
+  const db = c.env.DB;
+  const r = await db.batch([
+    db.prepare("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') t FROM journal"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') t FROM goals"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(sort), 0) t FROM journal_order"),
+    db.prepare("SELECT COUNT(*) n, 0 t FROM journal_done"),
+    db.prepare("SELECT COUNT(*) n, 0 t FROM goal_state"),
+  ]);
+  return c.json({ stamp: r.map(x => { const v = (x.results[0] ?? {}) as { n?: number; t?: number | string }; return `${v.n ?? 0}:${v.t ?? ""}`; }).join("|") });
 });
 async function checkJournal(c: Context<Env>) {
   // 새로 적을 때는 여러 날(dates)을 한꺼번에 보낼 수 있다. 날마다 따로 저장해 하나씩 고치고 지울 수 있게 한다.
@@ -250,7 +271,86 @@ app.put("/journal/:id", async c => {
   return r.meta.changes ? c.json({ ok: true }) : bad(c, "이미 지워진 일지예요", 404);
 });
 app.delete("/journal/:id", async c => {
-  await c.env.DB.prepare("DELETE FROM journal WHERE id = ?").bind(Number(c.req.param("id"))).run();
+  const id = Number(c.req.param("id"));
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM journal WHERE id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM journal_order WHERE entry_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM journal_done WHERE entry_id = ?").bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+// 끌어서 정한 일지 순서. ids 의 앞에서부터 1, 2, 3… 으로 저장한다.
+app.post("/journal/sort", async c => {
+  const b = await body(c);
+  const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(Number) : [])].filter(Number.isInteger).slice(0, 1000);
+  if (ids.length) await c.env.DB.batch(ids.map((id, i) => c.env.DB.prepare("INSERT INTO journal_order (entry_id, sort) VALUES (?, ?) ON CONFLICT(entry_id) DO UPDATE SET sort = excluded.sort").bind(id, i + 1)));
+  return c.json({ ok: true });
+});
+
+// 일지를 그날 실행했는지 체크한다. 반복 일지는 날마다 따로 체크한다.
+app.put("/journal/:id/done", async c => {
+  const id = Number(c.req.param("id")), b = await body(c);
+  if (!realDate(b.day)) return bad(c, "날짜를 확인해 주세요");
+  if (b.done) await c.env.DB.prepare("INSERT OR IGNORE INTO journal_done (entry_id, day) VALUES (?, ?)").bind(id, b.day).run();
+  else await c.env.DB.prepare("DELETE FROM journal_done WHERE entry_id = ? AND day = ?").bind(id, b.day).run();
+  return c.json({ ok: true });
+});
+
+// --- 월별 중점사항 ---------------------------------------------------------------------------
+const ymOk = (v: unknown): v is string => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+// 이 달에 보이는 중점사항: 그 달에 적은 것, 그리고 해마다 반복하는 것(같은 달이 돌아온 해).
+app.get("/journal/goals", async c => {
+  const m = c.req.query("month");
+  if (!ymOk(m)) return bad(c, "달을 골라 주세요");
+  const { results } = await c.env.DB.prepare(`SELECT g.id, g.month, g.text, g.yearly, s.state FROM goals g
+    LEFT JOIN goal_state s ON s.goal_id = g.id AND s.period = ?
+    WHERE g.month = ? OR (g.yearly = 1 AND substr(g.month, 6, 2) = ? AND g.month < ?) ORDER BY g.id`).bind(m, m, m.slice(5), m).all();
+  return c.json({ goals: results });
+});
+app.post("/journal/goals", async c => {
+  const b = await body(c), text = clean(b.text, 200);
+  if (!ymOk(b.month)) return bad(c, "달을 골라 주세요");
+  if (!text) return bad(c, "내용을 적어 주세요");
+  await c.env.DB.prepare("INSERT INTO goals (month, text, yearly, updated_at) VALUES (?, ?, ?, ?)").bind(b.month, text, b.yearly ? 1 : 0, now()).run();
+  return c.json({ ok: true }, 201);
+});
+app.put("/journal/goals/:id", async c => {
+  const b = await body(c), text = typeof b.text === "string" ? clean(b.text, 200) : null;
+  if (text === "") return bad(c, "내용을 적어 주세요");
+  const yearly = typeof b.yearly === "boolean" ? (b.yearly ? 1 : 0) : null;
+  if (text === null && yearly === null) return bad(c, "바꿀 내용이 없어요");
+  const r = await c.env.DB.prepare("UPDATE goals SET text = COALESCE(?, text), yearly = COALESCE(?, yearly), updated_at = ? WHERE id = ?")
+    .bind(text, yearly, now(), Number(c.req.param("id"))).run();
+  return r.meta.changes ? c.json({ ok: true }) : bad(c, "이미 지워진 중점사항이에요", 404);
+});
+app.put("/journal/goals/:id/state", async c => {
+  const id = Number(c.req.param("id")), b = await body(c);
+  if (!ymOk(b.period) || (b.state !== "done" && b.state !== "open")) return bad(c, "잘못된 요청이에요");
+  if (b.state === "done") await c.env.DB.prepare("INSERT OR REPLACE INTO goal_state (goal_id, period, state) VALUES (?, ?, 'done')").bind(id, b.period).run();
+  else await c.env.DB.prepare("DELETE FROM goal_state WHERE goal_id = ? AND period = ?").bind(id, b.period).run();
+  return c.json({ ok: true });
+});
+// 실행하지 못한 중점사항을 다음 달로 넘긴다. 매년 반복 항목은 이 달 것만 넘기고, 다음 달에 한 번짜리로 새로 넣는다.
+app.post("/journal/goals/:id/carry", async c => {
+  const id = Number(c.req.param("id")), b = await body(c), db = c.env.DB;
+  const g = await db.prepare("SELECT id, month, text, yearly FROM goals WHERE id = ?").bind(id).first<{ id: number; month: string; text: string; yearly: number }>();
+  if (!g) return bad(c, "이미 지워진 중점사항이에요", 404);
+  if (!ymOk(b.period) || (!g.yearly && b.period !== g.month)) return bad(c, "달을 확인해 주세요");
+  const next = shiftMonth(b.period, 1), t = now();
+  if (g.yearly) await db.batch([
+    db.prepare("INSERT OR REPLACE INTO goal_state (goal_id, period, state) VALUES (?, ?, 'carried')").bind(id, b.period),
+    db.prepare("INSERT INTO goals (month, text, yearly, updated_at) VALUES (?, ?, 0, ?)").bind(next, g.text, t),
+  ]);
+  else await db.prepare("UPDATE goals SET month = ?, updated_at = ? WHERE id = ?").bind(next, t, id).run();
+  return c.json({ ok: true, next });
+});
+app.delete("/journal/goals/:id", async c => {
+  const id = Number(c.req.param("id"));
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM goal_state WHERE goal_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM goals WHERE id = ?").bind(id),
+  ]);
   return c.json({ ok: true });
 });
 

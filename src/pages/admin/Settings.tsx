@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
 import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type Views, type JournalItem, type JournalRepeat, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import MonthGoals from "../../components/MonthGoals";
 import { REPEAT_LABEL } from "../Journal";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -28,6 +29,7 @@ export default function Settings() {
   const [newMember, setNewMember] = useState({ name: "", part: PARTS[0] as string });
   const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
   const [views, setViews] = useState<Views>({});
+  const [goalMonth, setGoalMonth] = useState(today.slice(0, 7));
 
   const load = useCallback(async () => {
     const [r, d] = await Promise.all([
@@ -180,8 +182,27 @@ export default function Settings() {
             );
           })}
         </div>
-        <div className="mt-3 flex gap-2 text-[14px]">
+        <div className="mt-3 flex flex-wrap gap-2 text-[14px]">
           <button type="button" className={btn} onClick={() => patchCfg({ ...cfg, boardHidden: [] })}>모두 보이기</button>
+          {(() => {
+            // 파트가 「관리」인 사람(관리자) 전부를 한 번에 가리거나 다시 보인다.
+            const adminIds = members.filter(m => m.active && m.part === "관리").map(m => m.id);
+            const hidden = adminIds.length > 0 && adminIds.every(id => cfg.boardHidden.includes(id));
+            return (
+              <button type="button" disabled={!adminIds.length} aria-pressed={hidden} className={`${btn} disabled:opacity-50 ${hidden ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
+                onClick={() => patchCfg({ ...cfg, boardHidden: hidden ? cfg.boardHidden.filter(x => !adminIds.includes(x)) : [...new Set([...cfg.boardHidden, ...adminIds])] })}>
+                {hidden ? "관리자 다시 보이기" : "관리자 보여주지 않기"}
+              </button>
+            );
+          })()}
+        </div>
+      </section>
+
+      <section className={card}>
+        <h2 className="text-[19px] font-semibold">월별 중점사항</h2>
+        <p className="mt-1 text-sm text-[#5B7180]">달을 고르고 내용을 적어요. 적은 내용은 팀장일지 맨 위에 그 달에 나와요. 「매년 반복」을 켜면 해마다 같은 달에 다시 나와요.</p>
+        <div className="mt-4">
+          <MonthGoals month={goalMonth} onMonth={setGoalMonth} canEdit />
         </div>
       </section>
 

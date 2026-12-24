@@ -517,7 +517,14 @@ export function shiftJournal(e: JournalEntry, from: string, to: string): { date:
   }
   return { date, until: e.repeat_until && addDays(e.repeat_until, dayGap(e.work_date, date)) };
 }
-export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null };
+export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null; sort?: number | null; checked?: string[] };
+/** 월별 중점사항. state 는 보고 있는 달 기준: done(실행), carried(다음 달로 넘김), 없으면 아직. */
+export type Goal = { id: number; month: string; text: string; yearly: number; state: "done" | "carried" | null };
+/** YYYY-MM 에 n 달을 더한다. */
+export const shiftMonth = (ym: string, n: number) => {
+  const t = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1 + n;
+  return `${String(Math.floor(t / 12)).padStart(4, "0")}-${String((t % 12) + 1).padStart(2, "0")}`;
+};
 /** 이 일지가 그날 보이는가. 매월 31일처럼 없는 날은 그달 마지막 날로 본다. */
 export function journalOn(e: JournalEntry, date: string) {
   if (date === e.work_date) return true;

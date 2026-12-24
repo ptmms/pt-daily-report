@@ -108,3 +108,34 @@ CREATE TABLE IF NOT EXISTS journal (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS journal_day ON journal (work_date);
+
+-- 팀장일지 화면에서 끌어서 정한 순서. 일지 id 마다 한 줄, 작은 값이 먼저 보인다.
+CREATE TABLE IF NOT EXISTS journal_order (
+  entry_id INTEGER PRIMARY KEY,
+  sort INTEGER NOT NULL
+);
+
+-- 일지를 실행했다고 체크한 날. 반복 일지는 날마다 따로 체크한다.
+CREATE TABLE IF NOT EXISTS journal_done (
+  entry_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  PRIMARY KEY (entry_id, day)
+);
+
+-- 월별 중점사항. month 는 YYYY-MM. yearly 가 1이면 해마다 같은 달에 다시 보인다.
+CREATE TABLE IF NOT EXISTS goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  month TEXT NOT NULL,
+  text TEXT NOT NULL,
+  yearly INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS goals_month ON goals (month);
+
+-- 중점사항을 그 달에 실행했는지(done), 다음 달로 넘겼는지(carried). period 는 보고 있는 달(YYYY-MM).
+CREATE TABLE IF NOT EXISTS goal_state (
+  goal_id INTEGER NOT NULL,
+  period TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (goal_id, period)
+);
