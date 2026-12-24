@@ -8,7 +8,7 @@ import {
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
 
 export const DETAIL_HEAD = ["날짜", "이름", "항목", "환자명", "구분", "세부", "내용", "값", "외래/입원", "선택항목", "환자경험"];
-type Cell = string | number;
+export type Cell = string | number;
 const WIDTHS = [12, 8, 12, 10, 10, 16, 30, 8, 10, 24, 10];
 
 const L = {
@@ -52,6 +52,21 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
 const metricHead = (cfg: Config) => [...ITEM_KEYS.map(k => ITEM_LABEL[k]), ...cfg.items.map(i => i.label)];
 const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map(k => m[k] ?? 0), ...cfg.items.map(i => m[`custom:${i.id}`] ?? 0)];
 
+export const newBook = () => XLSX.utils.book_new();
+export const sheet = (rows: Cell[][], widths: number[]) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map(w => ({ wch: w })); return ws; };
+export const addSheet = (wb: XLSX.WorkBook, name: string, rows: Cell[][], widths: number[]) => XLSX.utils.book_append_sheet(wb, sheet(rows, widths), name);
+
+/** 올릴 때 읽는 「상세내역」 시트의 줄. */
+export function detailSheet(d: RangeData, from: string, to: string): Cell[][] {
+  const idx = dayIndex(d), out: Cell[][] = [DETAIL_HEAD], members = reportingMembers(d.members, d.reports);
+  for (const date of datesBetween(from, to)) for (const m of members) {
+    const day = idx.get(date, m.id);
+    if (day.start || day.end || day.attendance != null) out.push(...detailRows(date, m.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, d.config));
+  }
+  return out;
+}
+export const DETAIL_WIDTHS = WIDTHS;
+
 export function buildWorkbook(d: RangeData, from: string, to: string) {
   const cfg = d.config, idx = dayIndex(d), members = reportingMembers(d.members, d.reports);
   const daily: Cell[][] = [["날짜", "파트", "이름", ...metricHead(cfg), "환산 수가(원)", "평가 점수", "비고"]];
@@ -81,7 +96,6 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   summary.push([], ["치료항목", "단가(원)"], ...cfg.fees.map(f => [f.name, f.price]));
 
   const wb = XLSX.utils.book_new();
-  const sheet = (rows: Cell[][], widths: number[]) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map(w => ({ wch: w })); return ws; };
   XLSX.utils.book_append_sheet(wb, sheet(daily, [12, 10, 8, ...daily[0].slice(3).map(() => 12)]), "일일집계");
   XLSX.utils.book_append_sheet(wb, sheet(detail, WIDTHS), "상세내역");
   XLSX.utils.book_append_sheet(wb, sheet(summary, [10, 8, 10, ...summary[0].slice(3).map(() => 12)]), "수가및점수통계");
@@ -235,4 +249,41 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
     if (d.att != null) attendance.push({ date: d.date, memberId: d.memberId, score: d.att });
   }
   return { reports, attendance, problems, days: days.size };
+}
+
+// --- 올리기 전 비교 ---------------------------------------------------------------------------
+/** 글자 하나까지 같은 뜻이면 같은 값이 되게 맞춘다(빈 줄, 칸 순서, 예전 모양). */
+function canon(kind: "start" | "end", data: unknown) {
+  if (kind === "start") {
+    const s = normalizeStart(data);
+    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify([slots.length || s.halfAm || s.halfPm || s.lunchOn ? s.interval : 0, s.halfAm, s.halfPm, s.lunchOn, slots]);
+  }
+  const e = normalizeEnd(data as Partial<EndReport>);
+  const sort = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]);
+  const rows = (l: object[]) => l.map(sort);
+  const custom = sort(e.custom).filter(([, v]) => v !== "" && v !== 0 && !(Array.isArray(v) && !v.length));
+  return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), rows(e.consults), custom]);
+}
+
+export type ImportDiff = Pick<ImportResult, "reports" | "attendance"> & { changes: { date: string; name: string; what: string; isNew: boolean }[]; same: number };
+
+/** 파일 내용 가운데 지금 기록과 달라진 것만 고른다. now 는 파일에 있는 기간의 지금 기록. */
+export function diffImport(r: ImportResult, now: RangeData): ImportDiff {
+  const old = new Map(now.reports.map(x => [`${x.work_date}|${x.member_id}|${x.kind}`, x.data])), att = new Map(now.attendance.map(a => [`${a.work_date}|${a.member_id}`, a.score]));
+  const names = new Map(now.members.map(m => [m.id, m.name])), changes: ImportDiff["changes"] = [];
+  let same = 0;
+  const note = (x: { date: string; memberId: number }, what: string, isNew: boolean) => { changes.push({ date: x.date, name: names.get(x.memberId) ?? "", what, isNew }); return true; };
+  const reports = r.reports.filter(x => {
+    const was = old.get(`${x.date}|${x.memberId}|${x.kind}`);
+    if (was !== undefined && canon(x.kind, was) === canon(x.kind, x.data)) { same++; return false; }
+    return note(x, x.kind === "start" ? "시작 전 보고" : "마감 보고", was === undefined);
+  });
+  const attendance = r.attendance.filter(x => {
+    const was = att.get(`${x.date}|${x.memberId}`);
+    if (was === x.score) { same++; return false; }
+    return note(x, `근태 ${was ?? "없음"} → ${x.score}`, was === undefined);
+  });
+  changes.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  return { reports, attendance, changes, same };
 }

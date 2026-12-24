@@ -10,9 +10,12 @@ const addMonths = (m: string, n: number) => {
 const gap = (a: string, b: string) => Math.abs((Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7)));
 const between = (a: string, b: string): DateRange => (a <= b ? { start: a, end: b } : { start: b, end: a });
 const MORE = 3;
+/** 요일 줄 높이. 달 하나가 나머지 높이를 꽉 채운다. */
+const HEAD = 32;
 
 /**
- * 위아래로 끝없이 이어지는 달력(휴가, 팀장일지). 달마다 제목을 달아 떼어 놓고, 이번 달은 흰 바탕, 다른 달은 옅은 색 바탕이다.
+ * 위아래로 끝없이 이어지는 달력(휴가, 팀장일지). 화면에 남은 높이에 맞춰 한 달이 한눈에 들어온다. 칸이 넘치면 칸 안에서만 스크롤한다.
+ * 달마다 제목을 달아 떼어 놓고, 이번 달은 흰 바탕, 다른 달은 옅은 색 바탕이다.
  * 누르면 하루, 끌면 이어진 날, Ctrl 을 누른 채 누르거나 끌면 떨어진 날까지 더 고른다. 칸 안의 내용은 children 이 그린다.
  * 내용에 data-entry(id) 를 붙이면 끌어서 다른 날로 옮기고, Ctrl 을 누른 채 놓으면 복사한다(onMove).
  */
@@ -39,6 +42,17 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   latest.current = { ranges, onSelect, onMove, preview };
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
+
+  const [height, setHeight] = useState(480);
+  useLayoutEffect(() => {
+    // 달력 위에 무엇이 얼마나 있든, 달력 끝이 화면 아래 끝에 맞게 한다.
+    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(300, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - 28)))); };
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(document.body);
+    window.addEventListener("resize", measure);
+    return () => { seen.disconnect(); window.removeEventListener("resize", measure); };
+  }, []);
 
   const months = useMemo(() => {
     const out: { m: string; weeks: (string | null)[][] }[] = [];
@@ -168,43 +182,44 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
     });
   }
 
+  const tip = onMove ? "빈 곳을 끌거나 Ctrl+누르기: 여러 날 · 내용 끌기: 옮기기 · Ctrl+내용 끌기: 복사" : "끌거나 Ctrl 을 누른 채 누르면 여러 날";
   const shown = live ?? ranges, thisMonth = today.slice(0, 7);
   return (
-    <section aria-label="달력" className="min-w-0 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] sm:p-5">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+    <section aria-label="달력" className="min-w-0 rounded-lg bg-white p-3 shadow-[0_0_0_1px_#DCE5EA] sm:p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <button type="button" aria-label="이전 달" onClick={() => goTo(shiftBase("month", `${month}-01`, -1).slice(0, 7))} className={nav}>‹</button>
         <h2 aria-live="polite" className="min-w-36 text-center text-[21px] font-bold tabular-nums tracking-[-0.02em]">{Number(month.slice(0, 4))}년 {Number(month.slice(5))}월</h2>
         <button type="button" aria-label="다음 달" onClick={() => goTo(shiftBase("month", `${month}-01`, 1).slice(0, 7))} className={nav}>›</button>
         <button type="button" onClick={() => goTo(thisMonth)} className={nav}>이번 달</button>
-        <span className="text-[14px] text-[#7C93A2]">{onMove ? "빈 곳을 끌거나 Ctrl+누르기: 여러 날 · 내용 끌기: 옮기기 · Ctrl+내용 끌기: 복사" : "끌거나 Ctrl 을 누른 채 누르면 여러 날"}</span>
+        <span title={tip} className="min-w-0 flex-1 basis-40 truncate text-[14px] text-[#7C93A2]">{tip}</span>
         <div className="ml-auto flex flex-wrap items-center gap-3 text-[14px] text-[#5B7180]">{extra}</div>
       </div>
-      <div ref={box} onScroll={onScroll} className="relative h-[clamp(28rem,72vh,54rem)] overflow-auto border border-[#DCE5EA] bg-[#DDE6EB] [overflow-anchor:none]">
+      <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto border border-[#DCE5EA] bg-[#DDE6EB] [overflow-anchor:none]">
         <div ref={head} className="sticky top-0 z-10 grid min-w-[42rem] grid-cols-7 border-x-8 border-[#F7FAFB] bg-[#F7FAFB] shadow-[0_1px_0_#DCE5EA]">
-          {WEEKDAYS.map((w, i) => <div key={w} className={`py-1.5 text-center text-[14px] font-semibold ${dayColor(i)}`}>{w}</div>)}
+          {WEEKDAYS.map((w, i) => <div key={w} style={{ height: HEAD }} className={`grid place-items-center text-[14px] font-semibold ${dayColor(i)}`}>{w}</div>)}
         </div>
         <div className="min-w-[42rem] select-none px-2" onPointerDown={down} onClickCapture={e => { if (moved.current) { moved.current = false; e.stopPropagation(); } }}>
           {months.map(({ m, weeks }) => {
             const far = gap(m, today);
             const tone = !far ? "bg-white" : far % 2 ? "bg-[#EDF2F9]" : "bg-[#F7F2E8]", hover = !far ? "hover:bg-[#F4F9FA]" : far % 2 ? "hover:bg-[#E3EBF5]" : "hover:bg-[#F1EADB]";
             return (
-              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} className="pb-6 pt-2">
-                <div className={`overflow-hidden rounded-lg border shadow-[0_2px_6px_rgb(16_38_58/0.10)] ${tone} ${far ? "border-[#C3D0D8]" : "border-[#0E6B78]"}`}>
-                  <p className={`flex items-baseline gap-2 px-3 py-1.5 ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
-                    <b className="text-[19px] tracking-[-0.02em]">{Number(m.slice(5))}월</b><span className="text-[14px] opacity-85">{Number(m.slice(0, 4))}년{!far && " · 이번 달"}</span>
+              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} style={{ height: height - HEAD - 2 }} className="py-1">
+                <div className={`flex h-full flex-col overflow-hidden rounded-lg border shadow-[0_2px_6px_rgb(16_38_58/0.10)] ${tone} ${far ? "border-[#C3D0D8]" : "border-[#0E6B78]"}`}>
+                  <p className={`flex shrink-0 items-baseline gap-2 px-3 py-0.5 ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
+                    <b className="text-[17px] tracking-[-0.02em]">{Number(m.slice(5))}월</b><span className="text-[14px] opacity-85">{Number(m.slice(0, 4))}년{!far && " · 이번 달"}</span>
                   </p>
                   {weeks.map((week, w) => (
-                    <div key={w} data-week={`${m}.${w}`} data-month={m} className="grid grid-cols-7">
+                    <div key={w} data-week={`${m}.${w}`} data-month={m} className="grid min-h-0 flex-1 grid-cols-7 grid-rows-[minmax(0,1fr)]">
                       {week.map((d, i) => {
                         if (!d) return <div key={i} aria-hidden className="border-b border-r border-[#DFE7EC] bg-[rgb(16_38_58/0.035)]" />;
                         const on = inRanges(shown, d), now = d === today, land = drop && inRanges(drop.ranges, d);
                         return (
                           // 칸 전체를 눌러도 되고, 키보드로는 날짜 숫자 버튼을 쓴다.
                           <div key={d} data-date={d} onClick={e => onSelect(e.ctrlKey || e.metaKey ? toggleDay(ranges, d) : [{ start: d, end: d }], d)}
-                            className={`flex min-h-[6.5rem] min-w-0 cursor-pointer flex-col gap-1 border-b border-r border-[#DFE7EC] p-1.5 ${land ? (drop.copy ? "bg-[#DDF3E3] shadow-[inset_0_0_0_2px_#2E9E5B]" : "bg-[#FFF0CC] shadow-[inset_0_0_0_2px_#D9962B]") : on ? "bg-[#D5ECEF] shadow-[inset_0_0_0_2px_#0E6B78]" : hover}`}>
+                            className={`flex min-h-0 min-w-0 cursor-pointer flex-col gap-0.5 border-b border-r border-[#DFE7EC] p-1 ${land ? (drop.copy ? "bg-[#DDF3E3] shadow-[inset_0_0_0_2px_#2E9E5B]" : "bg-[#FFF0CC] shadow-[inset_0_0_0_2px_#D9962B]") : on ? "bg-[#D5ECEF] shadow-[inset_0_0_0_2px_#0E6B78]" : hover}`}>
                             <button type="button" aria-label={`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${WEEKDAYS[i]}) 고르기`} aria-pressed={on} aria-current={now ? "date" : undefined}
-                              className={`grid h-7 min-w-7 place-items-center self-start rounded-full px-1 text-[15px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : dayColor(i)}`}>{Number(d.slice(8))}</button>
-                            <div>{children(d)}</div>
+                              className={`grid h-6 min-w-6 shrink-0 place-items-center self-start rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : dayColor(i)}`}>{Number(d.slice(8))}</button>
+                            <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children(d)}</div>
                           </div>
                         );
                       })}

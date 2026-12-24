@@ -49,6 +49,65 @@ export function useDragOrder<T extends string>(saved: T[], onSave: (order: T[]) 
 }
 
 /**
+ * 여러 줄로 놓인 버튼(일지 항목)을 끌어서 줄 안팎으로 옮긴다. 끄는 동안 맨 아래에 빈 줄이 하나 생기고, 거기 놓으면 줄이 늘어난다(max 줄까지).
+ * 전체에 box, 줄에 row(i), 버튼에 bind(key) 를 붙인다.
+ */
+export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][]) => void, max: number) {
+  const [moving, setMoving] = useState<{ key: T; rows: T[][] } | null>(null);
+  const box = useRef<HTMLElement | null>(null), stop = useRef<(() => void) | null>(null), dragged = useRef(false);
+  useEffect(() => () => stop.current?.(), []);
+  function down(e: ReactPointerEvent, key: T) {
+    dragged.current = false;
+    if (e.button !== 0) return;
+    stop.current?.();
+    const x0 = e.clientX, y0 = e.clientY;
+    let now = saved, on = false;
+    const put = (row: number, at: number) => {
+      const next = now.map(r => r.filter(k => k !== key));
+      next[row].splice(at, 0, key);
+      if (JSON.stringify(next) !== JSON.stringify(now)) { now = next; setMoving({ key, rows: now }); }
+    };
+    const move = (ev: PointerEvent) => {
+      if (!on) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+        on = true;
+        if (now.length < max) now = [...now, []];
+        setMoving({ key, rows: now });
+      }
+      const el = document.elementFromPoint(ev.clientX, ev.clientY), line = el?.closest<HTMLElement>("[data-line]");
+      if (!line || !box.current?.contains(line)) return;
+      const row = Number(line.dataset.line), over = el!.closest<HTMLElement>("[data-chip]")?.dataset.chip as T | undefined;
+      if (over === key) return;
+      const rest = now[row].filter(k => k !== key);
+      if (!over) { if (!now[row].includes(key)) put(row, rest.length); return; }
+      // 폭이 다른 버튼끼리 떨리지 않게 가운데를 넘었을 때만 앞뒤를 바꾼다.
+      const r = el!.closest("[data-chip]")!.getBoundingClientRect();
+      put(row, rest.indexOf(over) + (ev.clientX > r.left + r.width / 2 ? 1 : 0));
+    };
+    const end = (keep: boolean) => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
+      stop.current = null; setMoving(null);
+      if (!keep || !on) return;
+      dragged.current = true;
+      const rows = now.filter(r => r.length);
+      if (JSON.stringify(rows) !== JSON.stringify(saved)) onSave(rows);
+    };
+    const up = () => end(true), cancel = () => end(false);
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
+    stop.current = cancel;
+  }
+  return {
+    rows: moving?.rows ?? saved, movingKey: moving?.key,
+    box: {
+      ref: (el: HTMLElement | null) => { box.current = el; },
+      onClickCapture: (e: MouseEvent) => { if (dragged.current) { dragged.current = false; e.preventDefault(); e.stopPropagation(); } },
+    },
+    row: (i: number) => ({ "data-line": i }),
+    bind: (key: T) => ({ "data-chip": key, onPointerDown: (e: ReactPointerEvent) => down(e, key) }),
+  };
+}
+
+/**
  * 세로로 쌓인 줄(팀장일지 목록)을 손잡이를 끌어서 위아래로 바꾼다.
  * 줄에 row(key) 를, 손잡이에 handle(key) 를 붙인다. 끝나면 onSave 에 새 순서를 넘긴다.
  */

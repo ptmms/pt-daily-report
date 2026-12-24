@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
-import { PARTS, PART_COLOR, num } from "../../domain";
-import { KPI, KPIS, aggregate, fmtU, josa, top } from "../../lib/analysis";
+import { PARTS, PART_COLOR } from "../../domain";
+import { KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
+import { partInsights } from "../../lib/insights";
 import { Card, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
@@ -49,21 +50,7 @@ export default function Part() {
   }, [cfg, members, cur, prev]);
 
   const chosen = r.parts.find(g => g.part === sel) ?? r.parts[0];
-  const ins = useMemo(() => {
-    const out: { tone: "good" | "bad" | "info"; text: string }[] = [];
-    if (!chosen?.a.pd) return out;
-    const a = chosen.a, t = r.team;
-    const cmp = (k: string) => { const v = KPI[k].get(a), tv = KPI[k].get(t); if (!tv) return; const pp = KPI[k].unit === "%"; const d = pp ? v - tv : Math.round(((v - tv) / tv) * 100); if (Math.abs(d) < (pp ? 1 : 5)) return; const better = (d > 0) !== !!KPI[k].lower; out.push({ tone: better ? "good" : "bad", text: `${josa(KPI[k].label, "이", "가")} 팀 평균(${fmtU(tv, KPI[k].unit)})보다 ${pp ? `${num(Math.abs(d))}%p` : `${Math.abs(d)}%`} ${d > 0 ? "높아요" : "낮아요"} (${fmtU(v, KPI[k].unit)}).` }); };
-    cmp("perDay"); cmp("feePerDay"); cmp("missRate"); cmp("score");
-    const share = t.b.treated ? Math.round(((a.b.treated ?? 0) / t.b.treated) * 100) : 0;
-    out.push({ tone: "info", text: `팀 전체 치료 환자의 ${share}%를 ${chosen.part}에서 봤어요(${chosen.list.length}명).` });
-    const ppl = chosen.people.filter(x => x.a.pd).sort((x, y) => KPI.perDay.get(y.a) - KPI.perDay.get(x.a));
-    if (ppl.length > 1) out.push({ tone: "info", text: `${chosen.part} 안에서 한 사람당 하루 환자는 ${ppl[0].m.name} ${num(KPI.perDay.get(ppl[0].a))}명 ~ ${ppl[ppl.length - 1].m.name} ${num(KPI.perDay.get(ppl[ppl.length - 1].a))}명이에요.` });
-    const rs = top(a.reasons, 1)[0];
-    if (rs) out.push({ tone: "info", text: `미실시 사유는 「${rs[0]}」${josa(rs[0], "이", "가").slice(rs[0].length)} 가장 많아요(${rs[1]}명).` });
-    if (a.pd > a.ended) out.push({ tone: "bad", text: `마감 보고가 빠진 날이 ${a.pd - a.ended}번 있어요.` });
-    return out;
-  }, [chosen, r.team]);
+  const ins = useMemo(() => (chosen ? partInsights(chosen, r.team) : []), [chosen, r.team]);
 
   if (!r.team.pd) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에는 보고가 없어요. 기간을 바꿔 보세요.</p>;
   return (
