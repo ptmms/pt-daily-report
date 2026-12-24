@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
 export default function Account() {
-  const { me, refresh, laterPin, leader } = useSession();
+  const { me, refresh, laterPin } = useSession();
   const nav = useNavigate();
   const [f, setF] = useState({ current: "", next: "", again: "" });
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -22,7 +22,7 @@ export default function Account() {
       setMsg({ ok: "비밀번호를 바꿨어요" });
       const first = !!me!.must_change;
       await refresh();
-      if (first) nav(me!.role === "leader" ? "/admin" : "/report");
+      if (first) nav("/");
     } catch (err) { setMsg({ error: (err as Error).message }); }
     finally { setBusy(false); }
   }
@@ -45,7 +45,7 @@ export default function Account() {
         {msg.ok && <p className="text-[15px] text-[#0B6B4F]">{msg.ok}</p>}
         <div className="flex gap-2">
           {!!me.must_change && (
-            <button type="button" onClick={() => { laterPin(); nav(leader ? "/admin" : "/report"); }} className="rounded-md border border-[#C9D6DE] bg-white px-5 py-3 font-medium">다음에 바꾸기</button>
+            <button type="button" onClick={() => { laterPin(); nav("/"); }} className="rounded-md border border-[#C9D6DE] bg-white px-5 py-3 font-medium">다음에 바꾸기</button>
           )}
           <button disabled={busy || !f.current || f.next.length < 4} className="flex-1 rounded-md bg-[#0E6B78] px-5 py-3 font-semibold text-white disabled:opacity-40">비밀번호 바꾸기</button>
         </div>

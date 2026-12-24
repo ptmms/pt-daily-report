@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
 import LeaderNews from "./components/LeaderNews";
 import { content } from "./content";
-import { MENU_LABEL, type Menu, PART_COLOR } from "./domain";
+import { BASE_VIEWS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
 import { moveTo, useDragOrder } from "./lib/dragOrder";
 import { SessionProvider, useSession } from "./lib/session";
@@ -52,18 +52,20 @@ function Shell() {
   const p = loc.pathname;
   if (loading) return <div className="min-h-screen bg-[#F2F6F8]" />;
   if (!me) return p === "/" ? <Outlet /> : <Navigate to="/" replace />;
-  if (p === "/") return <Navigate to={leader ? "/admin" : "/report"} replace />;
+  const allowed = (k: Menu) => k === "history" || can(k);
+  // 처음 여는 화면. 일일 보고를 뺀 사람은 볼 수 있는 첫 메뉴로 간다.
+  const home = PATH[leader ? "admin" : (Object.keys(PATH) as Menu[]).find(allowed) ?? "history"];
+  if (p === "/") return <Navigate to={home} replace />;
   if (me.must_change && !skipPin && p !== "/account") return <Navigate to="/account" replace />;
-  const allowed = (k: Menu) => k === "report" || k === "leave" || k === "history" || (k === "settings" ? leader : can(k));
   const here = guard(p);
-  if (here && !allowed(here)) return <Navigate to="/report" replace />;
+  if (here && !allowed(here)) return <Navigate to={home} replace />;
 
   return (
     <div className="min-h-screen bg-[#F2F6F8] text-[#10263A]">
       <header className="sticky top-0 z-30 border-b border-[#DCE5EA] bg-white print:hidden">
         <div className="h-[3px] bg-[linear-gradient(90deg,#C8102E,#E5487A_45%,#10263A)]" />
         <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2">
-          <NavLink to={leader ? "/admin" : "/report"} className="flex items-center gap-2.5" aria-label={content.title}>
+          <NavLink to={home} className="flex items-center gap-2.5" aria-label={content.title}>
             <img src="/hallym-logo.png" alt="한림대학교춘천성심병원" width={185} height={23} className="h-[23px] w-auto" />
             <span className="border-l border-[#C9D6DE] pl-2.5 text-[15px] font-bold tracking-[-0.02em]">{content.team}</span>
           </NavLink>
@@ -72,7 +74,7 @@ function Shell() {
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[me.part] }} />
               <b className="font-semibold">{me.name}</b>
-              <span className="text-[#6B8392]">{leader ? (me.name === "팀장" ? "" : "팀장") : admin ? `${me.part} · 위임 관리자` : views.length ? `${me.part} · 보기 권한` : me.part}</span>
+              <span className="text-[#6B8392]">{leader ? (me.name === "팀장" ? "" : "팀장") : admin ? `${me.part} · 위임 관리자` : views.some(k => !(BASE_VIEWS as readonly View[]).includes(k)) ? `${me.part} · 보기 권한` : me.part}</span>
             </span>
             <NavLink to="/account" className="text-[#5B7180] hover:text-[#10263A]">비밀번호</NavLink>
             <button onClick={logout} className="rounded-md border border-[#C9D6DE] px-3 py-1 hover:bg-[#EEF3F6]">로그아웃</button>

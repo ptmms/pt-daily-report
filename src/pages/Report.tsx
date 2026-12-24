@@ -8,6 +8,11 @@ import { useSession } from "../lib/session";
 
 type Row = { kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
 type Kind = "start" | "end";
+/** 두 보고의 제목 색. 시작 전은 아침빛 주황, 마감은 저녁빛 남보라. */
+const TAB: Record<Kind, { on: string; off: string; title: string }> = {
+  start: { on: "border-[#E08A1E] bg-[#FFE9C7]", off: "border-transparent bg-[#FFF8EC] hover:bg-[#FFF1DA]", title: "text-[#8A4B00]" },
+  end: { on: "border-[#4B4FA6] bg-[#DEDFF6]", off: "border-transparent bg-[#F4F4FC] hover:bg-[#EAEBF9]", title: "text-[#363A8C]" },
+};
 
 const draftKey = (id: number, d: string, k: Kind) => `pt.draft.${id}.${d}.${k}`;
 const readDraft = <T,>(key: string): T | null => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; } };
@@ -30,6 +35,7 @@ export default function Report() {
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const editable = date === today || admin;
 
@@ -172,9 +178,9 @@ export default function Report() {
       <div role="tablist" className="mt-3 grid grid-cols-2 border-b border-[#C9D6DE]">
         {(["start", "end"] as Kind[]).map(k => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`-mb-px flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b-[3px] px-2 pb-2 pt-1.5 text-left ${tab === k ? "border-[#0E6B78] bg-white text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`}>
+            className={`-mb-px flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b-4 px-3 pb-2 pt-1.5 text-left text-[#3B5566] first:rounded-tl-lg last:rounded-tr-lg ${tab === k ? TAB[k].on : TAB[k].off}`}>
             <span className="grid gap-0.5">
-            <span className="inline-flex items-center gap-1.5 text-[17px] font-semibold">
+            <span className={`inline-flex items-center gap-1.5 text-[18px] font-bold ${TAB[k].title}`}>
               {k === "start" ? "업무 시작 전 보고" : "업무 마감 보고"}
               {k === "start" ? <SunIcon /> : <MoonIcon />}
             </span>
@@ -183,7 +189,7 @@ export default function Report() {
               {dirty[k] && <span className="ml-2 text-[#A86A00]">고친 내용 있음</span>}
             </span>
             </span>
-            <span className="rounded-md bg-[#F3F6F8] px-2.5 py-1 text-[13px] leading-snug text-[#4C6373]">
+            <span className="rounded-md bg-white/80 px-2.5 py-1 text-[13px] leading-snug text-[#4C6373]">
               <b className="font-semibold text-[#A04A1E]">{DUE[k]}</b>까지 보내지 않으면 <b className="font-semibold">미제출 점수</b>가 적용돼요
               <span className="block text-[12px] text-[#6B8392]">늦게 보내도 그대로 남아요 · 휴가·주말·공휴일은 제외</span>
             </span>
@@ -206,13 +212,32 @@ export default function Report() {
             <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
               {msg.error ?? msg.ok ?? (cur ? `${cur.submitted_at ? `${timeKo(cur.submitted_at)}에 처음 제출` : "엑셀로 넣은 보고"}${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
             </p>
-            <button onClick={submit} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
+            <button onClick={() => (tab === "end" ? setAsking(true) : submit())} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
               {busy ? "보내는 중…" : cur ? "수정해서 다시 제출" : tab === "start" ? "시작 전 보고 제출" : "마감 보고 제출"}
             </button>
           </div>
         </div>
       )}
+      {asking && <ConfirmEnd onClose={() => setAsking(false)} onSend={() => { setAsking(false); submit(); }} />}
     </main>
+  );
+}
+
+/** 마감 보고를 내기 전에 한 번 더 묻는다. 「보고함」이 골라져 있어 Enter 만 치면 제출된다. */
+function ConfirmEnd({ onSend, onClose }: { onSend: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null), send = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.showModal(); send.current?.focus(); }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} aria-labelledby="confirm-end" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); /* 제출 단추를 누른 Enter 가 이어져 바로 넘어가지 않게 */ }}
+      className="m-auto w-[min(27rem,calc(100vw-2rem))] rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">
+      <div className="border-t-4 border-[#4B4FA6] p-6">
+        <h2 id="confirm-end" className="text-[18px] font-bold leading-relaxed [word-break:keep-all]">누락된 항목이 있나 다시 한번 확인하세요.</h2>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-[#C9D6DE] px-4 py-2.5 text-[15px] hover:border-[#4B4FA6]">다시 확인하기</button>
+          <button ref={send} type="button" onClick={onSend} className="rounded-md bg-[#4B4FA6] px-7 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:bg-[#3C408F] focus:outline-3 focus:outline-[#B9BBE8]">보고함</button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 

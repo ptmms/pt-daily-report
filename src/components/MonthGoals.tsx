@@ -9,7 +9,7 @@ const GONE = "#7C93A2";
 
 /**
  * 월별 중점사항. 적고, 실행하면 체크하고, 못 한 것은 다음 달로 넘긴다. 매년 반복은 같은 달이 돌아올 때마다 보인다.
- * 칸 크기는 늘 같고, 넘치는 글은 가리키면 모두 보인다. 끌면 자리를, 두 번 누르면 글을 바꾼다. 매년 반복은 바탕색이 다르다.
+ * 칸 크기는 늘 같고, 넘치는 글은 가리키면 모두 보인다. 끌면 자리를, 두 번 누르면 글을 바꾼다. 매년 반복은 「매년」 버튼 색이 다르다.
  * month 는 보고 있는 달(YYYY-MM). canEdit 이 아니면 읽기만 한다.
  * reloadKey 가 바뀌면 다시 읽고, 바꿀 때마다 onSaved 를 부른다(부모가 변경 표식을 맞춘다).
  */
@@ -108,7 +108,7 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
               );
               return (
                 <li key={g.id} {...(canEdit ? drag.bind(key) : {})} onMouseEnter={e => peek(e.currentTarget, g.text)} onMouseLeave={() => setTip(null)}
-                  className={`flex h-9 min-w-0 items-center gap-1.5 rounded-md border px-2 ${g.yearly ? "border-[#EBCF96] bg-[#FFF1D3]" : "border-[#C5DDE8] bg-[#EAF5FA]"} ${canEdit ? "cursor-grab select-none" : ""} ${drag.movingKey === key ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}>
+                  className={`flex h-9 min-w-0 items-center gap-1.5 rounded-md border px-2 border-[#C5DDE8] bg-[#EAF5FA] ${canEdit ? "cursor-grab select-none" : ""} ${drag.movingKey === key ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}>
                   <input type="checkbox" checked={done} disabled={!canEdit || busy || carried} onChange={() => toggleDone(g)} aria-label={`${g.text} 실행`} className="h-4 w-4 shrink-0 accent-[#0E6B78]" />
                   <span data-goal tabIndex={canEdit ? 0 : undefined} onDoubleClick={() => { if (canEdit) startEdit(g); }} onKeyDown={e => { if (canEdit && (e.key === "F2" || e.key === "Enter")) { e.preventDefault(); startEdit(g); } }}
                     onFocus={e => peek(e.currentTarget.closest("li")!, g.text)} onBlur={() => setTip(null)}
@@ -117,7 +117,7 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
                   {canEdit && <span className="flex shrink-0 gap-0.5">
                     {carried ? <button type="button" disabled={busy} title="다음 달로 넘긴 표시 되돌리기" className={btn} onClick={() => change(() => api(`/api/journal/goals/${g.id}/state`, { method: "PUT", json: { period: month, state: "open" } }))}>되돌리기</button>
                       : !done && <button type="button" disabled={busy} title="못 한 것을 다음 달로 넘기기" className={btn} onClick={() => carry(g)}>내달</button>}
-                    <button type="button" disabled={busy} aria-pressed={!!g.yearly} title={g.yearly ? "매년 반복 끄기" : "매년 반복 켜기"} className={`${btn} ${g.yearly ? "border-[#C98A1B] bg-[#F3C56B] font-semibold text-[#5E3D00]" : ""}`} onClick={() => toggleYearly(g)}>매년</button>
+                    <button type="button" disabled={busy} aria-pressed={!!g.yearly} title={g.yearly ? "매년 반복 끄기" : "매년 반복 켜기"} className={g.yearly ? btn.replace("border-[#C9D6DE] bg-white", "border-[#C98A1B] bg-[#F3C56B] font-semibold text-[#5E3D00]") : btn} onClick={() => toggleYearly(g)}>매년</button>
                     <button type="button" disabled={busy} aria-label={`${g.text} 지우기`} title="지우기" className={`${btn} text-[#A42A22]`} onClick={() => remove(g)}>×</button>
                   </span>}
                 </li>

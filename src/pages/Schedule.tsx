@@ -19,11 +19,13 @@ const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${Stri
 /** 머리 두 줄 뒤에 10분마다 한 줄. 30분·20분 간격을 한 표에서 시간에 맞게 겹쳐 놓는다. */
 const line = (m: number) => (Math.min(m, LAST) - FIRST) / STEP + 2;
 const nav = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px] hover:border-[#0E6B78]";
+/** 휴가와 반차 칸. 둘을 같은 색으로 칠한다. */
+const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
 const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#F0B9A0] bg-[#FFF0E8]" : "border-[#D3DEE5] bg-white");
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule() {
-  const { me, admin, today, config } = useSession();
+  const { me, admin, today, config, can } = useSession(), canReport = can("report");
   const [date, setDate] = useState(today);
   const [data, setData] = useState<{ date: string; d: Data } | null>(null);
   const [part, setPart] = useState("");
@@ -57,9 +59,9 @@ export default function Schedule() {
     return list.map(m => {
       const report = byId.get(m.id), half = halfOf(halves, m.id, date);
       const start = report ? normalizeStart(report.data) : { ...emptyStart(), halfAm: half === "am", halfPm: half === "pm" };
-      return { m, report, start, half, off: onLeave(leaves, m.id, date), can: admin || (m.id === me?.id && date === today && !!report), slots: makeSlots(start.interval, config.lunch), count: schedulePatients(start, config.lunch).length };
+      return { m, report, start, half, off: onLeave(leaves, m.id, date), can: admin || (m.id === me?.id && date === today && !!report && canReport), slots: makeSlots(start.interval, config.lunch), count: schedulePatients(start, config.lunch).length };
     });
-  }, [data, date, admin, me, today, config.lunch]);
+  }, [data, date, admin, me, today, config.lunch, canReport]);
   const shown = part ? cols.filter(c => c.m.part === part) : cols;
   const latest = useRef({ cols, busy });
   latest.current = { cols, busy };
@@ -101,7 +103,7 @@ export default function Schedule() {
   const [drag, setDrag] = useState<{ from: Spot; over: string } | null>(null);
   const stop = useRef<(() => void) | null>(null), dragged = useRef(false);
   useEffect(() => () => stop.current?.(), []);
-  const canDrop = (key: string) => { const [id, time] = key.split("|"), c = cols.find(x => String(x.m.id) === id); return !!c && c.can && (!c.off || !!c.report) && !closed(c, time); };
+  const canDrop = (key: string) => { const [id, time] = key.split("|"), c = cols.find(x => String(x.m.id) === id); return !!c && c.can && !closed(c, time); };
   function grab(e: ReactPointerEvent<HTMLElement>, from: Spot, p: Patient) {
     dragged.current = false;
     if (e.button !== 0 || e.pointerType === "touch" || busy) return;
@@ -150,6 +152,7 @@ export default function Schedule() {
   const groups = [...PARTS, "관리"].map(p => ({ part: p, n: shown.filter(c => c.m.part === p).length })).filter(g => g.n);
   const lunch = { from: min(config.lunch.from), to: min(config.lunch.to) };
   const sum = (f: (c: Col) => number) => shown.reduce((n, c) => n + f(c), 0);
+  const events = data?.date === date ? data.d.events : [];
   const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off);
 
   return (
@@ -171,24 +174,28 @@ export default function Schedule() {
         <b className="text-[15px] text-[#10263A]">{dateKo(date)}</b>
         <span>환자 <b className="tabular-nums">{sum(c => c.count)}</b>명</span>
         <span>보고 <b className="tabular-nums">{shown.filter(c => c.report).length}</b>/{shown.length - offs.filter(c => !c.report).length}명</span>
-        {offs.length > 0 && <span className="text-[#8A1F44]">휴가 {offs.map(c => c.m.name).join(", ")}</span>}
+        {offs.length > 0 && <span className="text-[#7A5200]">휴가 {offs.map(c => c.m.name).join(", ")}</span>}
         {halves.length > 0 && <span className="text-[#7A5200]">반차 {halves.map(c => `${c.m.name}(${c.half === "am" ? "오전" : "오후"})`).join(", ")}</span>}
         {waiting.length > 0 && <span className="text-[#A86A00]">아직 안 냄 {waiting.map(c => c.m.name).join(", ")}</span>}
-        {data?.date === date && data.d.events.length > 0 && <span className="rounded bg-[#EFE9FB] px-2 text-[#46307A]">행사 {data.d.events.map(e => e.text).join(", ")}</span>}
+      </div>
+      {events.length > 0 && <p className="mt-1.5 flex w-fit max-w-full flex-wrap items-baseline gap-x-2.5 rounded-md border-2 border-[#D92D20] bg-[#FFF5F4] px-3 py-1 text-left text-[16px] font-bold text-[#8F1D14]">
+        <span className="rounded bg-[#D92D20] px-1.5 text-[13px] leading-5 text-white">행사</span>{events.map(e => <span key={e.id} className="min-w-0 break-words">{e.text}</span>)}
+      </p>}
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
         <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#F0B9A0] bg-[#FFF0E8]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원</span>
         <span className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? "환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요." : "읽기만 할 수 있어요."}</span>
       </div>
 
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />
         : !shown.length ? <p className="mt-2.5 rounded-lg bg-white p-8 text-center text-[#5B7180] shadow-[0_0_0_1px_#DCE5EA]">보여 줄 치료사가 없어요.</p> : (
-        <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 max-h-[calc(100dvh-11rem)] min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
-          <div className="grid" style={{ gridTemplateColumns: `3.75rem repeat(${shown.length}, minmax(8.5rem, 1fr))`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.75 + shown.length * 8.5}rem` }}>
+        <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" style={{ maxHeight: `calc(100dvh - ${events.length ? 15.5 : 12.75}rem)` }}>
+          <div className="grid" style={{ gridTemplateColumns: `3.75rem repeat(${shown.length}, minmax(9.25rem, 1fr))`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.75 + shown.length * 9.25}rem` }}>
             <div style={{ gridColumn: `1 / ${shown.length + 2}`, gridRow: 1, gridTemplateColumns: "subgrid" }} className="sticky top-0 z-20 grid bg-white shadow-[0_2px_4px_rgb(16_38_58/0.12)]">
               <div className="sticky left-0 z-10 row-span-2 grid place-items-center bg-[#10263A] text-[13px] font-medium text-white">시간</div>
               {groups.map(g => <div key={g.part} style={{ gridColumn: `span ${g.n}`, background: PART_COLOR[g.part] }} className="border-l border-white/40 py-0.5 text-center text-[13px] font-semibold text-white">{g.part}</div>)}
               {shown.map(c => (
-                <div key={c.m.id} style={{ boxShadow: `inset 0 -2px 0 ${PART_COLOR[c.m.part]}` }} className={`border-l border-[#DFE7EC] px-2 py-1 text-center ${c.off ? "bg-[#FCE8EF]" : c.half ? "bg-[#FFF4DC]" : "bg-[#F7FAFB]"}`}>
-                  <p className="truncate text-[15px] font-bold">{c.m.name}{c.off ? <span className="ml-1 text-[12px] font-semibold text-[#8A1F44]">휴가</span> : c.half && <span className="ml-1 text-[12px] font-semibold text-[#7A5200]">{HALF_LABEL[c.half]}</span>}</p>
+                <div key={c.m.id} style={{ boxShadow: `inset 0 -2px 0 ${PART_COLOR[c.m.part]}` }} className={`border-l border-[#DFE7EC] px-2 py-1 text-center ${c.off || c.half ? "bg-[#FFF4DC]" : "bg-[#F7FAFB]"}`}>
+                  <p className="truncate text-[15px] font-bold">{c.m.name}{c.off ? <span className="ml-1 text-[12px] font-semibold text-[#7A5200]">휴가</span> : c.half && <span className="ml-1 text-[12px] font-semibold text-[#7A5200]">{HALF_LABEL[c.half]}</span>}</p>
                   <p title={c.report?.edited_by ? `${c.report.edited_by}님이 고침` : undefined} className="truncate text-[12px] text-[#5B7180]">{c.report ? <>{c.count}명 · {timeKo(c.report.updated_at).split(" ").pop()}{c.report.edited_by && " 고침"}</> : c.off ? "쉬는 날" : "아직 안 냄"}</p>
                 </div>
               ))}
@@ -196,29 +203,31 @@ export default function Schedule() {
             {Array.from({ length: (LAST - FIRST) / 30 }, (_, i) => FIRST + i * 30).map(m => (
               <div key={m} style={{ gridColumn: 1, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`sticky left-0 z-10 border-t border-[#C9D6DE] px-1.5 pt-1 text-center text-[14px] font-semibold tabular-nums ${m >= lunch.from && m < lunch.to ? "bg-[#F1EEE4] text-[#6B5B2E]" : "bg-[#F5F8FA] text-[#3B5566]"}`}>{hm(m)}</div>
             ))}
-            {shown.map((c, x) => c.off && !c.report ? (
-              <div key={c.m.id} style={{ gridColumn: x + 2, gridRow: `2 / ${line(LAST)}` }} className="grid place-items-start justify-center border-l border-[#F0C9D7] bg-[repeating-linear-gradient(135deg,#FCE8EF_0_10px,#FFF5F8_10px_20px)] pt-24 text-[18px] font-bold text-[#8A1F44]">휴가</div>
-            ) : c.slots.map(s => {
+            {shown.map((c, x) => c.slots.map(s => {
               const from = min(s.time), key = `${c.m.id}|${s.time}`, shut = closed(c, s.time), open = c.can && !shut;
               const list = shut ? [] : (c.start.slots[s.time] ?? []).map((p, i) => ({ p, i })).filter(y => y.p.name.trim());
-              const why = s.part === "lunch" ? "점심" : s.part === "am" ? "오전반차" : "오후반차";
-              // 닫힌 구간에는 첫 칸에만 이유를 적는다.
-              const head = shut && c.slots.find(y => y.part === s.part)?.time === s.time;
+              // 두 명부터는 한 줄에 두 명씩 놓는다(1·2번째는 위, 3·4번째는 아래).
+              const two = list.length > 1;
+              const why = s.part === "lunch" ? "점심" : c.off ? "휴가" : s.part === "am" ? "오전반차" : "오후반차";
+              // 닫힌 구간과 휴가에는 첫 칸에만 이유를 적는다. 휴가인 날도 칸은 열려 있어 일정을 넣을 수 있다.
+              const head = (shut || (c.off && s.part !== "lunch")) && c.slots.find(y => y.part === s.part)?.time === s.time;
               return (
                 <div key={key} data-cell={key} style={{ gridColumn: x + 2, gridRow: `${line(from)} / ${line(from + c.start.interval)}` }}
                   onClick={open ? e => { if (e.target === e.currentTarget && !dragged.current) setEdit({ from: null, to: { member: c.m.id, time: s.time, i: list.length }, patient: blankPatient() }); } : undefined}
-                  className={`group relative flex min-w-0 flex-col gap-0.5 border-l border-t border-[#DFE7EC] p-0.5 ${drag?.over === key ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#0E6B78]" : shut ? (s.part === "lunch" ? "bg-[#F8F6EF]" : "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]") : s.part === "lunch" ? "bg-[#FFFDF5]" : ""} ${open ? "cursor-cell hover:bg-[#F4F9FA]" : ""}`}>
+                  className={`group relative flex min-w-0 flex-col gap-0.5 border-l border-t border-[#DFE7EC] p-0.5 ${drag?.over === key ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#0E6B78]" : shut && s.part === "lunch" ? "bg-[#F8F6EF]" : shut || (c.off && s.part !== "lunch") ? OFF : s.part === "lunch" ? "bg-[#FFFDF5]" : ""} ${open ? `cursor-cell ${c.off ? "hover:shadow-[inset_0_0_0_2px_#E3B565]" : "hover:bg-[#F4F9FA]"}` : ""}`}>
                   {head && <span className={`pointer-events-none px-1 text-[12px] font-semibold ${s.part === "lunch" ? "text-[#A08F5C]" : "text-[#7A5200]"}`}>{why}</span>}
                   {c.start.interval === 20 && !shut && <span className="pointer-events-none px-0.5 text-[10.5px] leading-3 text-[#8FA3B0] tabular-nums">{s.time}</span>}
-                  {list.map(({ p, i }) => {
+                  {list.length > 0 && <div className={`grid gap-0.5 ${two ? "grid-cols-2" : ""} ${open ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{list.map(({ p, i }) => {
                     const at = { member: c.m.id, time: s.time, i }, label = `${s.time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}`;
-                    const cls = `flex w-full min-w-0 items-center gap-1 rounded border px-1.5 py-px text-left text-[13.5px] leading-5 ${typeTone(p)}`;
-                    const inside = <><b className="shrink-0 font-semibold">{p.name}</b><span className="min-w-0 truncate text-[11.5px] text-[#4C6373]">{p.tx.join("·")}</span></>;
+                    const cls = `flex w-full min-w-0 rounded border py-px text-left text-[13.5px] ${two ? "flex-col justify-center px-1 leading-4" : "items-center gap-1 px-1.5 leading-5"} ${typeTone(p)}`;
+                    const inside = two
+                      ? <><b className="truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="truncate text-[10.5px] leading-3 text-[#4C6373]">{p.tx.join("·")}</span>}</>
+                      : <><b className="shrink-0 font-semibold">{p.name}</b><span className="min-w-0 truncate text-[11.5px] text-[#4C6373]">{p.tx.join("·")}</span></>;
                     return c.can
                       ? <button key={i} type="button" title={label} aria-label={`${label} 고치기`} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
                           className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${drag && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === i ? "opacity-40" : ""}`}>{inside}</button>
                       : <span key={i} title={label} className={cls}>{inside}</span>;
-                  })}
+                  })}</div>}
                   {open && <button type="button" aria-label={`${c.m.name} ${s.time}에 환자 넣기`} onClick={() => setEdit({ from: null, to: { member: c.m.id, time: s.time, i: list.length }, patient: blankPatient() })}
                     className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded bg-[#0E6B78] text-[12px] leading-none text-white opacity-0 focus:opacity-100 group-hover:opacity-100">+</button>}
                 </div>
@@ -227,7 +236,7 @@ export default function Schedule() {
           </div>
         </div>
       )}
-      {edit && <PatientDialog key={edit.from ? Object.values(edit.from).join() : "new"} {...edit} cols={cols.filter(c => c.can && (!c.off || c.report))} closed={closed} busy={busy} error={msg.error} onClose={() => { setEdit(null); setMsg({}); }}
+      {edit && <PatientDialog key={edit.from ? Object.values(edit.from).join() : "new"} {...edit} cols={cols.filter(c => c.can)} closed={closed} busy={busy} error={msg.error} onClose={() => { setEdit(null); setMsg({}); }}
         onSave={(to, p) => put(edit.from, to, p, edit.from ? "고친 내용을 저장했어요" : `${p.name}님을 넣었어요`)} onRemove={() => { if (edit.from) put(edit.from, null, edit.patient, `${edit.patient.name}님을 지웠어요`); }} />}
     </main>
   );
@@ -252,12 +261,13 @@ function PatientDialog({ from, to, patient, cols, closed, busy, error, onSave, o
         <label className="grid gap-1 text-sm font-medium">환자명<input autoFocus value={p.name} maxLength={40} onChange={e => setP({ ...p, name: e.target.value })} className={inputCls} /></label>
         <div className="grid grid-cols-2 gap-3">
           <label className="grid gap-1 text-sm font-medium">치료사
-            <select value={spot.member} onChange={e => setSpot({ ...spot, member: Number(e.target.value) })} className={inputCls}>{cols.map(c => <option key={c.m.id} value={c.m.id}>{c.m.name}{c.report ? "" : " (아직 안 냄)"}</option>)}</select></label>
+            <select value={spot.member} onChange={e => setSpot({ ...spot, member: Number(e.target.value) })} className={inputCls}>{cols.map(c => <option key={c.m.id} value={c.m.id}>{c.m.name}{c.off ? " (휴가)" : c.report ? "" : " (아직 안 냄)"}</option>)}</select></label>
           <label className="grid gap-1 text-sm font-medium">시간
             <select value={good ? spot.time : ""} onChange={e => setSpot({ ...spot, time: e.target.value })} className={inputCls}>{!good && <option value="">골라 주세요</option>}{times.map(s => <option key={s.time}>{s.time}</option>)}</select></label>
         </div>
         <div role="group" aria-label="구분" className="flex flex-wrap gap-1.5">{PATIENT_TYPES.map(t => <button key={t} type="button" aria-pressed={p.type === t} onClick={() => setP({ ...p, type: p.type === t ? "" : t })} className={chip(p.type === t)}>{t}</button>)}</div>
         <div role="group" aria-label="치료" className="flex flex-wrap gap-1.5">{MAIN_TX.map(t => <button key={t} type="button" aria-pressed={p.tx.includes(t)} onClick={() => setP({ ...p, tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : MAIN_TX.filter(x => x === t || p.tx.includes(x)) })} className={chip(p.tx.includes(t))}>{t}</button>)}</div>
+        {col?.off && <p className="rounded-md bg-[#FFF4DC] px-3 py-1.5 text-[13px] text-[#7A5200]">{col.m.name}님은 이날 휴가예요. 휴가 표시는 그대로 두고 일정만 넣어요.</p>}
         {col && !col.report && <p className="rounded-md bg-[#FFF7E3] px-3 py-1.5 text-[13px] text-[#6B4A00]">{col.m.name}님은 아직 시작 전 보고를 내지 않았어요. 저장하면 이 내용으로 보고가 만들어져요.</p>}
         {error && <p role="alert" className="text-[14px] text-[#A42A22]">{error}</p>}
         <div className="flex gap-2">

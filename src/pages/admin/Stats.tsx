@@ -3,13 +3,16 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { inputCls } from "../../components/fields";
 import ExcelTools from "../../components/ExcelTools";
-import { type Config, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERIODS, type Period, addDays, dateKo, fee, metrics, num, periodRange, score, shiftBase, won } from "../../domain";
-import { dayIndex, reportingMembers, useRange } from "../../lib/adminData";
+import { type Config, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERIODS, PERSON_COLORS, type Period, addDays, dateKo, fee, metrics, num, periodRange, personColors, score, shiftBase, won } from "../../domain";
+import { dayIndex, useRange } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
 import { useSession } from "../../lib/session";
 
 type Unit = "all" | "part" | "person";
+const LEADER_KEY = "pt.stats.leader";
+/** 통계에 나오는 사람. 팀장은 「팀장 포함」을 켰을 때만 넣는다. */
+const statMembers = (members: Member[], withLeader: boolean) => members.filter(m => m.active !== 0 && (withLeader || m.role !== "leader"));
 
 export function itemList(cfg: Config) {
   return [
@@ -23,7 +26,7 @@ export function itemList(cfg: Config) {
 
 const ALL = "__all";
 const ALL_ITEMS = "__items";
-const PALETTE = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
+const PALETTE = PERSON_COLORS;
 
 export default function Stats() {
   const { today, admin, can } = useSession();
@@ -34,6 +37,13 @@ export default function Stats() {
   const [part, setPart] = useState<string>(ALL);
   const [person, setPerson] = useState<number>(-1);
   const [item, setItem] = useState("extra");
+  const [withLeader, setWithLeader] = useState(() => { try { return localStorage.getItem(LEADER_KEY) !== "0"; } catch { return true; } });
+  const toggleLeader = () => {
+    const on = !withLeader;
+    setWithLeader(on);
+    if (!on && data?.members.some(m => m.id === person && m.role === "leader")) setPerson(-1);
+    try { localStorage.setItem(LEADER_KEY, on ? "1" : "0"); } catch { /* 막힌 저장소 */ }
+  };
   const [mode, setMode] = useState<"sum" | "avg">("sum");
   const [dimSel, setDimSel] = useState("");
   const [more, setMore] = useState(false);
@@ -43,15 +53,15 @@ export default function Stats() {
   const view = useMemo(() => {
     if (!data) return null;
     const cfg = data.config, idx = dayIndex(data);
-    const members = reportingMembers(data.members, data.reports);
+    const members = statMembers(data.members, withLeader), colors = personColors(data.members), colorOf = (m: Member) => colors.get(m.id) ?? PART_COLOR[m.part];
     const allParts = [...PARTS, "관리"];
     const items = itemList(cfg);
     const groups: { label: string; color: string; members: Member[] }[] =
       unit === "all" ? allParts.map(p => ({ label: p, color: PART_COLOR[p], members: members.filter(m => m.part === p) })).filter(g => g.members.length)
       : unit === "part" ? (part === ALL
         ? allParts.map(p => ({ label: p, color: PART_COLOR[p], members: members.filter(m => m.part === p) })).filter(g => g.members.length)
-        : members.filter(m => m.part === part).map((m, i) => ({ label: m.name, color: PALETTE[i % PALETTE.length], members: [m] })))
-      : (person === -1 ? members : members.filter(m => m.id === person)).map((m, i) => ({ label: m.name, color: person === -1 ? PALETTE[i % PALETTE.length] : PART_COLOR[m.part], members: [m] }));
+        : members.filter(m => m.part === part).map(m => ({ label: m.name, color: colorOf(m), members: [m] })))
+      : (person === -1 ? members : members.filter(m => m.id === person)).map(m => ({ label: m.name, color: colorOf(m), members: [m] }));
     const dates: string[] = [];
     for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
     const val = (day: ReturnType<typeof idx.get>, key: string) => key === "fee" ? fee(day, cfg) : key === "score" ? score(day, cfg) : metrics(day, cfg)[key] ?? 0;
@@ -73,7 +83,7 @@ export default function Stats() {
     };
     const total = { label: unit === "part" && part !== ALL ? `${part} 전체` : "전체", color: "#10263A", members: groups.flatMap(g => g.members) };
     return { cfg, items, groups, dates, cell, total, idx, hasData };
-  }, [data, unit, part, person, from, to]);
+  }, [data, unit, part, person, from, to, withLeader]);
 
   const allItems = item === ALL_ITEMS;
   const chosen = allItems ? { key: ALL_ITEMS, label: "전체 항목", unit: "" } : EXTRA_STATS.find(i => i.key === item) ?? view?.items.find(i => i.key === item) ?? view?.items[0];
@@ -156,7 +166,7 @@ export default function Stats() {
     return { bar, line, doughnut };
   }, [view, chosen, mode]);
 
-  const allMembers = data ? reportingMembers(data.members, data.reports) : [];
+  const allMembers = data ? statMembers(data.members, withLeader) : [];
   const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3.5 py-2 text-[15px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
   return (
@@ -191,6 +201,8 @@ export default function Stats() {
           <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
             {([["all", "전체"], ["part", "파트별"], ["person", "개인별"]] as const).map(([k, l]) => <button key={k} onClick={() => setUnit(k)} className={seg(unit === k)}>{l}</button>)}
           </div>
+          <button type="button" aria-pressed={withLeader} onClick={toggleLeader} title={withLeader ? "누르면 팀장을 빼고 계산해요" : "누르면 팀장도 넣어 계산해요"}
+            className={`justify-self-start rounded-md border px-3 py-1.5 text-[15px] font-medium ${withLeader ? "border-[#0E6B78] bg-[#E3F0F2] text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#0E6B78]"}`}>{withLeader ? "✓ 팀장 포함" : "팀장 포함"}</button>
           {unit === "part" && <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={inputCls}><option value={ALL}>전체 파트</option>{PARTS.map(p => <option key={p}>{p}</option>)}</select>}
           {unit === "person" && (
             <select aria-label="팀원" value={person} onChange={e => setPerson(Number(e.target.value))} className={inputCls}>

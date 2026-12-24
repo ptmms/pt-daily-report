@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Calendar from "../components/Calendar";
 import { inputCls } from "../components/fields";
-import { type DateRange, HALF_LABEL, type Half, type HalfLeave, type Leave, type Member, PART_COLOR, type TeamEvent, WEEKDAYS, addDays, datesBetween, inRanges, shiftRange } from "../domain";
+import { type DateRange, HALF_COLOR, HALF_LABEL, type Half, type HalfLeave, type Leave, type Member, type TeamEvent, WEEKDAYS, addDays, datesBetween, inRanges, personColors, shiftRange } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -11,7 +11,7 @@ type Type = "leave" | "half" | "event";
 type Row = { key: number; type: Type; id: number; kind: Kind; member_id: number; name: string; part: string; start_date: string; end_date: string; text: string };
 /** 고치는 중인 일정. day 가 있으면 이어진 휴가에서 그날만 고른 것이다. */
 type From = { type: Type; id: number; day?: string };
-const KIND_ON: Record<Kind, string> = { leave: "bg-[#10263A] text-white", am: "bg-[#7A5200] text-white", pm: "bg-[#7A5200] text-white", event: "bg-[#5B3FA0] text-white" };
+const KIND_ON: Record<Kind, string> = { leave: "bg-[#10263A] text-white", am: "bg-[#B45309] text-white", pm: "bg-[#4648A8] text-white", event: "bg-[#5B3FA0] text-white" };
 const KIND_LABEL: Record<Kind, string> = { leave: "휴가", am: HALF_LABEL.am, pm: HALF_LABEL.pm, event: "행사" };
 const MEMO = "휴가자는 휴가를 기입해야만, 보고 누락에 대한 패널티를 받지 않습니다.";
 const TYPES: Type[] = ["leave", "half", "event"];
@@ -27,6 +27,7 @@ export default function LeavePage() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [past, setPast] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [span, setSpan] = useState({ from: addDays(today, -365), to: addDays(today, 730) });
   const [busy, setBusy] = useState(false);
@@ -49,14 +50,17 @@ export default function LeavePage() {
     window.addEventListener("pt:news", again);
     return () => window.removeEventListener("pt:news", again);
   }, [load]);
-  useEffect(() => { if (admin) api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(() => {}); }, [admin]);
+  // 이름 색은 명단 순서로 정하므로 누구나 명단을 읽는다.
+  useEffect(() => { api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(() => {}); }, []);
+  const colors = useMemo(() => personColors(members), [members]);
+  const colorOf = (l: Row) => (l.type === "event" ? "#5B3FA0" : colors.get(l.member_id) ?? "#475569");
 
   // 날짜마다 보일 일정. 달력 칸마다 전체를 훑지 않게 한 번만 나눠 둔다.
   const byDay = useMemo(() => {
     const out = new Map<string, Row[]>();
-    for (const l of rows ?? []) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
+    for (const l of rows ?? []) if (!onlyMine || (l.type !== "event" && l.member_id === me?.id)) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
     return out;
-  }, [rows]);
+  }, [rows, onlyMine, me?.id]);
 
   if (!me) return null;
 
@@ -101,14 +105,16 @@ export default function LeavePage() {
       `${l.type === "event" ? `행사 「${l.text}」` : `${l.name}님 ${KIND_LABEL[l.kind]}`}를 ${when}로 ${copy ? "복사했어요" : "옮겼어요"}`, !picked(l));
   }
 
-  const list = (rows ?? []).filter(l => (past ? l.end_date < today : l.end_date >= today));
+  const list = (rows ?? []).filter(l => (past ? l.end_date < today : l.end_date >= today) && (!onlyMine || (l.type !== "event" && l.member_id === me.id)));
   list.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.key - b.key);
   if (past) list.reverse();
 
   return (
     <main className="mx-auto grid max-w-7xl gap-2.5 px-4 py-3 sm:px-6">
-      <div className="flex flex-wrap items-baseline gap-x-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">휴가</h1>
+        <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(v => !v)} title={onlyMine ? "모두의 휴가와 행사를 다시 보여요" : "내 휴가와 반차만 보여요"}
+          className={`rounded-md border px-3 py-1 text-[14px] font-semibold ${onlyMine ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyMine ? "모두 보기" : "내 휴가만 보기"}</button>
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </div>
 
@@ -150,18 +156,20 @@ export default function LeavePage() {
 
       <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange}
         onMove={move} preview={(key, from, to) => { const l = rows?.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
-        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F2BE86] bg-[#FFE4C7]" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span></>}>
+        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span></>}>
         {d => (
           <div className="flex flex-wrap gap-1">
             {(byDay.get(d) ?? []).map(l => {
               const own = l.member_id === me.id, can = admin || own, event = l.type === "event", on = picked(l) && inRanges(form.ranges, d);
-              const cls = `inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[14px] leading-tight ${event ? "w-full border-[#B7A6DE] bg-[#EFE9FB] text-[#46307A]" : own ? "border-[#F2BE86] bg-[#FFE4C7] font-bold text-[#7A3E00]" : "border-[#E3EAEE] bg-[#F5F8FA] text-[#22394A]"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
+              const cls = `inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[14px] leading-tight ${event ? "w-full border-[#B7A6DE] bg-[#EFE9FB] text-[#46307A]" : own ? "!border-2 border-[#F08C2E] !px-[5px] !py-px font-bold" : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
+              // 이름마다 통계와 같은 색. 옅은 바탕에서도 읽히게 글자만 조금 짙게 한다.
+              const color = colorOf(l), style = event ? undefined : { color: `color-mix(in srgb, ${color} 82%, black)`, background: `color-mix(in srgb, ${color} 13%, white)`, ...(own ? {} : { borderColor: `color-mix(in srgb, ${color} 45%, white)` }) };
               const inside = event ? <><b className="shrink-0 text-[12px]">행사</b><span className="truncate">{l.text}</span></>
-                : <><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: PART_COLOR[l.part] }} />{l.name}{l.type === "half" && <span className="rounded bg-[#7A5200] px-1 text-[11px] font-semibold leading-4 text-white">{l.kind === "am" ? "오전" : "오후"}</span>}</>;
+                : <><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} /><span className="min-w-[3em] text-center">{l.name}</span>{l.type === "half" && <span className="rounded px-1 text-[11px] font-semibold leading-4 text-white" style={{ background: HALF_COLOR[l.kind as Half] }}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
               const long = l.type === "leave" && l.start_date !== l.end_date, what = event ? `행사 ${l.text} (${l.name})` : `${l.name} ${KIND_LABEL[l.kind]}`;
               return can
-                ? <button key={l.key} type="button" data-entry={l.key} title={`${what}\n누르면 고치기${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} className={`${cls} hover:border-[#0E6B78]`}>{inside}</button>
-                : <span key={l.key} title={what} className={cls}>{inside}</span>;
+                ? <button key={l.key} type="button" data-entry={l.key} title={`${what}\n누르면 고치기${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} style={style} className={`${cls} hover:brightness-95`}>{inside}</button>
+                : <span key={l.key} title={what} style={style} className={cls}>{inside}</span>;
             })}
           </div>
         )}
@@ -183,8 +191,8 @@ export default function LeavePage() {
               const now = l.start_date <= today && today <= l.end_date, mine = admin || l.member_id === me.id;
               return (
                 <li key={l.key} className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#EEF2F4] px-2 py-2 text-[15px] first:border-t-0 ${picked(l) ? "bg-[#E3F0F2]" : now && l.type !== "event" ? "bg-[#FCE8EF]" : ""}`}>
-                  <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[l.part] ?? "#5B3FA0" }} />
-                  <b className="min-w-20">{l.type === "event" ? `행사 · ${l.text}` : l.name}</b>
+                  <span className="h-2 w-2 rounded-full" style={{ background: colorOf(l) }} />
+                  <b className="min-w-20" style={{ color: `color-mix(in srgb, ${colorOf(l)} 82%, black)` }}>{l.type === "event" ? `행사 · ${l.text}` : l.name}</b>
                   <span className="tabular-nums">{short(l.start_date)}{l.end_date !== l.start_date && ` ~ ${short(l.end_date)}`}</span>
                   <span className="text-sm text-[#5B7180]">{l.type === "half" ? `${KIND_LABEL[l.kind]} · 0.5일` : `${datesBetween(l.start_date, l.end_date).length}일`}{l.type === "event" && ` · ${l.name}`}</span>
                   {now && <span className="rounded-full bg-[#C2476F] px-2 text-[13px] font-semibold text-white">{l.type === "event" ? "오늘" : l.type === "half" ? "오늘 반차" : "휴가 중"}</span>}

@@ -15,7 +15,8 @@ const Ctx = createContext<Session | null>(null);
 export const useSession = () => use(Ctx)!;
 
 // 새로고침해도 빈 화면 없이 바로 그리도록, 마지막 로그인 정보를 이 브라우저에 둔다.
-const CACHE = "pt.session";
+// 2: 보기 권한에 일일 보고·휴가가 더해졌다. 예전에 둔 것으로 그리면 메뉴가 잠깐 빠지므로 읽지 않는다.
+const CACHE = "pt.session2";
 const SKIP = "pt.skipPin";
 const read = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const write = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* 막힌 저장소 */ } };
