@@ -47,3 +47,45 @@ export function useDragOrder<T extends string>(saved: T[], onSave: (order: T[]) 
     bind: (key: T) => ({ "data-order": key, onPointerDown: (e: ReactPointerEvent) => down(e, key) }),
   };
 }
+
+/**
+ * 세로로 쌓인 줄(팀장일지 목록)을 손잡이를 끌어서 위아래로 바꾼다.
+ * 줄에 row(key) 를, 손잡이에 handle(key) 를 붙인다. 끝나면 onSave 에 새 순서를 넘긴다.
+ */
+export function useListOrder<T extends string | number>(saved: T[], onSave: (order: T[]) => void) {
+  const [moving, setMoving] = useState<{ key: T; order: T[] } | null>(null);
+  const box = useRef<HTMLElement | null>(null), stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  function down(e: ReactPointerEvent, key: T) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    stop.current?.();
+    let now = saved;
+    setMoving({ key, order: now });
+    const move = (ev: PointerEvent) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-lorder]");
+      if (!el || !box.current?.contains(el)) return;
+      const target = now.find(x => String(x) === el.dataset.lorder);
+      if (target === undefined || target === key) return;
+      // 가운데 선을 넘었을 때만 자리를 바꿔, 줄이 떨리지 않게 한다.
+      const r = el.getBoundingClientRect(), mid = r.top + r.height / 2;
+      const downward = now.indexOf(key) < now.indexOf(target);
+      if (downward ? ev.clientY > mid : ev.clientY < mid) { now = moveTo(now, key, target); setMoving({ key, order: now }); }
+    };
+    const end = (keep: boolean) => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
+      stop.current = null; setMoving(null);
+      if (keep && now.join() !== saved.join()) onSave(now);
+    };
+    const up = () => end(true), cancel = () => end(false);
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
+    stop.current = cancel;
+  }
+  return {
+    order: moving?.order ?? saved,
+    movingKey: moving?.key,
+    box: { ref: (el: HTMLElement | null) => { box.current = el; } },
+    row: (key: T) => ({ "data-lorder": String(key) }),
+    handle: (key: T) => ({ onPointerDown: (e: ReactPointerEvent) => down(e, key) }),
+  };
+}
