@@ -254,7 +254,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("lunch") && (
         <Section no="9" title={L("lunch")} count={`총 ${v.lunch.filter(r => r.name.trim()).length}명`}>
-          <Rows rows={v.lunch} onChange={r => set("lunch", r)} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: defGroup("lunch"), items: [], etc: "" })} addLabel="점심 치료 환자 추가"
+          <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={part === "통증물리실"} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: defGroup("lunch"), items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put)}
               <label className="inline-flex items-center gap-1 text-[14px]">

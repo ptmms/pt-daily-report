@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type Views, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -20,20 +20,20 @@ function withItems(g: RxGroup, items: string[]): RxGroup {
 const OPEN_KEY = "pt.settings.open";
 const FOLDS = ["members", "delegate", "views", "board", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
-function Fold({ id, title, open, onToggle, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; children: ReactNode }) {
+function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
   return (
     <section id={id} className="scroll-mt-20 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
       <h2><button type="button" aria-expanded={on} aria-controls={`${id}-body`} onClick={() => onToggle(id)} className="flex w-full items-center justify-between gap-3 rounded-lg px-5 py-3 text-left text-[18px] font-semibold hover:bg-[#F4F9FA] sm:px-6">
         {title}<span aria-hidden className={`text-[13px] text-[#5B7180] ${on ? "rotate-180" : ""}`}>▼</span>
       </button></h2>
-      <div id={`${id}-body`} hidden={!on} className="px-5 pb-5 sm:px-6">{children}</div>
+      <div id={`${id}-body`} hidden={!on} className="px-5 pb-5 sm:px-6"><fieldset disabled={locked} className={`min-w-0 ${locked ? "pointer-events-none" : ""}`}>{children}</fieldset></div>
     </section>
   );
 }
 
 export default function Settings() {
-  const { me, today, refresh, setConfig: setSessionConfig } = useSession();
+  const { me, leader, today, refresh, setConfig: setSessionConfig } = useSession();
   const [members, setMembers] = useState<Member[]>([]);
   const [dels, setDels] = useState<Delegation[]>([]);
   const [cfg, setCfg] = useState<Config | null>(null);
@@ -44,14 +44,10 @@ export default function Settings() {
   const [views, setViews] = useState<Views>({});
 
   const load = useCallback(async () => {
-    const [r, d] = await Promise.all([
-      api<{ members: Member[]; config: Config }>(`/api/admin/range?from=${today}&to=${today}`),
-      api<{ delegations: Delegation[] }>("/api/admin/delegations"),
-      api<{ views: Views }>("/api/admin/viewers").then(v => setViews(v.views)),
-    ]);
-    setMembers(r.members); setDels(d.delegations);
+    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views }>("/api/admin/settings");
+    setMembers(r.members); setDels(r.delegations); setViews(r.views);
     setCfg(c => c ?? mergeConfig(r.config));
-  }, [today]);
+  }, []);
   useEffect(() => { load().catch(e => setMsg({ error: e.message })); }, [load]);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -64,13 +60,13 @@ export default function Settings() {
     setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false);
   }, "설정을 저장했어요");
 
-  // 현황판에서 관리자 가리기: 누르면 바로 저장하고, 아직 저장하지 않은 다른 설정은 그대로 둔다.
+  // 현황판에서 관리자 가리기, 전체스케줄에도 적용하기: 누르면 바로 저장하고, 아직 저장하지 않은 다른 설정은 그대로 둔다.
   const [hideMsg, setHideMsg] = useState<{ ok?: string; error?: string; busy?: boolean }>({});
-  const saveHidden = async (ids: number[], ok: string) => {
+  const saveHidden = async (ids: number[], ok: string, schedule?: boolean) => {
     setHideMsg({ busy: true });
     try {
-      const r = await api<{ config: Config }>("/api/admin/board-hidden", { method: "PUT", json: { ids } });
-      setCfg(c => c && { ...c, boardHidden: r.config.boardHidden }); setSessionConfig(r.config); setHideMsg({ ok });
+      const r = await api<{ config: Config }>("/api/admin/board-hidden", { method: "PUT", json: { ids, schedule } });
+      setCfg(c => c && { ...c, boardHidden: r.config.boardHidden, boardOnSchedule: r.config.boardOnSchedule }); setSessionConfig(r.config); setHideMsg({ ok });
     } catch (e) { setHideMsg({ error: (e as Error).message }); }
   };
 
@@ -82,7 +78,7 @@ export default function Settings() {
     return FOLDS.includes(hash) && !list.includes(hash) ? [...list, hash] : list;
   });
   const setOpen = (list: string[]) => { setOpenState(list); try { localStorage.setItem(OPEN_KEY, JSON.stringify(list)); } catch { /* 막힌 저장소 */ } };
-  const fold = { open, onToggle: (id: string) => setOpen(open.includes(id) ? open.filter(x => x !== id) : [...open, id]) };
+  const fold = { open, locked: !leader, onToggle: (id: string) => setOpen(open.includes(id) ? open.filter(x => x !== id) : [...open, id]) };
   const ready = !!cfg;
   useEffect(() => { if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [ready]);
 
@@ -100,7 +96,7 @@ export default function Settings() {
     <main className="mx-auto grid max-w-5xl gap-2.5 px-4 py-6 pb-28 sm:px-6">
       <div>
         <h1 className="text-[26px] font-bold tracking-[-0.02em]">관리자 설정</h1>
-        <p className="mt-1 text-[15px] text-[#5B7180]">팀원, 보고 항목, 수가, 점수 기준을 정해요. 팀장만 바꿀 수 있어요. 제목을 누르면 펴지고, 펴 둔 것은 다음에도 펴져 있어요.</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">{leader ? "팀원, 보고 항목, 수가, 점수 기준을 정해요. 팀장만 바꿀 수 있어요." : "보기만 할 수 있어요. 바꾸는 것은 팀장만 해요."} 제목을 누르면 펴지고, 펴 둔 것은 다음에도 펴져 있어요.</p>
         <div className="mt-2 flex gap-2 text-[14px]">
           <button type="button" onClick={() => setOpen(FOLDS)} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1 hover:border-[#0E6B78]">모두 펴기</button>
           <button type="button" onClick={() => setOpen([])} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1 hover:border-[#0E6B78]">모두 접기</button>
@@ -169,19 +165,19 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 누르면 바로 저장돼요. 일일 보고·휴가·내 이력은 모두에게 보이고, 설정은 팀장만 볼 수 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄은 오늘 낸 자기 것만 고칠 수 있어요. 내 이력은 모두에게 보여요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
               <th scope="col" className="py-2 pr-6 text-left font-medium">이름</th>
-              {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-24 py-2 text-center font-medium">{MENU_LABEL[k]}</th>)}
+              {VIEW_MENUS.map(k => <th key={k} scope="col" className="w-[5.5rem] py-2 text-center font-medium">{MENU_LABEL[k]}</th>)}
             </tr></thead>
             <tbody>
               {staff.filter(m => m.active).map(m => (
                 <tr key={m.id} className="border-b border-[#EEF2F4] last:border-b-0">
                   <th scope="row" className="py-1 pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
                   {VIEW_MENUS.map(k => {
-                    const own = views[m.id] ?? [], on = own.includes(k);
+                    const own: View[] = viewsOf(views, m.id), on = own.includes(k);
                     return (
                       <td key={k} className="p-0 text-center">
                         <label className={`mx-1 my-0.5 grid cursor-pointer place-items-center rounded-md py-2 ${on ? "bg-[#E3F0F2]" : "hover:bg-[#F4F9FA]"}`}>
@@ -202,7 +198,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="board" title="현황판에서 보이기" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 체크를 바꾼 뒤에는 아래 「설정 저장」을 눌러 주세요. 「관리자 보여주지 않기」는 누르면 바로 저장돼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 체크를 바꾼 뒤에는 아래 「설정 저장」을 눌러 주세요. 「관리자 보여주지 않기」와 「전체스케줄에도 적용하기」는 누르면 바로 저장돼요.</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {members.filter(m => m.active).map(m => {
             const on = !cfg.boardHidden.includes(m.id);
@@ -228,13 +224,17 @@ export default function Settings() {
               </button>
             );
           })()}
+          <button type="button" disabled={hideMsg.busy} aria-pressed={cfg.boardOnSchedule} className={`${btn} disabled:opacity-50 ${cfg.boardOnSchedule ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
+            onClick={() => saveHidden(cfg.boardHidden, cfg.boardOnSchedule ? "전체스케줄에는 모두 보여요" : "전체스케줄에도 체크한 사람만 보여요", !cfg.boardOnSchedule)}>
+            {cfg.boardOnSchedule ? "✓ 전체스케줄에도 적용 중" : "전체스케줄에도 적용하기"}
+          </button>
           <span role="status" className={`self-center ${hideMsg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{hideMsg.error ?? hideMsg.ok}</span>
         </div>
       </Fold>
 
       <Fold id="google" title="구글 캘린더 자동 연동" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">구글 클라이언트 ID를 한 번 넣으면, 팀장일지와 월별 중점사항을 구글 캘린더에 저절로 저장할 수 있어요. 이 프로그램이 만든 달력만 다루고 다른 개인 일정은 보지 않아요.</p>
-        <GoogleSetting />
+        {leader ? <GoogleSetting /> : <p className="mt-2 text-[15px]">연동 설정은 팀장만 볼 수 있어요.</p>}
       </Fold>
 
       <Fold id="lists" title="마감 보고 선택 목록" {...fold}>

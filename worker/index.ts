@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { ADMIN_VIEWS, type DateRange, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, todayKst, toggleDay } from "../src/domain";
+import { ADMIN_VIEWS, type DateRange, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
 type Me = { id: number; name: string; part: string; role: string; must_change: number };
@@ -53,19 +53,23 @@ const auth: MiddlewareHandler<Env> = async (c, next) => {
   c.set("leader", leader);
   const admin = leader || (await isDelegate(c.env.DB, me.id));
   c.set("admin", admin);
-  const own = leader ? [] : (await readViews(c.env.DB))[me.id] ?? [];
+  const own = leader ? [] : viewsOf(await readViews(c.env.DB), me.id);
   c.set("views", VIEW_MENUS.filter(k => leader || own.includes(k) || (admin && (ADMIN_VIEWS as readonly View[]).includes(k))));
   await next();
 };
 const adminOnly: MiddlewareHandler<Env> = async (c, next) => {
   // 현황판·통계·분석·엑셀은 같은 자료(range)를 읽으므로 그중 하나의 보기 권한만 있어도 된다.
   if (c.req.method === "GET" && (c.req.path === "/api/admin/range" || c.req.path === "/api/admin/version")) return c.get("views").some(k => (REPORT_VIEWS as readonly View[]).includes(k)) ? next() : bad(c, "관리자만 볼 수 있어요", 403);
+  if (c.req.method === "GET" && c.req.path === "/api/admin/settings") return c.get("views").includes("settings") ? next() : bad(c, "설정 보기 권한이 없어요", 403);
   return c.get("admin") ? next() : bad(c, "관리자만 볼 수 있어요", 403);
 };
+/** 일일 보고(보고서, 지시사항)는 보기 권한에서 뺀 사람이 쓸 수 없다. 내 이력은 늘 볼 수 있다. */
+const reportAccess: MiddlewareHandler<Env> = async (c, next) =>
+  c.get("views").includes("report") || c.req.path === "/api/reports/history" ? next() : bad(c, "일일 보고 보기 권한이 없어요", 403);
 
 async function readViews(db: D1Database): Promise<Views> {
   const r = await db.prepare("SELECT value FROM app_config WHERE key = 'viewers'").first<{ value: string }>();
-  try { return cleanViews(r ? JSON.parse(r.value) : null); } catch { return {}; }
+  try { return storedViews(r ? JSON.parse(r.value) : null); } catch { return {}; }
 }
 const leaderOnly: MiddlewareHandler<Env> = async (c, next) => (c.get("leader") ? next() : bad(c, "팀장만 바꿀 수 있어요", 403));
 
@@ -103,13 +107,13 @@ app.post("/login", async c => {
 app.use("/me/*", auth);
 app.use("/me", auth);
 app.use("/config", auth);
-app.use("/reports/*", auth);
-app.use("/reports", auth);
+app.use("/reports/*", auth, reportAccess);
+app.use("/reports", auth, reportAccess);
 app.use("/leaves/*", auth);
 app.use("/leaves", auth);
 app.use("/schedule", auth);
-app.use("/instructions", auth);
-app.use("/instructions/*", auth);
+app.use("/instructions", auth, reportAccess);
+app.use("/instructions/*", auth, reportAccess);
 app.use("/journal/*", auth, journalAccess);
 app.use("/journal", auth, journalAccess);
 app.use("/admin/*", auth, adminOnly);
@@ -167,8 +171,14 @@ app.get("/leaves", async c => {
     c.env.DB.prepare(`SELECT e.id, e.member_id, e.start_date, e.end_date, e.text, COALESCE(m.name, '') name FROM team_events e LEFT JOIN members m ON m.id = e.member_id
       WHERE e.start_date <= ? AND e.end_date >= ? ORDER BY e.start_date, e.id`).bind(to, from),
   ]);
+  // 휴가 메뉴를 못 보는 사람에게는 일일 보고에 쓰는 자기 것만 준다.
+  if (!c.get("views").includes("leave")) {
+    const mine = (x: unknown) => (x as { member_id: number }).member_id === c.get("me").id;
+    return c.json({ leaves: l.results.filter(mine), halves: h.results.filter(mine), events: [] });
+  }
   return c.json({ leaves: l.results, halves: h.results, events: e.results });
 });
+app.on(["POST", "DELETE"], "/leaves/*", async (c, next) => (c.get("views").includes("leave") ? next() : bad(c, "휴가 보기 권한이 없어요", 403)));
 
 const LEAVE_TABLE = { leave: "leaves", half: "half_leaves", event: "team_events" } as const;
 type LeaveType = keyof typeof LEAVE_TABLE;
@@ -516,14 +526,16 @@ app.get("/schedule", async c => {
   const date = c.req.query("date");
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const db = c.env.DB, [m, r, l, h, e] = await db.batch([
+  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e] = await db.batch([
     db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
     db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
     db.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
     db.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day = ?").bind(date),
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
   ]);
-  return c.json({ members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results });
+  // 설정에서 「전체스케줄에도 적용」을 켰으면 현황판에서 뺀 사람은 여기서도 뺀다.
+  const members = (m.results as { id: number }[]).filter(x => !cfg.boardOnSchedule || !cfg.boardHidden.includes(x.id));
+  return c.json({ members, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results });
 });
 /**
  * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
@@ -536,7 +548,7 @@ app.put("/schedule", async c => {
   const list = (Array.isArray(b.changes) ? b.changes : []).map((x: Record<string, unknown>) => ({ id: Number(x?.memberId), base: String(x?.base ?? ""), json: JSON.stringify(normalizeStart(x?.data)) }));
   if (!list.length || list.length > 2 || new Set(list.map(x => x.id)).size !== list.length || list.some(x => x.json.length > 100_000)) return bad(c, "잘못된 요청이에요");
   // 관리자는 모두의 것을, 팀원은 이미 낸 자기 것만 당일에 고친다(일일 보고와 같은 권한).
-  if (!c.get("admin") && list.some(x => x.id !== me.id || date !== todayKst() || !x.base)) return bad(c, "내 오늘 스케줄만 고칠 수 있어요", 403);
+  if (!c.get("admin") && (!c.get("views").includes("report") || list.some(x => x.id !== me.id || date !== todayKst() || !x.base))) return bad(c, "내 오늘 스케줄만 고칠 수 있어요", 403);
   const marks = list.map(() => "?").join(", "), ids = list.map(x => x.id);
   const [m, r] = await db.batch<{ id: number; at: string }>([
     db.prepare(`SELECT id, '' at FROM members WHERE active = 1 AND id IN (${marks})`).bind(...ids),
@@ -680,12 +692,20 @@ app.post("/admin/import", async c => {
   return c.json({ saved: stmts.length });
 });
 
-app.get("/admin/viewers", leaderOnly, async c => c.json({ views: await readViews(c.env.DB) }));
+// 설정 화면이 읽는 자료. 설정 보기 권한을 받은 사람도 읽지만, 바꾸는 길은 모두 leaderOnly 다.
+app.get("/admin/settings", async c => {
+  const db = c.env.DB;
+  const [m, d] = await db.batch([
+    db.prepare("SELECT id, name, part, role, sort, active, created_at FROM members ORDER BY sort, id"),
+    db.prepare("SELECT d.*, m.name FROM delegations d JOIN members m ON m.id = d.member_id ORDER BY d.id DESC LIMIT 200"),
+  ]);
+  return c.json({ members: m.results, delegations: d.results, views: await readViews(db), config: await readConfig(db) });
+});
 
 app.put("/admin/viewers", leaderOnly, async c => {
   const views = cleanViews((await body(c)).views);
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('viewers', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(JSON.stringify(views), now()).run();
+    .bind(JSON.stringify({ v: 2, views }), now()).run();
   return c.json({ views });
 });
 
@@ -699,9 +719,10 @@ app.put("/admin/config", leaderOnly, async c => {
   return c.json({ config: cfg });
 });
 
-// 「관리자 보여주지 않기」는 누르는 즉시 저장한다. 다른 설정은 건드리지 않는다.
+// 「관리자 보여주지 않기」와 「전체스케줄에도 적용하기」는 누르는 즉시 저장한다. 다른 설정은 건드리지 않는다.
 app.put("/admin/board-hidden", leaderOnly, async c => {
-  const cfg = mergeConfig({ ...(await readConfig(c.env.DB)), boardHidden: (await body(c)).ids as number[] });
+  const { ids, schedule } = await body(c), old = await readConfig(c.env.DB);
+  const cfg = mergeConfig({ ...old, boardHidden: ids as number[], boardOnSchedule: typeof schedule === "boolean" ? schedule : old.boardOnSchedule });
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });
@@ -750,11 +771,6 @@ app.post("/admin/members/:id/reset-pin", leaderOnly, async c => {
     c.env.DB.prepare("DELETE FROM sessions WHERE member_id = ?").bind(id),
   ]);
   return c.json({ ok: true });
-});
-
-app.get("/admin/delegations", async c => {
-  const { results } = await c.env.DB.prepare("SELECT d.*, m.name FROM delegations d JOIN members m ON m.id = d.member_id ORDER BY d.id DESC LIMIT 200").all();
-  return c.json({ delegations: results, today: todayKst() });
 });
 
 app.post("/admin/delegations", leaderOnly, async c => {

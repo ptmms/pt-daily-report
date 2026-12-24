@@ -99,7 +99,7 @@ export function dayIndex(d: RangeData) {
   };
 }
 
-/** 현황판·통계에 나오는 사람. 팀장은 그 기간에 보고를 낸 경우에만 넣는다. */
+/** 현황판·분석에 나오는 사람. 팀장은 그 기간에 보고를 낸 경우에만 넣는다. */
 export const reportingMembers = (members: Member[], reports: { member_id: number }[] = []) => {
   const wrote = new Set(reports.map(r => r.member_id));
   return members.filter(m => m.active !== 0 && (m.role !== "leader" || wrote.has(m.id)));

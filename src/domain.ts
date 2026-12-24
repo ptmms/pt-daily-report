@@ -9,6 +9,14 @@ export const PART_COLOR: Record<string, string> = {
   관리: "#475569",
 };
 
+/** 사람마다 정해 둔 색(통계의 개인별 그래프, 휴가의 이름). 명단 순서대로 쓰고, 팀장은 늘 같은 색이다. */
+export const PERSON_COLORS = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
+const LEADER_COLOR = "#10263A";
+export function personColors(members: Pick<Member, "id" | "role" | "active">[]): Map<number, string> {
+  let i = 0;
+  return new Map(members.filter(m => m.active !== 0).map(m => [m.id, m.role === "leader" ? LEADER_COLOR : PERSON_COLORS[i++ % PERSON_COLORS.length]]));
+}
+
 export const SEED_MEMBERS: { name: string; part: Part; role: "leader" | "member" }[] = [
   { name: "팀장", part: "관리", role: "leader" },
   { name: "이영민", part: "운동치료실", role: "member" },
@@ -63,6 +71,8 @@ export type Config = {
   hidden: string[];
   /** 현황판에서 뺀 사람 id. 비어 있으면 모두 보인다(새 팀원은 기본으로 보임). */
   boardHidden: number[];
+  /** 현황판에서 뺀 사람을 전체스케줄에서도 뺀다 */
+  boardOnSchedule: boolean;
 };
 
 export const OTHER = "기타";
@@ -126,6 +136,7 @@ export const DEFAULT_CONFIG: Config = {
   itemLabels: {},
   hidden: [],
   boardHidden: [],
+  boardOnSchedule: false,
 };
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
 export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
@@ -178,6 +189,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     itemLabels: c.itemLabels && typeof c.itemLabels === "object" ? Object.fromEntries(Object.entries(c.itemLabels).filter(([, v]) => typeof v === "string" && v.trim())) : {},
     hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
     boardHidden: Array.isArray(c.boardHidden) ? c.boardHidden.map(Number).filter(n => Number.isInteger(n) && n > 0) : [],
+    boardOnSchedule: c.boardOnSchedule === true,
   };
 }
 
@@ -457,6 +469,8 @@ export const HALF_LABEL: Record<Half, string> = { am: "오전반차", pm: "오�
 export const halfOf = (list: HalfLeave[], memberId: number, date: string): Half | undefined => list.find(h => h.member_id === memberId && h.day === date)?.half;
 /** 오전반차인 날은 09:00 시작 전 보고를, 오후반차인 날은 18:00 마감 보고를 안 내도 미제출로 보지 않는다. */
 export const withHalf = (e: Expected, half?: Half): Expected => ({ start: e.start && half !== "am", end: e.end && half !== "pm" });
+/** 오전·오후반차를 구별하는 색 */
+export const HALF_COLOR: Record<Half, string> = { am: "#B45309", pm: "#4648A8" };
 /** 휴가 달력에 누구나 넣는 행사. */
 export type TeamEvent = { id: number; member_id: number; start_date: string; end_date: string; text: string; name: string };
 export const onLeave = (leaves: Leave[], memberId: number, date: string) => leaves.some(l => l.member_id === memberId && l.start_date <= date && date <= l.end_date);
@@ -520,18 +534,31 @@ export function menuOrder(raw: unknown): Menu[] {
 /** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. REPORT_VIEWS 는 같은 자료(/admin/range)를 읽는 메뉴, ADMIN_VIEWS 는 위임 관리자에게 늘 있는 메뉴. */
 export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
 export const ADMIN_VIEWS = [...REPORT_VIEWS, "schedule"] as const satisfies readonly Menu[];
-export const VIEW_MENUS = [...ADMIN_VIEWS, "journal"] as const satisfies readonly Menu[];
+/** 따로 빼지 않으면 누구나 보는 메뉴. */
+export const BASE_VIEWS = ["report", "leave"] as const satisfies readonly Menu[];
+export const VIEW_MENUS = [...BASE_VIEWS, ...ADMIN_VIEWS, "journal", "settings"] as const satisfies readonly Menu[];
 export type View = (typeof VIEW_MENUS)[number];
 export type Views = Record<string, View[]>;
-/** 팀원 id → 볼 수 있는 메뉴. 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다. */
+/** 이 팀원이 볼 수 있는 메뉴. 정한 적이 없으면 기본 메뉴만 본다. */
+export const viewsOf = (views: Views, id: number): View[] => views[id] ?? [...BASE_VIEWS];
+/** 팀원 id → 볼 수 있는 메뉴. 빈 목록은 모두 뺀 것이다. */
 export function cleanViews(raw: unknown): Views {
-  const src: [string, unknown][] = Array.isArray(raw) ? raw.map(id => [String(id), ["admin", "stats", "analysis"]]) : raw && typeof raw === "object" ? Object.entries(raw) : [];
+  const src: [string, unknown][] = raw && typeof raw === "object" ? Object.entries(raw) : [];
   const out: Views = {};
   for (const [id, v] of src.slice(0, 200)) {
-    const list = Array.isArray(v) ? VIEW_MENUS.filter(k => v.includes(k)) : [];
-    if (/^[1-9]\d*$/.test(id) && list.length) out[id] = list;
+    if (/^[1-9]\d*$/.test(id) && Array.isArray(v)) out[id] = VIEW_MENUS.filter(k => v.includes(k));
   }
   return out;
+}
+/**
+ * 저장된 보기 권한을 읽는다. 지금은 { v: 2, views }. 예전 것에는 일일 보고·휴가가 없었으므로(모두에게 보였다) 켠 채로 읽는다.
+ * 더 예전에는 id 목록만 있었고 현황판·통계·분석을 함께 볼 수 있었다.
+ */
+export function storedViews(raw: unknown): Views {
+  const r = raw as { v?: unknown; views?: unknown } | null;
+  if (r && !Array.isArray(r) && r.v === 2) return cleanViews(r.views);
+  const old = cleanViews(Array.isArray(raw) ? Object.fromEntries(raw.map(id => [String(id), ["admin", "stats", "analysis"]])) : raw);
+  return Object.fromEntries(Object.entries(old).map(([id, l]) => [id, VIEW_MENUS.filter(k => l.includes(k) || (BASE_VIEWS as readonly View[]).includes(k))]));
 }
 
 export function monthWeeks(month: string): (string | null)[][] {

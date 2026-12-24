@@ -94,7 +94,7 @@ export default function Home() {
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: PART_COLOR[g.part] }} />
                     {g.part}
                   </p>
-                  <div className={g.part === "관리" ? "flex flex-wrap gap-2" : "grid gap-2"}>
+                  <div className={g.part === "관리" ? "grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3" : "grid gap-2"}>
                     {g.list.map(m => (
                       <button key={m.id} onClick={() => setPick(m)} data-nav
                         className="rounded-md border border-[#D5E0E6] bg-white px-4 py-2.5 text-left text-[16px] font-medium hover:border-[#0E6B78] hover:bg-[#F2F8F9] focus-visible:outline-2 focus-visible:outline-[#0E6B78]">
