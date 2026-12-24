@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { NavLink, Outlet, useOutletContext } from "react-router";
+import ExcelTools from "../../components/ExcelTools";
 import { inputCls } from "../../components/fields";
 import { type Config, type Member, PERIODS, type Period, addDays, dateKo, periodRange, shiftBase } from "../../domain";
 import { type RangeData, dayIndex, reportingMembers, useRange } from "../../lib/adminData";
@@ -18,7 +19,7 @@ const tab = ({ isActive }: { isActive: boolean }) =>
   `-mb-px shrink-0 whitespace-nowrap border-b-[3px] px-4 py-2.5 text-[16px] font-semibold ${isActive ? "border-[#0E6B78] text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`;
 
 export default function AnalysisLayout() {
-  const { today } = useSession();
+  const { today, admin, can } = useSession();
   const [period, setPeriod] = useState<Period>("month");
   const [base, setBase] = useState(today);
   const [custom, setCustom] = useState({ from: addDays(today, -29), to: today });
@@ -36,6 +37,14 @@ export default function AnalysisLayout() {
       prev: prev.data ? { idx: dayIndex(prev.data), dates: datesOf(pf, pt), from: pf, to: pt } : null,
     };
   }, [cur.data, cur.error, prev.data, from, to, pf, pt]);
+
+  // 세 가지 분석을 모두 담은 엑셀. 비교 기간까지 다 읽은 뒤에만 만든다.
+  const ready = !!ctx?.prev && cur.data?.version !== undefined && !cur.stale && !prev.stale;
+  const make = async () => {
+    if (!ctx) return;
+    const x = await import("../../lib/excelAnalysis");
+    x.downloadAnalysis(ctx, today);
+  };
 
   return (
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
@@ -69,6 +78,7 @@ export default function AnalysisLayout() {
         <NavLink to="/admin/analysis/part" className={tab}>치료실별 분석</NavLink>
         <NavLink to="/admin/analysis/person" className={tab}>개인별 분석</NavLink>
       </nav>
+      {can("excel") && ctx && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} make={make} disabled={!ready} onImported={() => { cur.reload(); prev.reload(); }} /></div>}
       {cur.error && !cur.data && <p className="mt-4 text-[#A42A22]">{cur.error}</p>}
       {!ctx ? <div className="mt-5 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : <div className="mt-5"><Outlet context={ctx} /></div>}
     </main>

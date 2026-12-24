@@ -42,9 +42,10 @@ export type Weights = {
 };
 /** once: BID 를 눌러도 1회만 세는 항목(「기타」 포함 가능) */
 export type RxGroup = { name: string; items: string[]; once: string[] };
-/** 팀장일지 항목. repeat 는 이 항목을 골랐을 때 처음 채워지는 반복. */
+/** 팀장일지 항목. repeat 는 이 항목을 골랐을 때 처음 채워지는 반복, row 는 「새로 적기」에서 놓인 줄(0부터 9까지). */
 export type JournalRepeat = "" | "week" | "month" | "year";
-export type JournalItem = { id: string; name: string; color: string; repeat: JournalRepeat };
+export type JournalItem = { id: string; name: string; color: string; repeat: JournalRepeat; row: number };
+export const JOURNAL_ROWS = 10;
 export type Config = {
   journalItems: JournalItem[];
   items: CustomItem[]; fees: Fee[]; weights: Weights; lunch: { from: string; to: string };
@@ -78,8 +79,22 @@ const JOURNAL_DEFAULT: [string, string, string, JournalRepeat?][] = [
   ["support", "지원", "#22B8CF"], ["academy", "산학", "#9775FA"], ["work", "업무", "#5C7080"], ["condolence", "조문", "#212529"], ["visit", "병문안", "#F783AC"],
 ];
 
+/** 줄이 정해지지 않은 항목은 앞에서부터 한 줄 너비만큼 채워 넣고, 빈 줄은 없앤다. 항목은 늘 줄 순서대로 둔다. */
+function withRows(list: (Omit<JournalItem, "row"> & { row?: unknown })[]): JournalItem[] {
+  let at = 0, used = 0;
+  const out = list.map(x => {
+    const w = x.name.length * 11.3 + 19;
+    if (typeof x.row === "number" && Number.isInteger(x.row) && x.row >= 0) return { ...x, row: Math.min(JOURNAL_ROWS - 1, x.row) };
+    if (used && used + w > 540 && at < JOURNAL_ROWS - 1) { at++; used = 0; }
+    used += w;
+    return { ...x, row: at };
+  }).sort((a, b) => a.row - b.row);
+  const rows = [...new Set(out.map(x => x.row))];
+  return out.map(x => ({ ...x, row: rows.indexOf(x.row) }));
+}
+
 export const DEFAULT_CONFIG: Config = {
-  journalItems: JOURNAL_DEFAULT.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "" })),
+  journalItems: withRows(JOURNAL_DEFAULT.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "" }))),
   items: [],
   fees: [
     { name: "예시) 도수치료", price: 50000 },
@@ -132,8 +147,8 @@ export const cleanRepeat = (v: unknown): JournalRepeat => (REPEATS.includes(v as
 const journalItems = (v: unknown): JournalItem[] => {
   if (!Array.isArray(v)) return DEFAULT_CONFIG.journalItems;
   const seen = new Set<string>();
-  return v.map(x => ({ id: String(x?.id ?? "").trim().slice(0, 40), name: String(x?.name ?? "").trim().slice(0, 20), color: /^#[0-9a-f]{6}$/i.test(x?.color) ? String(x.color) : "#5C7080", repeat: cleanRepeat(x?.repeat) }))
-    .filter(x => x.id && x.name && !seen.has(x.id) && !!seen.add(x.id)).slice(0, 100);
+  return withRows(v.map(x => ({ id: String(x?.id ?? "").trim().slice(0, 40), name: String(x?.name ?? "").trim().slice(0, 20), color: /^#[0-9a-f]{6}$/i.test(x?.color) ? String(x.color) : "#5C7080", repeat: cleanRepeat(x?.repeat), row: x?.row }))
+    .filter(x => x.id && x.name && !seen.has(x.id) && !!seen.add(x.id)).slice(0, 100));
 };
 
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {

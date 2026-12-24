@@ -3,8 +3,9 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { inputCls } from "../../components/fields";
 import { voiceEntries } from "../../components/VoicePopup";
-import { ITEM_KEYS, PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
-import { HOURS, KPI, aggregate, fmtU, josa, top } from "../../lib/analysis";
+import { PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
+import { HOURS, KPI, aggregate, fmtU, top } from "../../lib/analysis";
+import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
 import { Card, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
@@ -25,11 +26,7 @@ export default function Person() {
     const p = prev ? aggregate(prev.idx, [me], prev.dates, cfg) : null;
     const team = aggregate(cur.idx, members, cur.dates, cfg);
     const people = members.map(m => ({ m, a: aggregate(cur.idx, [m], cur.dates, cfg) })).filter(x => x.a.pd);
-    const perPerson = (k: string) => (KPI[k].perDay || KPI[k].unit === "%" ? KPI[k].get(team) : people.length ? KPI[k].get(team) / people.length : 0);
-    const rank = (k: string) => {
-      const sorted = [...people].sort((x, y) => (KPI[k].lower ? KPI[k].get(x.a) - KPI[k].get(y.a) : KPI[k].get(y.a) - KPI[k].get(x.a)));
-      return { n: sorted.findIndex(x => x.m.id === me.id) + 1, of: sorted.length };
-    };
+    const { perPerson, rank } = compareTo(people, team);
     const lbl = cur.dates.map(d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`);
     const trend: ChartConfiguration = {
       type: "line",
@@ -47,8 +44,7 @@ export default function Person() {
       ] },
       options: { indexAxis: "y", plugins: { legend: { position: "bottom" } }, scales: { x: { beginAtZero: true } } },
     };
-    const pts = [...ITEM_KEYS.map(k => [itemLabel(cfg, k), a.points[k] ?? 0] as const), ...cfg.items.map(it => [it.label, a.points[`custom:${it.id}`] ?? 0] as const),
-      ["시작 전 보고 안 보냄·늦음", a.points.noStart ?? 0] as const, ["마감 보고 안 보냄·늦음", a.points.noEnd ?? 0] as const, ["미실시 없음", a.points.noMissed ?? 0] as const].filter(([, v]) => v);
+    const pts = pointRows(a, cfg);
     const points: ChartConfiguration = {
       type: "bar",
       data: { labels: pts.map(x => x[0]), datasets: [{ label: "점수", data: pts.map(x => Math.round(x[1] * 10) / 10), backgroundColor: pts.map(x => (x[1] < 0 ? "#C0352B" : "#2F855A")), borderRadius: 3 }] },
@@ -60,26 +56,9 @@ export default function Person() {
       options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
     };
     // 평일(월~금) 중 보고를 낸 날
-    const weekdays = cur.dates.filter(d => d <= today && ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())).length;
+    const weekdays = weekdaysOf(cur.dates, today);
 
-    const ins: { tone: "good" | "bad" | "info"; text: string }[] = [];
-    if (a.pd) {
-      for (const k of ["perDay", "feePerDay", "missRate", "score"]) {
-        const v = KPI[k].get(a), tv = perPerson(k);
-        if (!tv) continue;
-        const pp = KPI[k].unit === "%";
-        const d = pp ? v - tv : Math.round(((v - tv) / tv) * 100);
-        if (Math.abs(d) < (pp ? 1 : 5)) { ins.push({ tone: "info", text: `${josa(KPI[k].label, "은", "는")} 팀 평균과 비슷해요(${fmtU(v, KPI[k].unit)}).` }); continue; }
-        ins.push({ tone: (d > 0) !== !!KPI[k].lower ? "good" : "bad", text: `${josa(KPI[k].label, "이", "가")} 팀 평균(${fmtU(tv, KPI[k].unit)})보다 ${pp ? `${num(Math.abs(d))}%p` : `${Math.abs(d)}%`} ${d > 0 ? "높아요" : "낮아요"} (${fmtU(v, KPI[k].unit)}).` });
-      }
-      const rk = rank("perDay");
-      if (rk.of > 1) ins.push({ tone: "info", text: `한 사람당 하루 치료 환자로 팀 ${rk.of}명 중 ${rk.n}위예요.` });
-      if (p?.pd) { const t = KPI.treated.get(a), pt = KPI.treated.get(p); if (pt) { const d = Math.round(((t - pt) / pt) * 100); ins.push({ tone: d >= 0 ? "good" : "bad", text: `지난 기간보다 치료 환자가 ${Math.abs(d)}% ${d >= 0 ? "늘었어요" : "줄었어요"}(${num(pt)}명 → ${num(t)}명).` }); } }
-      const hr = top(a.hours, 1)[0];
-      if (hr) ins.push({ tone: "info", text: `스케줄 환자가 가장 많은 시간은 ${hr[0]}대예요.` });
-      if (a.pd > a.ended) ins.push({ tone: "bad", text: `마감 보고를 안 낸 날이 ${a.pd - a.ended}번 있어요.` });
-      if (weekdays && a.started < weekdays) ins.push({ tone: "info", text: `평일 ${weekdays}일 중 시작 전 보고는 ${a.started}일 냈어요(휴가·휴일 포함).` });
-    }
+    const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays);
     const voices = data ? voiceEntries(data.reports.filter(x => x.member_id === me.id), [me]) : [];
     return { a, p, perPerson, rank, ins, voices, weekdays, charts: { trend, items, points, hours } };
   }, [me, cfg, members, cur, prev, data, today]);
@@ -107,7 +86,7 @@ export default function Person() {
           <Card title="한눈에 보기" sub="팀 평균·지난 기간과 비교">
             <Insights items={r.ins} />
             <div className="mt-4 grid grid-cols-2 gap-2">
-              {RANKED.map(k => { const rk = r.rank(k); return (
+              {RANKED.map(k => { const rk = r.rank(k, me.id); return (
                 <div key={k} className="rounded-md bg-[#F5F8FA] px-3 py-2">
                   <p className="text-[13px] text-[#5B7180]">{KPI[k].label} 순위</p>
                   <p className="text-[18px] font-bold tabular-nums">{rk.n}<span className="text-[14px] font-normal text-[#5B7180]">위 / {rk.of}명</span></p>

@@ -585,7 +585,8 @@ app.put("/admin/viewers", leaderOnly, async c => {
 
 // --- 팀장 전용 설정 ---------------------------------------------------------------------------
 app.put("/admin/config", leaderOnly, async c => {
-  const cfg = mergeConfig((await body(c)).config as never);
+  // 일지 항목은 팀장일지 화면에서만 바꾼다. 설정 화면이 들고 있던 옛 값으로 덮지 않는다.
+  const cfg = { ...mergeConfig((await body(c)).config as never), journalItems: (await readConfig(c.env.DB)).journalItems };
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });
@@ -599,11 +600,11 @@ app.put("/admin/board-hidden", leaderOnly, async c => {
   return c.json({ config: cfg });
 });
 
-// 팀장일지 화면에서 끌어서 바꾼 항목 순서. 다른 설정은 건드리지 않는다.
-app.put("/admin/journal-order", leaderOnly, async c => {
-  const b = await body(c), ids = Array.isArray(b.ids) ? b.ids.map(String) : [], cfg = await readConfig(c.env.DB);
-  const at = (id: string) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
-  cfg.journalItems = [...cfg.journalItems].sort((x, y) => at(x.id) - at(y.id));
+// 팀장일지 화면에서 바꾼 일지 항목(이름·색·반복·줄·순서). 다른 설정은 건드리지 않는다.
+app.put("/admin/journal-items", leaderOnly, async c => {
+  const items = (await body(c)).items;
+  if (!Array.isArray(items)) return bad(c, "항목을 확인해 주세요");
+  const cfg = mergeConfig({ ...(await readConfig(c.env.DB)), journalItems: items as never });
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

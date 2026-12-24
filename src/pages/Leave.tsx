@@ -70,14 +70,10 @@ export default function LeavePage() {
   if (past) list.reverse();
 
   return (
-    <main className="mx-auto grid max-w-6xl gap-4 px-4 py-6 sm:px-6">
-      <div>
-        <h1 className="text-[26px] font-bold tracking-[-0.02em]">휴가</h1>
-        <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
-        <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 아래 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
-      </div>
+    <main className="mx-auto grid max-w-6xl gap-2.5 px-4 py-3 sm:px-6">
+      <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">휴가</h1>
 
-      <form onSubmit={e => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-3 rounded-lg bg-white px-5 py-4 shadow-[0_0_0_1px_#DCE5EA]">
+      <form onSubmit={e => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-lg bg-white px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
         <label className="grid gap-1 text-sm font-medium">이름
           {admin ? (
             <select value={form.memberId} onChange={e => setForm({ ...form, memberId: Number(e.target.value) })} className={`${inputCls} w-44`}>
@@ -120,6 +116,10 @@ export default function LeavePage() {
           </div>
         )}
       </Calendar>
+      <div>
+        <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 위 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
+      </div>
 
       <section className="rounded-lg bg-white p-5 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="mb-3 inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
