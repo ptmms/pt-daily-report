@@ -119,12 +119,11 @@ export default function LeavePage() {
   const people = admin ? [...members].sort((a, b) => Number(b.role === "leader") - Number(a.role === "leader")) : [me];
 
   return (
-    <main className="mx-auto grid max-w-7xl gap-2.5 px-4 py-3 sm:px-6">
+    <main className="mx-auto grid max-w-[1500px] gap-2.5 px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">휴가</h1>
         <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(v => !v)} title={onlyMine ? "모두의 휴가와 행사를 다시 보여요" : "내 휴가와 반차만 보여요"}
           className={`rounded-md border px-3 py-1 text-[14px] font-semibold ${onlyMine ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyMine ? "모두 보기" : "내 휴가만 보기"}</button>
-        {rows && <LeaveUsage rows={rows} people={people} today={today} colorOf={id => colors.get(id) ?? "#475569"} />}
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </div>
 
@@ -164,6 +163,7 @@ export default function LeavePage() {
         {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className={`${btn} py-2`}>취소</button>}
       </form>
 
+      <div className="grid items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_13.5rem]">
       <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange} holiday={holidayOf}
         onMove={move} preview={(key, from, to) => { const l = rows?.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
         extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span></>}>
@@ -187,9 +187,11 @@ export default function LeavePage() {
           </div>)}</div>;
         }}
       </Calendar>
+      {rows && <LeaveUsage rows={rows} people={people} today={today} colorOf={id => colors.get(id) ?? "#475569"} />}
+      </div>
       <div>
         <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
-        <p className="mt-1 text-[15px] text-[#5B7180]">오전반차인 날은 시작 전 보고를, 오후반차인 날은 마감 보고를 못 내도 평가 점수에 반영하지 않아요. 반차는 그날 시작 전 보고의 「오전반휴·오후반휴」에 자동으로 켜지고, 휴가는 둘 다 켜져요. 소진율에서 반차는 0.5일이고 주말과 공휴일은 세지 않아요.</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">오전반차인 날은 시작 전 보고를, 오후반차인 날은 마감 보고를 못 내도 평가 점수에 반영하지 않아요. 반차는 그날 시작 전 보고의 「오전반휴·오후반휴」에 자동으로 켜지고, 휴가는 둘 다 켜져요. 휴가가 있는 날의 반휴는 휴가 메뉴에서만 바꿔요. 소진율에서 반차는 0.5일이고 주말과 공휴일은 세지 않아요.</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">여러 날 휴가는 이름을 한 번 누르면 전체, 한 번 더 누르면 누른 날만 골라져요. 행사는 누구나 넣을 수 있고, 넣은 사람과 관리자가 고칠 수 있어요.</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 위 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
       </div>

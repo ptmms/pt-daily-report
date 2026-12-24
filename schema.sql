@@ -169,3 +169,14 @@ CREATE TABLE IF NOT EXISTS team_events (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS team_events_day ON team_events (start_date, end_date);
+
+-- 본인이 일일 보고로 낸 시작 전 보고의 사본. 「이전 제출 스케줄 불러오기」는 이것만 읽는다.
+-- locked: 다른 사람이 그 보고를 고친 뒤인가(1이면 본인이 일일 보고에서 다시 낼 때까지 사본을 바꾸지 않는다).
+CREATE TABLE IF NOT EXISTS own_starts (
+  member_id INTEGER NOT NULL,
+  work_date TEXT NOT NULL,
+  data TEXT NOT NULL,
+  saved_at TEXT NOT NULL,
+  locked INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (member_id, work_date)
+);

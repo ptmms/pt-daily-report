@@ -11,7 +11,7 @@ const TONE = { 추가: "text-[#0B6B4F]", 수정: "text-[#A86A00]", 삭제: "text
 
 /** 전체스케줄 엑셀 내려받기·올리기. 올리면 달라지는 것을 먼저 보여 주고, 확인해야 저장한다. */
 export default function ScheduleExcel({ date, canUpload, onSaved }: { date: string; canUpload: boolean; onSaved: () => void }) {
-  const { me, admin, today, config, can } = useSession();
+  const { me, today, config, can } = useSession();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -23,7 +23,7 @@ export default function ScheduleExcel({ date, canUpload, onSaved }: { date: stri
   const down = () => run("down", async () => { const [x, d] = await Promise.all([excel(), read(date)]); x.downloadSchedule(d, date, config); setMsg({ ok: "엑셀 파일을 내려받았어요" }); });
   const pick = (file?: File) => { if (file) run("read", async () => {
     setPlan(null);
-    const x = await excel(), who = { admin, canReport: can("report"), me: me!.id, today };
+    const x = await excel(), who = { all: (await read(date)).all, canReport: can("report"), me: me!.id, today };
     setPlan(await x.planSchedule(file, config, today, read, (id, d) => canEditSchedule(who, id, d)));
   }); };
   const save = () => run("up", async () => {

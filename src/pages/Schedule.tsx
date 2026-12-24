@@ -27,13 +27,14 @@ const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule() {
-  const { me, admin, today, config, can } = useSession(), canReport = can("report");
+  const { me, today, config, can } = useSession(), canReport = can("report");
   const [date, setDate] = useState(today);
   const [data, setData] = useState<{ date: string; d: DayData } | null>(null);
   const [part, setPart] = useState("");
   const [edit, setEdit] = useState<{ from: Spot | null; to: Spot; patient: Patient } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
+  const all = !!data?.d.all;
   const box = useRef<HTMLDivElement>(null);
   const asked = useRef(date);
   asked.current = date;
@@ -61,9 +62,9 @@ export default function Schedule() {
     return list.map(m => {
       const { report, start } = dayStart(data.d, m.id, date), listed = schedulePatients(start, config.lunch);
       const tx = MAIN_TX.flatMap((t): [string, number][] => { const n = listed.filter(p => p.tx.includes(t)).length; return n ? [[t, n]] : []; });
-      return { m, report, start, half: halfOf(halves, m.id, date), off: onLeave(leaves, m.id, date), can: canEditSchedule({ admin, canReport, me: me?.id ?? 0, today }, m.id, date), slots: makeSlots(start.interval, config.lunch), count: listed.length, tx };
+      return { m, report, start, half: halfOf(halves, m.id, date), off: onLeave(leaves, m.id, date), can: canEditSchedule({ all, canReport, me: me?.id ?? 0, today }, m.id, date), slots: makeSlots(start.interval, config.lunch), count: listed.length, tx };
     });
-  }, [data, date, admin, me, today, config.lunch, canReport]);
+  }, [data, date, all, me, today, config.lunch, canReport]);
   const shown = part ? cols.filter(c => c.m.part === part) : cols;
   const latest = useRef({ cols, busy });
   latest.current = { cols, busy };
@@ -186,7 +187,7 @@ export default function Schedule() {
       </p>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
         <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#F0B9A0] bg-[#FFF0E8]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원</span>
-        <span className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${admin ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${admin ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
+        <span className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
       </div>
 
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />

@@ -151,6 +151,8 @@ export const DEFAULT_CONFIG: Config = {
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
 export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
 
+/** 팀원 id 목록 */
+export const cleanIds = (v: unknown): number[] => (Array.isArray(v) ? [...new Set(v.map(Number))].filter(n => Number.isInteger(n) && n > 0).slice(0, 200) : []);
 const strList = (v: unknown, d: string[]) => {
   if (!Array.isArray(v)) return d;
   const l = [...new Set(v.map(String).map(s => s.trim()).filter(s => s && s !== OTHER))];
@@ -198,7 +200,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     rxGroups: groups(c.rxGroups),
     itemLabels: c.itemLabels && typeof c.itemLabels === "object" ? Object.fromEntries(Object.entries(c.itemLabels).filter(([, v]) => typeof v === "string" && v.trim())) : {},
     hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
-    boardHidden: Array.isArray(c.boardHidden) ? c.boardHidden.map(Number).filter(n => Number.isInteger(n) && n > 0) : [],
+    boardHidden: cleanIds(c.boardHidden),
     boardOnSchedule: c.boardOnSchedule === true,
     openRows: c.openRows && typeof c.openRows === "object" ? Object.fromEntries(Object.entries(c.openRows).filter(([id, v]) => /^[1-9]\d*$/.test(id) && Array.isArray(v)).map(([id, v]) => [id, OPEN_ROWS.filter(k => v.includes(k))])) : {},
   };

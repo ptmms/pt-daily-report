@@ -27,7 +27,9 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked }: {
+  /** 휴가나 반차가 들어 있는 날: 반휴는 휴가 메뉴를 따르고 여기서 바꾸지 않는다 */
+  halfLocked?: boolean;
   value: StartReport; onChange: (v: StartReport) => void; config: Config; onLoadPrevious?: () => void;
   /** 오후 시간표 아래에 붙는 칸(팀장 지시사항) */
   pmFooter?: ReactNode;
@@ -185,8 +187,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     <div className="min-w-0">
       <div className="mb-1.5 flex items-center gap-2">
         <h4 className="text-[15px] font-semibold">{title}</h4>
-        <button type="button" role="switch" aria-checked={value[flag]} onClick={() => onChange({ ...value, [flag]: !value[flag] })}
-          className={`ml-auto rounded-md border px-3 py-1 text-[14px] font-semibold ${value[flag] ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
+        <button type="button" role="switch" aria-checked={value[flag]} disabled={halfLocked} title={halfLocked ? "휴가 메뉴에 넣은 대로 켜져요. 휴가 메뉴에서 바꿔 주세요" : undefined} onClick={() => onChange({ ...value, [flag]: !value[flag] })}
+          className={`ml-auto rounded-md border px-3 py-1 text-[14px] font-semibold disabled:cursor-not-allowed ${value[flag] ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
           {halfLabel}{value[flag] ? " 중" : ""}
         </button>
       </div>
