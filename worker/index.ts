@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type DateRange, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, shiftMonth, todayKst } from "../src/domain";
+import { ADMIN_VIEWS, type DateRange, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, todayKst, toggleDay } from "../src/domain";
 import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
 type Me = { id: number; name: string; part: string; role: string; must_change: number };
@@ -54,7 +54,7 @@ const auth: MiddlewareHandler<Env> = async (c, next) => {
   const admin = leader || (await isDelegate(c.env.DB, me.id));
   c.set("admin", admin);
   const own = leader ? [] : (await readViews(c.env.DB))[me.id] ?? [];
-  c.set("views", VIEW_MENUS.filter(k => leader || own.includes(k) || (admin && (REPORT_VIEWS as readonly View[]).includes(k))));
+  c.set("views", VIEW_MENUS.filter(k => leader || own.includes(k) || (admin && (ADMIN_VIEWS as readonly View[]).includes(k))));
   await next();
 };
 const adminOnly: MiddlewareHandler<Env> = async (c, next) => {
@@ -107,6 +107,7 @@ app.use("/reports/*", auth);
 app.use("/reports", auth);
 app.use("/leaves/*", auth);
 app.use("/leaves", auth);
+app.use("/schedule", auth);
 app.use("/instructions", auth);
 app.use("/instructions/*", auth);
 app.use("/journal/*", auth, journalAccess);
@@ -153,67 +154,116 @@ app.put("/me/menu", async c => {
   return c.json({ menu });
 });
 
-// --- 휴가 -----------------------------------------------------------------------------------
-// 누구나 전체 일정을 보고 자기 휴가를 넣고 고치고 지운다. 관리자는 모두의 것을 다룬다.
+// --- 휴가·반차·행사 --------------------------------------------------------------------------
+// 누구나 전체 일정을 보고 자기 것을 넣고 고치고 지운다. 관리자는 모두의 것을 다룬다.
 app.get("/leaves", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const { results } = await c.env.DB.prepare(`SELECT l.id, l.member_id, l.start_date, l.end_date, l.edited_by, m.name, m.part FROM leaves l JOIN members m ON m.id = l.member_id
-    WHERE m.active = 1 AND l.start_date <= ? AND l.end_date >= ? ORDER BY l.start_date, m.sort, l.id`).bind(to, from).all();
-  return c.json({ leaves: results });
+  const [l, h, e] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT l.id, l.member_id, l.start_date, l.end_date, l.edited_by, m.name, m.part FROM leaves l JOIN members m ON m.id = l.member_id
+      WHERE m.active = 1 AND l.start_date <= ? AND l.end_date >= ? ORDER BY l.start_date, m.sort, l.id`).bind(to, from),
+    c.env.DB.prepare(`SELECT h.id, h.member_id, h.day, h.half, m.name, m.part FROM half_leaves h JOIN members m ON m.id = h.member_id
+      WHERE m.active = 1 AND h.day BETWEEN ? AND ? ORDER BY h.day, m.sort`).bind(from, to),
+    c.env.DB.prepare(`SELECT e.id, e.member_id, e.start_date, e.end_date, e.text, COALESCE(m.name, '') name FROM team_events e LEFT JOIN members m ON m.id = e.member_id
+      WHERE e.start_date <= ? AND e.end_date >= ? ORDER BY e.start_date, e.id`).bind(to, from),
+  ]);
+  return c.json({ leaves: l.results, halves: h.results, events: e.results });
 });
 
-/** 입력값과 권한을 확인한다. 문제가 있으면 응답을, 없으면 저장할 값을 돌려준다. 떨어진 날은 ranges 로 여러 묶음을 한 번에 보낸다. */
-async function checkLeave(c: Context<Env>, id: number) {
-  const b = await body(c), me = c.get("me");
-  const memberId = b.memberId === undefined ? me.id : Number(b.memberId);
-  const raw = (Array.isArray(b.ranges) ? b.ranges : [{ start: b.start, end: b.end }]) as Partial<DateRange>[];
-  if (!c.get("admin") && memberId !== me.id) return { res: bad(c, "내 휴가만 넣고 고칠 수 있어요", 403) };
-  if (!raw.length || raw.length > 200) return { res: bad(c, "휴가 날짜를 골라 주세요") };
+const LEAVE_TABLE = { leave: "leaves", half: "half_leaves", event: "team_events" } as const;
+type LeaveType = keyof typeof LEAVE_TABLE;
+type OldLeave = { type: LeaveType; id: number; member_id: number; start: string; end: string; half: Half | ""; edited_by: string };
+/** 고치거나 지울 것을 읽고 권한을 확인한다. */
+async function oldLeave(c: Context<Env>, type: unknown, id: number): Promise<{ res: Response; old?: undefined } | { res?: undefined; old: OldLeave }> {
+  if (type !== "leave" && type !== "half" && type !== "event") return { res: bad(c, "잘못된 요청이에요") };
+  const r = await c.env.DB.prepare(type === "half" ? "SELECT member_id, day start, day end, half, edited_by FROM half_leaves WHERE id = ?" : `SELECT member_id, start_date start, end_date end, '' half, edited_by FROM ${LEAVE_TABLE[type]} WHERE id = ?`)
+    .bind(id).first<Omit<OldLeave, "type" | "id">>();
+  if (!r) return { res: bad(c, "이미 지워졌거나 바뀐 일정이에요. 새로고침해 주세요", 404) };
+  if (!c.get("admin") && r.member_id !== c.get("me").id) return { res: bad(c, type === "event" ? "내가 넣은 행사만 고치고 지울 수 있어요" : "내 휴가만 고치고 지울 수 있어요", 403) };
+  return { old: { ...r, type, id } };
+}
+const addLeave = (c: Context<Env>, memberId: number, r: DateRange, by = c.get("me").name) =>
+  c.env.DB.prepare("INSERT INTO leaves (member_id, start_date, end_date, edited_by, updated_at) VALUES (?, ?, ?, ?, ?)").bind(memberId, r.start, r.end, by, now());
+/** 반차를 그날 시작 전 보고의 반휴 표시에 옮긴다. 지난 보고서는 관리자가 넣은 반차만 바꾼다(보고서를 고치는 권한과 같다). */
+const markHalf = (c: Context<Env>, memberId: number, day: string, half: Half, on: boolean) => (!c.get("admin") && day < todayKst() ? [] : [
+  c.env.DB.prepare(`UPDATE reports SET data = json_set(data, '$.${half === "am" ? "halfAm" : "halfPm"}', json(?)), updated_at = ? WHERE member_id = ? AND work_date = ? AND kind = 'start'`).bind(on ? "true" : "false", now(), memberId, day),
+]);
+/** 옛 일정을 없애는 문장들. day 를 주면 이어진 휴가에서 그날만 빼고 나머지는 남긴다. */
+function dropOld(c: Context<Env>, o: OldLeave, day?: string) {
+  const stmts = [c.env.DB.prepare(`DELETE FROM ${LEAVE_TABLE[o.type]} WHERE id = ?`).bind(o.id)];
+  if (o.type === "half" && o.half) stmts.push(...markHalf(c, o.member_id, o.start, o.half, false));
+  if (o.type === "leave" && day) stmts.push(...toggleDay([{ start: o.start, end: o.end }], day).map(r => addLeave(c, o.member_id, r, o.edited_by)));
+  return stmts;
+}
+
+/**
+ * 넣기와 고치기. kind: leave(휴가) / am·pm(반차) / event(행사). 떨어진 날은 ranges 로 여러 묶음을 한 번에 보낸다.
+ * from { type, id, day } 을 주면 그것을 바꾼다. day 까지 주면 이어진 휴가에서 그날만 바꾼다.
+ */
+app.post("/leaves", async c => {
+  const b = await body(c), me = c.get("me"), db = c.env.DB, kind = b.kind ?? "leave";
+  if (kind !== "leave" && kind !== "am" && kind !== "pm" && kind !== "event") return bad(c, "휴가 종류를 골라 주세요");
+  const raw = (Array.isArray(b.ranges) ? b.ranges : []) as Partial<DateRange>[], text = clean(b.text, 100);
+  if (!raw.length || raw.length > 200) return bad(c, "날짜를 골라 주세요");
+  if (kind === "event" && !text) return bad(c, "행사 내용을 적어 주세요");
   const ranges: DateRange[] = [];
   for (const r of raw) {
-    if (!realDate(r?.start) || !realDate(r.end) || r.end < r.start) return { res: bad(c, "휴가 시작일과 종료일을 확인해 주세요") };
-    if (r.end > addDays(r.start, 365)) return { res: bad(c, "휴가는 한 번에 1년까지만 넣을 수 있어요") };
+    if (!realDate(r?.start) || !realDate(r.end) || r.end < r.start) return bad(c, "시작일과 종료일을 확인해 주세요");
+    if (r.end > addDays(r.start, 365)) return bad(c, "한 번에 1년까지만 넣을 수 있어요");
     ranges.push({ start: r.start, end: r.end });
   }
-  ranges.sort((a, b) => a.start.localeCompare(b.start));
-  if (ranges.some((r, i) => i > 0 && r.start <= ranges[i - 1].end)) return { res: bad(c, "고른 날짜가 서로 겹쳐요") };
-  if (!(await c.env.DB.prepare("SELECT id FROM members WHERE id = ? AND active = 1").bind(memberId).first())) return { res: bad(c, "없는 팀원이에요", 404) };
-  const { results } = await c.env.DB.prepare("SELECT start_date, end_date FROM leaves WHERE member_id = ? AND id <> ? AND start_date <= ? AND end_date >= ? ORDER BY start_date").bind(memberId, id, ranges[ranges.length - 1].end, ranges[0].start).all<{ start_date: string; end_date: string }>();
-  const dup = results.find(l => ranges.some(r => l.start_date <= r.end && l.end_date >= r.start));
-  if (dup) return { res: bad(c, `이미 넣은 휴가(${dup.start_date} ~ ${dup.end_date})와 겹쳐요`, 409) };
-  return { memberId, ranges };
-}
-const addLeave = (c: Context<Env>, memberId: number, r: DateRange) =>
-  c.env.DB.prepare("INSERT INTO leaves (member_id, start_date, end_date, edited_by, updated_at) VALUES (?, ?, ?, ?, ?)").bind(memberId, r.start, r.end, c.get("me").name, now());
-async function ownLeave(c: Context<Env>, id: number) {
-  const l = await c.env.DB.prepare("SELECT member_id FROM leaves WHERE id = ?").bind(id).first<{ member_id: number }>();
-  if (!l) return bad(c, "이미 지워진 휴가예요", 404);
-  return c.get("admin") || l.member_id === c.get("me").id ? null : bad(c, "내 휴가만 고치고 지울 수 있어요", 403);
-}
+  ranges.sort((x, y) => x.start.localeCompare(y.start));
+  if (ranges.some((r, i) => i > 0 && r.start <= ranges[i - 1].end)) return bad(c, "고른 날짜가 서로 겹쳐요");
 
-app.post("/leaves", async c => {
-  const v = await checkLeave(c, 0);
-  if (v.res) return v.res;
-  await c.env.DB.batch(v.ranges.map(r => addLeave(c, v.memberId, r)));
+  const f = b.from as { type?: unknown; id?: unknown; day?: unknown } | undefined;
+  let old: OldLeave | undefined, day: string | undefined;
+  if (f) {
+    const x = await oldLeave(c, f.type, Number(f.id));
+    if (x.res) return x.res;
+    old = x.old;
+    if ((old.type === "event") !== (kind === "event")) return bad(c, "행사와 휴가는 서로 바꿀 수 없어요. 지우고 새로 넣어 주세요");
+    if (f.day !== undefined) {
+      if (old.type !== "leave" || !realDate(f.day) || f.day < old.start || f.day > old.end) return bad(c, "그날 휴가가 바뀌었어요. 새로고침해 주세요", 409);
+      day = f.day;
+    }
+  }
+  const drop = old ? dropOld(c, old, day) : [];
+
+  if (kind === "event") {
+    // 고칠 때는 처음 넣은 사람을 그대로 둔다.
+    await db.batch([...drop, ...ranges.map(r => db.prepare("INSERT INTO team_events (member_id, start_date, end_date, text, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(old?.member_id ?? me.id, r.start, r.end, text, me.name, now()))]);
+    return c.json({ ok: true }, 201);
+  }
+
+  const memberId = b.memberId === undefined ? me.id : Number(b.memberId);
+  if (!c.get("admin") && memberId !== me.id) return bad(c, "내 휴가만 넣고 고칠 수 있어요", 403);
+  if (!(await db.prepare("SELECT id FROM members WHERE id = ? AND active = 1").bind(memberId).first())) return bad(c, "없는 팀원이에요", 404);
+  const lo = ranges[0].start, hi = ranges[ranges.length - 1].end, hit = (s: string, e: string) => ranges.some(r => s <= r.end && e >= r.start);
+  const [l, h] = await db.batch<{ id: number; s: string; e: string }>([
+    db.prepare("SELECT id, start_date s, end_date e FROM leaves WHERE member_id = ? AND start_date <= ? AND end_date >= ? ORDER BY start_date").bind(memberId, hi, lo),
+    db.prepare("SELECT id, day s, day e FROM half_leaves WHERE member_id = ? AND day BETWEEN ? AND ? ORDER BY day").bind(memberId, lo, hi),
+  ]);
+  const kept = l.results.flatMap(x => (old?.type !== "leave" || x.id !== old.id ? [x] : day ? toggleDay([{ start: x.s, end: x.e }], day).map(r => ({ s: r.start, e: r.end })) : []));
+  const dup = kept.find(x => hit(x.s, x.e));
+  if (dup) return bad(c, `이미 넣은 휴가(${dup.s} ~ ${dup.e})와 겹쳐요`, 409);
+  const half = h.results.find(x => hit(x.s, x.e) && !(old?.type === "half" && old.id === x.id));
+  if (half) return bad(c, `${half.s}에 이미 넣은 반차가 있어요. 반차를 먼저 고치거나 지워 주세요`, 409);
+  if (kind === "leave") await db.batch([...drop, ...ranges.map(r => addLeave(c, memberId, r))]);
+  else {
+    const days = rangeDates(ranges);
+    if (days.length > 60) return bad(c, "반차는 한 번에 60일까지만 넣을 수 있어요");
+    await db.batch([...drop, ...days.flatMap(d => [
+      db.prepare("INSERT INTO half_leaves (member_id, day, half, edited_by, updated_at) VALUES (?, ?, ?, ?, ?)").bind(memberId, d, kind, me.name, now()),
+      ...markHalf(c, memberId, d, kind, true),
+    ])]);
+  }
   return c.json({ ok: true }, 201);
 });
-app.put("/leaves/:id", async c => {
-  const id = Number(c.req.param("id")), no = await ownLeave(c, id);
-  if (no) return no;
-  const v = await checkLeave(c, id);
-  if (v.res) return v.res;
-  const [first, ...rest] = v.ranges;
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE leaves SET member_id = ?, start_date = ?, end_date = ?, edited_by = ?, updated_at = ? WHERE id = ?").bind(v.memberId, first.start, first.end, c.get("me").name, now(), id),
-    ...rest.map(r => addLeave(c, v.memberId, r)),
-  ]);
-  return c.json({ ok: true });
-});
-app.delete("/leaves/:id", async c => {
-  const id = Number(c.req.param("id")), no = await ownLeave(c, id);
-  if (no) return no;
-  await c.env.DB.prepare("DELETE FROM leaves WHERE id = ?").bind(id).run();
+app.delete("/leaves/:type/:id", async c => {
+  const x = await oldLeave(c, c.req.param("type"), Number(c.req.param("id"))), day = c.req.query("day");
+  if (x.res) return x.res;
+  if (day !== undefined && (x.old.type !== "leave" || !realDate(day) || day < x.old.start || day > x.old.end)) return bad(c, "그날 휴가가 바뀌었어요. 새로고침해 주세요", 409);
+  await c.env.DB.batch(dropOld(c, x.old, day));
   return c.json({ ok: true });
 });
 
@@ -244,6 +294,7 @@ app.get("/journal/stamp", async c => {
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(sort), 0) t FROM journal_order"),
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(entry_id * CAST(julianday(day) AS INTEGER)), 0) t FROM journal_done"),
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(goal_id * CAST(julianday(period || '-01') AS INTEGER) * (CASE state WHEN 'done' THEN 1 ELSE 2 END)), 0) t FROM goal_state"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(sort * goal_id), 0) t FROM goal_order"),
   ]);
   return c.json({ stamp: r.map(x => { const v = (x.results[0] ?? {}) as { n?: number; t?: number | string }; return `${v.n ?? 0}:${v.t ?? ""}`; }).join("|") });
 });
@@ -338,8 +389,8 @@ app.get("/journal/goals", async c => {
   const m = c.req.query("month");
   if (!ymOk(m)) return bad(c, "달을 골라 주세요");
   const { results } = await c.env.DB.prepare(`SELECT g.id, g.month, g.text, g.yearly, s.state FROM goals g
-    LEFT JOIN goal_state s ON s.goal_id = g.id AND s.period = ?
-    WHERE g.month = ? OR (g.yearly = 1 AND substr(g.month, 6, 2) = ? AND g.month < ?) ORDER BY g.id`).bind(m, m, m.slice(5), m).all();
+    LEFT JOIN goal_state s ON s.goal_id = g.id AND s.period = ? LEFT JOIN goal_order o ON o.goal_id = g.id
+    WHERE g.month = ? OR (g.yearly = 1 AND substr(g.month, 6, 2) = ? AND g.month < ?) ORDER BY o.sort IS NULL, o.sort, g.id`).bind(m, m, m.slice(5), m).all();
   return c.json({ goals: results });
 });
 app.post("/journal/goals", async c => {
@@ -348,6 +399,12 @@ app.post("/journal/goals", async c => {
   if (!text) return bad(c, "내용을 적어 주세요");
   await c.env.DB.prepare("INSERT INTO goals (month, text, yearly, updated_at) VALUES (?, ?, ?, ?)").bind(b.month, text, b.yearly ? 1 : 0, now()).run();
   return c.json({ ok: true }, 201);
+});
+// 끌어서 정한 중점사항 순서. 새로 적은 것은 늘 맨 뒤에 온다.
+app.post("/journal/goals/sort", async c => {
+  const b = await body(c), ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(Number) : [])].filter(Number.isInteger).slice(0, 500);
+  if (ids.length) await c.env.DB.batch(ids.map((id, i) => c.env.DB.prepare("INSERT INTO goal_order (goal_id, sort) VALUES (?, ?) ON CONFLICT(goal_id) DO UPDATE SET sort = excluded.sort").bind(id, i + 1)));
+  return c.json({ ok: true });
 });
 app.put("/journal/goals/:id", async c => {
   const b = await body(c), text = typeof b.text === "string" ? clean(b.text, 200) : null;
@@ -383,6 +440,7 @@ app.delete("/journal/goals/:id", async c => {
   const id = Number(c.req.param("id"));
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM goal_state WHERE goal_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM goal_order WHERE goal_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM goals WHERE id = ?").bind(id),
   ]);
   return c.json({ ok: true });
@@ -408,13 +466,14 @@ app.get("/reports/last-start", async c => {
 app.get("/reports/history", async c => {
   const { results } = await c.env.DB.prepare("SELECT work_date, kind, data, submitted_at, updated_at, edited_by FROM reports WHERE member_id = ? ORDER BY work_date DESC LIMIT 120").bind(c.get("me").id).all();
   const id = c.get("me").id, oldest = String(results.at(-1)?.work_date ?? todayKst());
-  const [att, leaves, worked, mine] = await c.env.DB.batch<Record<string, unknown>>([
+  const [att, leaves, worked, mine, halves] = await c.env.DB.batch<Record<string, unknown>>([
     c.env.DB.prepare("SELECT work_date, score FROM attendance WHERE member_id = ? ORDER BY work_date DESC LIMIT 120").bind(id),
     c.env.DB.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE member_id = ? AND end_date >= ?").bind(id, oldest),
     c.env.DB.prepare("SELECT DISTINCT work_date FROM reports WHERE work_date >= ?").bind(oldest),
     c.env.DB.prepare("SELECT created_at FROM members WHERE id = ?").bind(id),
+    c.env.DB.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE member_id = ? AND day >= ?").bind(id, oldest),
   ]);
-  return c.json({ reports: results.map(parseRow), attendance: att.results, leaves: leaves.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
+  return c.json({ reports: results.map(parseRow), attendance: att.results, leaves: leaves.results, halves: halves.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
 });
 
 async function saveReport(db: D1Database, date: string, memberId: number, kind: string, data: unknown, editor: string) {
@@ -451,20 +510,62 @@ app.put("/instructions/:id/reply", async c => {
   return c.json({ ok: true, reply_at: reply ? t : null });
 });
 
+// --- 전체스케줄 ------------------------------------------------------------------------------
+// 하루치 시작 전 보고를 한꺼번에 본다. 일일 보고와 같은 reports 를 읽고 쓰므로 어느 쪽에서 고쳐도 서로 반영된다.
+app.get("/schedule", async c => {
+  const date = c.req.query("date");
+  if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  const db = c.env.DB, [m, r, l, h, e] = await db.batch([
+    db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
+    db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
+    db.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
+    db.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day = ?").bind(date),
+    db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
+  ]);
+  return c.json({ members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results });
+});
+/**
+ * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
+ * 그 사이 누가 고쳤으면 아무것도 저장하지 않고 409 를 돌려준다.
+ */
+app.put("/schedule", async c => {
+  const b = await body(c), date = b.date, me = c.get("me"), db = c.env.DB, t = now();
+  if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
+  if (!realDate(date)) return bad(c, "날짜를 골라 주세요");
+  const list = (Array.isArray(b.changes) ? b.changes : []).map((x: Record<string, unknown>) => ({ id: Number(x?.memberId), base: String(x?.base ?? ""), json: JSON.stringify(normalizeStart(x?.data)) }));
+  if (!list.length || list.length > 2 || new Set(list.map(x => x.id)).size !== list.length || list.some(x => x.json.length > 100_000)) return bad(c, "잘못된 요청이에요");
+  // 관리자는 모두의 것을, 팀원은 이미 낸 자기 것만 당일에 고친다(일일 보고와 같은 권한).
+  if (!c.get("admin") && list.some(x => x.id !== me.id || date !== todayKst() || !x.base)) return bad(c, "내 오늘 스케줄만 고칠 수 있어요", 403);
+  const marks = list.map(() => "?").join(", "), ids = list.map(x => x.id);
+  const [m, r] = await db.batch<{ id: number; at: string }>([
+    db.prepare(`SELECT id, '' at FROM members WHERE active = 1 AND id IN (${marks})`).bind(...ids),
+    db.prepare(`SELECT member_id id, updated_at at FROM reports WHERE work_date = ? AND kind = 'start' AND member_id IN (${marks})`).bind(date, ...ids),
+  ]);
+  if (m.results.length !== list.length) return bad(c, "없는 팀원이에요", 404);
+  const at = new Map(r.results.map(x => [x.id, x.at]));
+  if (list.some(x => (at.get(x.id) ?? "") !== x.base)) return bad(c, "그 사이 다른 곳에서 스케줄이 바뀌었어요. 새 내용을 불러왔으니 다시 해 주세요", 409);
+  await db.batch(list.map(x => db.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, 'start', ?, ?, ?, ?)
+    ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
+    .bind(date, x.id, x.json, t, t, x.id === me.id ? "" : me.name)));
+  return c.json({ ok: true });
+});
+
 // --- 관리자 ---------------------------------------------------------------------------------
 app.get("/admin/range", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const [m, r, a, i, l] = await c.env.DB.batch([
+  const [m, r, a, i, l, h] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT id, name, part, role, sort, active, created_at FROM members ORDER BY sort, id"),
     c.env.DB.prepare("SELECT * FROM reports WHERE work_date BETWEEN ? AND ? ORDER BY work_date").bind(from, to),
     c.env.DB.prepare("SELECT * FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
     c.env.DB.prepare("SELECT * FROM instructions WHERE work_date BETWEEN ? AND ? ORDER BY id").bind(from, to),
     // 「내일도 휴가」 표시를 위해 다음 날까지 읽는다.
     c.env.DB.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(addDays(to, 1), from),
+    c.env.DB.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day BETWEEN ? AND ?").bind(from, to),
   ]);
   return c.json({
-    members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results,
+    members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
     config: await readConfig(c.env.DB), version: await rangeVersion(c.env.DB, from, to),
   });
 });
@@ -477,6 +578,7 @@ async function rangeVersion(db: D1Database, from: string, to: string) {
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM app_config"),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM leaves"),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM half_leaves"),
     db.prepare("SELECT COUNT(*) n, GROUP_CONCAT(name || part || active || sort) t FROM members"),
   ]);
   return rows.map(r => { const x = (r.results[0] ?? {}) as { n?: number; t?: string }; return `${x.n ?? 0}:${x.t ?? ""}`; }).join("|");
@@ -494,15 +596,19 @@ app.get("/admin/news", leaderOnly, async c => {
   // 처음이거나 값이 이상하면 지금부터 센다. 오래 비웠어도 7일 앞까지만 본다.
   if (Number.isNaN(Date.parse(q))) return c.json({ at, items: [] });
   const after = [new Date(q).toISOString(), new Date(Date.now() - 7 * 86400e3).toISOString()].sort()[1];
-  const [r, i, l] = await db.batch([
+  const [r, i, l, h, e] = await db.batch([
     db.prepare(`SELECT r.kind, r.work_date date, r.updated_at at, r.submitted_at <> r.updated_at edited, m.id member_id, m.name FROM reports r JOIN members m ON m.id = r.member_id
       WHERE r.updated_at > ? AND r.updated_at <= ? AND r.edited_by = '' AND r.member_id <> ? ORDER BY r.updated_at DESC LIMIT 50`).bind(after, at, me.id),
     db.prepare(`SELECT 'reply' kind, i.id, i.work_date date, i.reply_at at, 0 edited, m.id member_id, m.name FROM instructions i JOIN members m ON m.id = i.member_id
       WHERE i.reply_at > ? AND i.reply_at <= ? AND i.reply <> '' AND i.member_id <> ? ORDER BY i.reply_at DESC LIMIT 50`).bind(after, at, me.id),
     db.prepare(`SELECT 'leave' kind, l.id, l.start_date date, l.updated_at at, 0 edited, m.id member_id, m.name FROM leaves l JOIN members m ON m.id = l.member_id
       WHERE l.updated_at > ? AND l.updated_at <= ? AND l.edited_by <> ? ORDER BY l.updated_at DESC LIMIT 50`).bind(after, at, me.name),
+    db.prepare(`SELECT 'half' kind, h.id, h.day date, h.updated_at at, 0 edited, m.id member_id, m.name FROM half_leaves h JOIN members m ON m.id = h.member_id
+      WHERE h.updated_at > ? AND h.updated_at <= ? AND h.edited_by <> ? ORDER BY h.updated_at DESC LIMIT 50`).bind(after, at, me.name),
+    db.prepare(`SELECT 'event' kind, e.id, e.start_date date, e.updated_at at, 0 edited, m.id member_id, m.name FROM team_events e JOIN members m ON m.id = e.member_id
+      WHERE e.updated_at > ? AND e.updated_at <= ? AND e.edited_by <> ? ORDER BY e.updated_at DESC LIMIT 50`).bind(after, at, me.name),
   ]);
-  const items = [...r.results, ...i.results, ...l.results] as { at: string }[];
+  const items = [...r.results, ...i.results, ...l.results, ...h.results, ...e.results] as { at: string }[];
   return c.json({ at, items: items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50) });
 });
 
@@ -586,7 +692,8 @@ app.put("/admin/viewers", leaderOnly, async c => {
 // --- 팀장 전용 설정 ---------------------------------------------------------------------------
 app.put("/admin/config", leaderOnly, async c => {
   // 일지 항목은 팀장일지 화면에서만 바꾼다. 설정 화면이 들고 있던 옛 값으로 덮지 않는다.
-  const cfg = { ...mergeConfig((await body(c)).config as never), journalItems: (await readConfig(c.env.DB)).journalItems };
+  const { journalItems, journalEmojis } = await readConfig(c.env.DB);
+  const cfg = { ...mergeConfig((await body(c)).config as never), journalItems, journalEmojis };
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });
@@ -600,11 +707,11 @@ app.put("/admin/board-hidden", leaderOnly, async c => {
   return c.json({ config: cfg });
 });
 
-// 팀장일지 화면에서 바꾼 일지 항목(이름·색·반복·줄·순서). 다른 설정은 건드리지 않는다.
+// 팀장일지 화면에서 바꾼 일지 항목(이름·색·반복·줄·순서)과 이모티콘. 다른 설정은 건드리지 않는다.
 app.put("/admin/journal-items", leaderOnly, async c => {
-  const items = (await body(c)).items;
-  if (!Array.isArray(items)) return bad(c, "항목을 확인해 주세요");
-  const cfg = mergeConfig({ ...(await readConfig(c.env.DB)), journalItems: items as never });
+  const { items, emojis } = await body(c);
+  if (!Array.isArray(items) && !Array.isArray(emojis)) return bad(c, "항목을 확인해 주세요");
+  const cfg = mergeConfig({ ...(await readConfig(c.env.DB)), ...(Array.isArray(items) ? { journalItems: items as never } : {}), ...(Array.isArray(emojis) ? { journalEmojis: emojis as never } : {}) });
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

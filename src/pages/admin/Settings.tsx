@@ -169,7 +169,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 누르면 바로 저장돼요. 일일 보고·휴가·내 이력은 모두에게 보이고, 설정은 팀장만 볼 수 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀이 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 누르면 바로 저장돼요. 일일 보고·휴가·내 이력은 모두에게 보이고, 설정은 팀장만 볼 수 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">

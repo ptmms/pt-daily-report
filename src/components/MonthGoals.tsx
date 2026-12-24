@@ -1,13 +1,15 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { Goal } from "../domain";
 import { api } from "../lib/api";
+import { useDragOrder } from "../lib/dragOrder";
 import { inputCls } from "./fields";
 
 const btn = "rounded border border-[#C9D6DE] bg-white px-1.5 text-[12px] leading-5 hover:border-[#0E6B78] disabled:opacity-50";
-const GONE = "#9AACB8";
+const GONE = "#7C93A2";
 
 /**
  * 월별 중점사항. 적고, 실행하면 체크하고, 못 한 것은 다음 달로 넘긴다. 매년 반복은 같은 달이 돌아올 때마다 보인다.
+ * 칸 크기는 늘 같고, 넘치는 글은 가리키면 모두 보인다. 끌면 자리를, 두 번 누르면 글을 바꾼다. 매년 반복은 바탕색이 다르다.
  * month 는 보고 있는 달(YYYY-MM). canEdit 이 아니면 읽기만 한다.
  * reloadKey 가 바뀌면 다시 읽고, 바꿀 때마다 onSaved 를 부른다(부모가 변경 표식을 맞춘다).
  */
@@ -54,6 +56,27 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
   const toggleYearly = (g: Goal) => change(() => api(`/api/journal/goals/${g.id}`, { method: "PUT", json: { yearly: !g.yearly } }), g.yearly ? "매년 반복을 껐어요" : "매년 반복으로 켰어요");
   const remove = (g: Goal) => { if (confirm(`「${g.text}」 중점사항을 지울까요?`)) change(() => api(`/api/journal/goals/${g.id}`, { method: "DELETE" }), "지웠어요"); };
 
+  // --- 끌어서 자리 바꾸기, 두 번 눌러 고치기, 긴 글 모두 보기 ---
+  const drag = useDragOrder((goals ?? []).map(g => String(g.id)), order => {
+    setGoals(l => l && order.flatMap(k => l.find(g => String(g.id) === k) ?? []));
+    change(() => api("/api/journal/goals/sort", { method: "POST", json: { ids: order.map(Number) } }));
+  });
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+  const skip = useRef(false);
+  const startEdit = (g: Goal) => { skip.current = false; setTip(null); setEditing({ id: g.id, text: g.text }); };
+  function rename(g: Goal) {
+    if (skip.current || !editing) return;
+    skip.current = true; // Enter 뒤에 오는 blur 로 두 번 저장하지 않게
+    const text = editing.text.trim();
+    setEditing(null);
+    if (text && text !== g.text) change(() => api(`/api/journal/goals/${g.id}`, { method: "PUT", json: { text } }), "고쳤어요");
+  }
+  const [tip, setTip] = useState<{ text: string; left: number; top: number } | null>(null);
+  function peek(li: Element, text: string) {
+    const span = li.querySelector("[data-goal]"), r = li.getBoundingClientRect();
+    if (span && span.scrollWidth > span.clientWidth) setTip({ text, left: Math.max(8, Math.min(r.left, window.innerWidth - 392)), top: r.bottom + 4 });
+  }
+
   const label = `${Number(month.slice(5))}월`;
   return (
     <section aria-label={`${label} 중점사항`} className="grid gap-2 rounded-lg bg-white px-3 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
@@ -73,20 +96,28 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
       {goals === null ? <p className="text-[14px] text-[#5B7180]">{msg.error ? "불러오지 못했어요." : "불러오는 중…"}</p>
         : !goals.length ? <p className="text-[14px] text-[#7C93A2]">이 달에 적은 중점사항이 없어요.</p>
         : (
-          <ul className="grid max-h-28 gap-1.5 overflow-y-auto [@media(max-height:760px)]:max-h-14 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {goals.map(g => {
-              const done = g.state === "done", carried = g.state === "carried";
+          <ul ref={drag.box.ref} onClickCapture={drag.box.onClickCapture} className="grid max-h-[4.875rem] gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [@media(max-height:760px)]:max-h-9">
+            {drag.order.flatMap(k => goals.find(g => String(g.id) === k) ?? []).map(g => {
+              const done = g.state === "done", carried = g.state === "carried", key = String(g.id);
+              if (editing?.id === g.id) return (
+                <li key={g.id} className="flex h-9 min-w-0 items-center rounded-md border border-[#0E6B78] bg-white px-1">
+                  <input autoFocus aria-label="중점사항 고치기" title="Enter 저장, Esc 취소" value={editing.text} maxLength={200} onChange={e => setEditing({ ...editing, text: e.target.value })}
+                    onBlur={() => rename(g)} onKeyDown={e => { if (e.key === "Escape") { skip.current = true; setEditing(null); } else if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); rename(g); } }}
+                    className="h-7 w-full min-w-0 rounded px-1.5 text-[14px] outline-none" />
+                </li>
+              );
               return (
-                <li key={g.id} className="flex min-w-0 items-center gap-1.5 rounded-md border border-[#E3EAEE] px-2 py-1">
-                  <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[14px] leading-tight">
-                    <input type="checkbox" checked={done} disabled={!canEdit || busy || carried} onChange={() => toggleDone(g)} aria-label={`${g.text} 실행`} className="h-4 w-4 shrink-0 accent-[#0E6B78]" />
-                    <span title={g.text} className={`min-w-0 break-words ${done || carried ? "line-through" : ""}`} style={done || carried ? { color: GONE } : undefined}>{g.text}</span>
-                  </label>
-                  {!canEdit && g.yearly === 1 && <span className="shrink-0 text-[12px] text-[#4C6373]">↻ 매년</span>}
+                <li key={g.id} {...(canEdit ? drag.bind(key) : {})} onMouseEnter={e => peek(e.currentTarget, g.text)} onMouseLeave={() => setTip(null)}
+                  className={`flex h-9 min-w-0 items-center gap-1.5 rounded-md border px-2 ${g.yearly ? "border-[#EBCF96] bg-[#FFF1D3]" : "border-[#C5DDE8] bg-[#EAF5FA]"} ${canEdit ? "cursor-grab select-none" : ""} ${drag.movingKey === key ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}>
+                  <input type="checkbox" checked={done} disabled={!canEdit || busy || carried} onChange={() => toggleDone(g)} aria-label={`${g.text} 실행`} className="h-4 w-4 shrink-0 accent-[#0E6B78]" />
+                  <span data-goal tabIndex={canEdit ? 0 : undefined} onDoubleClick={() => { if (canEdit) startEdit(g); }} onKeyDown={e => { if (canEdit && (e.key === "F2" || e.key === "Enter")) { e.preventDefault(); startEdit(g); } }}
+                    onFocus={e => peek(e.currentTarget.closest("li")!, g.text)} onBlur={() => setTip(null)}
+                    className={`min-w-0 flex-1 truncate text-[14px] ${done || carried ? "line-through" : ""}`} style={done || carried ? { color: GONE } : undefined}>{g.text}</span>
+                  {!canEdit && g.yearly === 1 && <span className="shrink-0 text-[12px] text-[#7A5200]">매년</span>}
                   {canEdit && <span className="flex shrink-0 gap-0.5">
                     {carried ? <button type="button" disabled={busy} title="다음 달로 넘긴 표시 되돌리기" className={btn} onClick={() => change(() => api(`/api/journal/goals/${g.id}/state`, { method: "PUT", json: { period: month, state: "open" } }))}>되돌리기</button>
-                      : !done && <button type="button" disabled={busy} title="못 한 것을 다음 달로 넘기기" className={btn} onClick={() => carry(g)}>다음 달로</button>}
-                    <button type="button" disabled={busy} aria-pressed={!!g.yearly} title={g.yearly ? "매년 반복 끄기" : "매년 반복 켜기"} className={`${btn} ${g.yearly ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`} onClick={() => toggleYearly(g)}>{g.yearly ? "↻ 매년" : "매년"}</button>
+                      : !done && <button type="button" disabled={busy} title="못 한 것을 다음 달로 넘기기" className={btn} onClick={() => carry(g)}>내달</button>}
+                    <button type="button" disabled={busy} aria-pressed={!!g.yearly} title={g.yearly ? "매년 반복 끄기" : "매년 반복 켜기"} className={`${btn} ${g.yearly ? "border-[#C98A1B] bg-[#F3C56B] font-semibold text-[#5E3D00]" : ""}`} onClick={() => toggleYearly(g)}>매년</button>
                     <button type="button" disabled={busy} aria-label={`${g.text} 지우기`} title="지우기" className={`${btn} text-[#A42A22]`} onClick={() => remove(g)}>×</button>
                   </span>}
                 </li>
@@ -94,6 +125,7 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
             })}
           </ul>
         )}
+      {tip && !drag.movingKey && <p role="tooltip" className="pointer-events-none fixed z-50 w-max max-w-sm break-words rounded-md bg-[#10263A] px-3 py-2 text-[14px] leading-snug text-white shadow-lg" style={{ left: tip.left, top: tip.top }}>{tip.text}</p>}
     </section>
   );
 }

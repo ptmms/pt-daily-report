@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../lib/api";
 
-type Item = { kind: "start" | "end" | "reply" | "leave"; id?: number; date: string; at: string; edited: number; member_id: number; name: string };
-const LABEL: Record<Item["kind"], string> = { start: "시작 전 보고", end: "마감 보고", reply: "지시사항 회신", leave: "휴가" };
+type Item = { kind: "start" | "end" | "reply" | "leave" | "half" | "event"; id?: number; date: string; at: string; edited: number; member_id: number; name: string };
+const LABEL: Record<Item["kind"], string> = { start: "시작 전 보고", end: "마감 보고", reply: "지시사항 회신", leave: "휴가", half: "반차", event: "행사" };
 const keyOf = (i: Item) => (i.id ? `${i.kind}-${i.id}` : `${i.kind}-${i.member_id}-${i.date}`);
 const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 const SHOW = 5;
@@ -56,7 +56,7 @@ export default function LeaderNews({ memberId }: { memberId: number }) {
       </ul>
       <p className="mt-1.5 text-[13px] text-[#5B7180]">자료를 새로 불러와 화면에 적용했어요.</p>
       <div className="mt-2.5 flex gap-2">
-        <Link to={items.every(i => i.kind === "leave") ? "/leave" : "/admin"} onClick={close} className="rounded-md bg-[#0E6B78] px-3 py-1 font-semibold text-white">보러 가기</Link>
+        <Link to={items.every(i => i.kind === "leave" || i.kind === "half" || i.kind === "event") ? "/leave" : "/admin"} onClick={close} className="rounded-md bg-[#0E6B78] px-3 py-1 font-semibold text-white">보러 가기</Link>
         <button type="button" onClick={close} className="rounded-md border border-[#C9D6DE] px-3 py-1 hover:border-[#0E6B78]">확인</button>
       </div>
     </section>

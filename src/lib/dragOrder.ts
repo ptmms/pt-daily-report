@@ -11,6 +11,8 @@ export function moveTo<T>(list: T[], key: T, to: T): T[] {
 export function useDragOrder<T extends string>(saved: T[], onSave: (order: T[]) => void) {
   const [moving, setMoving] = useState<{ key: T; order: T[] } | null>(null);
   const ref = useRef<HTMLElement | null>(null), stop = useRef<(() => void) | null>(null), dragged = useRef(false);
+  // 끈 뒤에 바로 오는 누르기 하나만 막는다. 오지 않으면 잊어서, 다음 누르기를 막지 않는다.
+  const forget = () => { window.setTimeout(() => { dragged.current = false; }, 0); };
   useEffect(() => () => stop.current?.(), []);
   function down(e: ReactPointerEvent, key: T) {
     dragged.current = false;
@@ -31,7 +33,7 @@ export function useDragOrder<T extends string>(saved: T[], onSave: (order: T[]) 
     const end = (keep: boolean) => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
       stop.current = null; setMoving(null);
-      if (keep && on) { dragged.current = true; if (now.join() !== saved.join()) onSave(now); }
+      if (keep && on) { dragged.current = true; forget(); if (now.join() !== saved.join()) onSave(now); }
     };
     const up = () => end(true), cancel = () => end(false);
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
@@ -50,18 +52,20 @@ export function useDragOrder<T extends string>(saved: T[], onSave: (order: T[]) 
 
 /**
  * 여러 줄로 놓인 버튼(일지 항목)을 끌어서 줄 안팎으로 옮긴다. 끄는 동안 맨 아래에 빈 줄이 하나 생기고, 거기 놓으면 줄이 늘어난다(max 줄까지).
- * 전체에 box, 줄에 row(i), 버튼에 bind(key) 를 붙인다.
+ * 전체에 box, 줄에 row(i), 버튼에 bind(key) 를 붙인다. 상자 밖에 놓으면 자리는 그대로 두고 onOut 에 놓은 곳을 알린다.
  */
-export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][]) => void, max: number) {
+export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][]) => void, max: number, onOut?: (key: T, at: Element) => void) {
   const [moving, setMoving] = useState<{ key: T; rows: T[][] } | null>(null);
   const box = useRef<HTMLElement | null>(null), stop = useRef<(() => void) | null>(null), dragged = useRef(false);
+  const forget = () => { window.setTimeout(() => { dragged.current = false; }, 0); };
   useEffect(() => () => stop.current?.(), []);
   function down(e: ReactPointerEvent, key: T) {
     dragged.current = false;
     if (e.button !== 0) return;
     stop.current?.();
     const x0 = e.clientX, y0 = e.clientY;
-    let now = saved, on = false;
+    let now = saved, on = false, ghost: HTMLElement | null = null;
+    const chip = e.currentTarget as HTMLElement;
     const put = (row: number, at: number) => {
       const next = now.map(r => r.filter(k => k !== key));
       next[row].splice(at, 0, key);
@@ -74,6 +78,11 @@ export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][])
         if (now.length < max) now = [...now, []];
         setMoving({ key, rows: now });
       }
+      if (onOut) {
+        // 상자 밖으로도 끌 수 있으면 손끝에 그림을 붙여 준다.
+        if (!ghost) { ghost = document.createElement("div"); ghost.className = "drag-ghost"; ghost.append(chip.cloneNode(true)); document.body.append(ghost); }
+        ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
+      }
       const el = document.elementFromPoint(ev.clientX, ev.clientY), line = el?.closest<HTMLElement>("[data-line]");
       if (!line || !box.current?.contains(line)) return;
       const row = Number(line.dataset.line), over = el!.closest<HTMLElement>("[data-chip]")?.dataset.chip as T | undefined;
@@ -84,15 +93,18 @@ export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][])
       const r = el!.closest("[data-chip]")!.getBoundingClientRect();
       put(row, rest.indexOf(over) + (ev.clientX > r.left + r.width / 2 ? 1 : 0));
     };
-    const end = (keep: boolean) => {
+    const end = (keep: boolean, ev?: PointerEvent) => {
+      ghost?.remove();
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
       stop.current = null; setMoving(null);
       if (!keep || !on) return;
-      dragged.current = true;
+      dragged.current = true; forget();
+      const at = ev && onOut ? document.elementFromPoint(ev.clientX, ev.clientY) : null;
+      if (at && !box.current?.contains(at)) { dragged.current = false; onOut!(key, at); return; }
       const rows = now.filter(r => r.length);
       if (JSON.stringify(rows) !== JSON.stringify(saved)) onSave(rows);
     };
-    const up = () => end(true), cancel = () => end(false);
+    const up = (ev: PointerEvent) => end(true, ev), cancel = () => end(false);
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
     stop.current = cancel;
   }

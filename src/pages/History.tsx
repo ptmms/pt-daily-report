@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type EndReport, type Leave, type StartReport, dateKo, datesBetween, onLeave, reportExpected, todayKst, fee, hasSevere, isLate, metrics, num, score, timeKo, won } from "../domain";
+import { type EndReport, HALF_LABEL, type HalfLeave, type Leave, type StartReport, dateKo, datesBetween, halfOf, onLeave, reportExpected, todayKst, fee, hasSevere, isLate, metrics, num, score, timeKo, withHalf, won } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -7,20 +7,21 @@ type Row = { work_date: string; kind: "start" | "end"; data: unknown; submitted_
 
 export default function History() {
   const { config, me } = useSession();
-  const [info, setInfo] = useState<{ leaves: Leave[]; worked: Set<string>; created_at?: string }>({ leaves: [], worked: new Set() });
+  const [info, setInfo] = useState<{ leaves: Leave[]; halves: HalfLeave[]; worked: Set<string>; created_at?: string }>({ leaves: [], halves: [], worked: new Set() });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [att, setAtt] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ reports: Row[]; attendance: { work_date: string; score: number }[]; leaves: Leave[]; worked: string[]; created_at?: string }>("/api/reports/history")
+    api<{ reports: Row[]; attendance: { work_date: string; score: number }[]; leaves: Leave[]; halves: HalfLeave[]; worked: string[]; created_at?: string }>("/api/reports/history")
       .then(r => {
-        setInfo({ leaves: r.leaves, worked: new Set(r.worked), created_at: r.created_at }); setRows(r.reports); setAtt(Object.fromEntries(r.attendance.map(a => [a.work_date, a.score]))); })
+        setInfo({ leaves: r.leaves, halves: r.halves, worked: new Set(r.worked), created_at: r.created_at }); setRows(r.reports); setAtt(Object.fromEntries(r.attendance.map(a => [a.work_date, a.score]))); })
       .catch(e => setError(e.message));
   }, []);
 
   const reported = new Set((rows ?? []).map(r => r.work_date));
-  const expectedOn = (d: string) => (me ? reportExpected(d, { role: me.role, created_at: info.created_at }, info.worked) : undefined);
+  const half = (d: string) => (me ? halfOf(info.halves, me.id, d) : undefined);
+  const expectedOn = (d: string) => (me ? withHalf(reportExpected(d, { role: me.role, created_at: info.created_at }, info.worked), half(d)) : undefined);
   const isExpected = (d: string) => { const x = expectedOn(d); return !!x && (x.start || x.end); };
   const isLeave = (d: string) => !!me && onLeave(info.leaves, me.id, d);
   // 첫 보고부터 오늘까지: 보고한 날에, 휴가인 날과 보고를 안 낸 날도 같이 보여 준다.
@@ -54,7 +55,7 @@ export default function History() {
                 const m = metrics(day, config);
                 return (
                   <tr key={d} className="border-t border-[#E6ECF0]">
-                    <td className="px-4 py-3 font-medium">{dateKo(d)}{hasSevere(day.end) && <span className="ml-2 rounded bg-[#C0352B] px-1.5 py-0.5 text-xs text-white">위해사건</span>}</td>
+                    <td className="px-4 py-3 font-medium">{dateKo(d)}{half(d) && <span className="ml-2 rounded bg-[#FFF4DC] px-1.5 py-0.5 text-xs text-[#7A5200]">{HALF_LABEL[half(d)!]}</span>}{hasSevere(day.end) && <span className="ml-2 rounded bg-[#C0352B] px-1.5 py-0.5 text-xs text-white">위해사건</span>}</td>
                     <td className="px-3 py-3 text-sm text-[#3B5566]">{s ? timeKo(s.updated_at) : none("start")}{late("start")}</td>
                     <td className="px-3 py-3 text-sm text-[#3B5566]">{e ? timeKo(e.updated_at) : none("end")}{late("end")}{e?.edited_by && <span className="block text-xs text-[#A86A00]">{e.edited_by} 수정</span>}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.schedule}</td>

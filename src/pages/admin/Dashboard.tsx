@@ -6,7 +6,7 @@ import { inputCls } from "../../components/fields";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
   type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
-  type StartReport, addDays, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, periodRange, score, shiftBase, timeKo, won,
+  type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, periodRange, score, shiftBase, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
@@ -60,10 +60,11 @@ export default function Dashboard() {
       return [m.id, { days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
     }));
     const off = new Set(ordered.filter(m => isOff(m.id)).map(m => m.id));
+    const half = new Map(ordered.flatMap(m => { const h = leaveDate && halfOf(data.halves, m.id, leaveDate); return h ? [[m.id, h] as const] : []; }));
     const offNext = new Set(ordered.filter(m => off.has(m.id) && isOff(m.id, addDays(leaveDate, 1))).map(m => m.id));
     // 휴가자는 보고할 사람 수에서 뺀다(그래도 보고를 냈으면 넣는다).
     const due = (k: "started" | "ended") => ordered.filter(m => !off.has(m.id) || per.get(m.id)![k]).length;
-    return { groups, ordered, per, config: data.config, idx, off, offNext, due };
+    return { groups, ordered, per, config: data.config, idx, off, offNext, half, due };
   }, [data, from, to, leaveDate]);
 
   async function saveAttendance(memberId: number, raw: string) {
@@ -144,14 +145,15 @@ export default function Dashboard() {
                       {offNext && <span role="img" aria-label="다음 날도" className="inline-block h-[7px] w-[7px] rounded-full border-[1.5px] border-[#C2476F]" />}휴가
                     </span>
                   );
+                  const h = !off && view.half.get(m.id), halfMark = h && <span className="mr-1 whitespace-nowrap rounded bg-[#FFF4DC] px-1 text-[12px] font-semibold text-[#7A5200]" title={HALF_LABEL[h]}>{h === "am" ? "오전" : "오후"}반차</span>;
                   return (
                     <th key={m.id} className={`border-l border-[#E6ECF0] px-3 py-1.5 text-right align-bottom ${off ? "bg-[#FCE8EF]" : ""}`} style={{ boxShadow: `inset 0 3px 0 ${PART_COLOR[m.part]}` }}>
                       {admin ? (
                         <button type="button" aria-pressed={picked.includes(m.id)} onClick={() => togglePick(m.id)} title="눌러서 지시사항 받을 사람으로 고르기"
                           className={`-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 text-[15px] font-semibold underline decoration-dotted underline-offset-4 ${picked.includes(m.id) ? "bg-[#FCE7A8] text-[#5E4500]" : "hover:bg-[#FFF4D0]"}`}>
-                          {picked.includes(m.id) && <span aria-hidden>✓</span>}{offMark}{m.name}
+                          {picked.includes(m.id) && <span aria-hidden>✓</span>}{offMark}{halfMark}{m.name}
                         </button>
-                      ) : <span className="block text-[15px] font-semibold">{offMark}{m.name}</span>}
+                      ) : <span className="block text-[15px] font-semibold">{offMark}{halfMark}{m.name}</span>}
                       <span className={`block text-xs font-normal ${p.ended ? "text-[#0B6B4F]" : "text-[#9AACB8]"}`}>
                         {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : off ? "보고 안 함" : "마감 전") : `마감 ${p.ended}일`}
                       </span>

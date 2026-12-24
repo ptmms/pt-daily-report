@@ -197,9 +197,10 @@ code, kbd, pre, samp, .mono { font-family: var(--font-mono); }
 /* 칸에 미리 들어 있는 안내 글자는 모두 「환자이름」과 같은 연한 색 */
 ::placeholder { color: #A3B3BD; opacity: 1; }
 /* 달력에서 내용을 끄는 동안 마우스를 따라다니는 표시 */
+.emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", var(--font-body); }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 6px; background: #fff; box-shadow: 0 4px 14px rgb(16 38 58 / 0.28); list-style: none; }
 .drag-ghost > * { flex: 1; min-width: 0; }
-.drag-ghost::after { content: attr(data-mode); flex: none; border-radius: 4px; padding: 1px 5px; font-size: 12px; font-weight: 600; color: #fff; background: #B8741A; }
+.drag-ghost[data-mode]::after { content: attr(data-mode); flex: none; border-radius: 4px; padding: 1px 5px; font-size: 12px; font-weight: 600; color: #fff; background: #B8741A; }
 .drag-ghost[data-mode="복사"]::after { background: #2E9E5B; }
 
 /* --- type helpers (plain classes; Tailwind utilities cover the rest) ------------------- */
