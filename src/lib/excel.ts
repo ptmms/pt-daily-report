@@ -16,6 +16,8 @@ const L = {
   incident: "환자사건", saturday: "토요외래", lunch: "점심치료", consult: "환자상담", attendance: "근태확인",
 };
 const FLAGS = { halfAm: "오전반휴", halfPm: "오후반휴", lunchOn: "점심시간 활성화" } as const;
+/** 반휴·휴가로 쉬는 시간에 일부러 넣은 환자(값 칸) */
+const IN_OFF = "쉬는 시간에 넣음";
 
 export function detailRows(date: string, name: string, startRaw: StartReport | undefined, endRaw: EndReport | undefined, att: number | undefined, cfg: Config): Cell[][] {
   const out: Cell[][] = [];
@@ -25,7 +27,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     const s = normalizeStart(startRaw);
     for (const [k, label] of Object.entries(FLAGS)) if (s[k as keyof typeof FLAGS]) out.push(row(L.startFlag, { value: label, sub: `${s.interval}분 텀` }));
     for (const [t, list] of Object.entries(s.slots).sort())
-      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx }));
+      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx, value: p.inOff ? IN_OFF : "" }));
   }
   if (endRaw) {
     const e = normalizeEnd(endRaw);
@@ -150,7 +152,7 @@ export type ImportResult = {
   problems: string[]; days: number;
 };
 
-const cellDate = (v: unknown) => {
+export const cellDate = (v: unknown) => {
   if (typeof v === "number") { const d = XLSX.SSF.parse_date_code(v); return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`; }
   const s = String(v ?? "").trim().replace(/[./]/g, "-");
   const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
@@ -201,7 +203,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
       }
       case L.schedule: {
         const st = start();
-        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick) });
+        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick), ...(s(value) === IN_OFF ? { inOff: true as const } : {}) });
         break;
       }
       case L.am830: end().am830 = s(value).toUpperCase() === "O" ? "O" : s(value).toUpperCase() === "X" ? "X" : ""; break;
@@ -256,7 +258,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
 function canon(kind: "start" | "end", data: unknown) {
   if (kind === "start") {
     const s = normalizeStart(data);
-    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
+    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx, !!p.inOff])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
     return JSON.stringify([slots.length || s.halfAm || s.halfPm || s.lunchOn ? s.interval : 0, s.halfAm, s.halfPm, s.lunchOn, slots]);
   }
   const e = normalizeEnd(data as Partial<EndReport>);

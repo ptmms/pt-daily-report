@@ -48,12 +48,26 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   const [height, setHeight] = useState(480);
   useLayoutEffect(() => {
     // 달력 위에 무엇이 얼마나 있든, 달력 끝이 화면 아래 끝에 맞게 한다.
-    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(300, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - 28)))); };
+    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(380, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - 28)))); };
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(document.body);
     window.addEventListener("resize", measure);
     return () => { seen.disconnect(); window.removeEventListener("resize", measure); };
+  }, []);
+
+  // 화면, 달력, 날짜 칸이 따로 스크롤된다. 넘치는 칸 위에서는 칸만 움직이고, 끝에 닿아도 달력으로 넘기지 않는다.
+  useEffect(() => {
+    const el = box.current!;
+    const cell = (e: Event) => { const c = (e.target as Element).closest<HTMLElement>("[data-scroll]"); return c && c.scrollHeight > c.clientHeight + 1 ? c : null; };
+    const wheel = (e: WheelEvent) => {
+      const c = !e.ctrlKey && e.deltaY ? cell(e) : null;
+      if (c && (e.deltaY < 0 ? c.scrollTop <= 0 : c.scrollTop + c.clientHeight >= c.scrollHeight - 1)) e.preventDefault();
+    };
+    const touch = (e: TouchEvent) => { const c = cell(e); if (c) c.style.overscrollBehavior = "contain"; };
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("touchstart", touch, { passive: true });
+    return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("touchstart", touch); };
   }, []);
 
   const months = useMemo(() => {
@@ -196,7 +210,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
         <span title={tip} className="min-w-0 flex-1 basis-40 truncate text-[14px] text-[#7C93A2]">{tip}</span>
         <div className="ml-auto flex flex-wrap items-center gap-3 text-[14px] text-[#5B7180]">{extra}</div>
       </div>
-      <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto border border-[#DCE5EA] bg-[#DDE6EB] [overflow-anchor:none]">
+      <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto overscroll-contain border border-[#DCE5EA] bg-[#DDE6EB] [overflow-anchor:none]">
         <div ref={head} className="sticky top-0 z-10 grid min-w-[42rem] grid-cols-7 border-x-8 border-[#F7FAFB] bg-[#F7FAFB] shadow-[0_1px_0_#DCE5EA]">
           {WEEKDAYS.map((w, i) => <div key={w} style={{ height: HEAD }} className={`grid place-items-center text-[14px] font-semibold ${dayColor(i)}`}>{w}</div>)}
         </div>
@@ -224,7 +238,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
                               className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : off ? dayColor(0) : dayColor(i)}`}>{Number(d.slice(8))}</button>
                             {off && <span title={off} className="truncate text-[12px] font-medium text-[#C0392B]">{off}</span>}
                             </div>
-                            <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children(d)}</div>
+                            <div data-scroll className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children(d)}</div>
                           </div>
                         );
                       })}

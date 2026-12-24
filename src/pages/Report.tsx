@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, cleanPrefs, dateKo, emptyEnd, emptyStart, halfOf, kindByHour, normalizeEnd, normalizeStart, onLeave, timeKo } from "../domain";
+import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, halfOf, kindByHour, normalizeEnd, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -16,6 +16,8 @@ const TAB: Record<Kind, { on: string; off: string; title: string }> = {
 
 const draftKey = (id: number, d: string, k: Kind) => `pt.draft.${id}.${d}.${k}`;
 const readDraft = <T,>(key: string): T | null => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; } };
+/** 휴가 메뉴에 넣은 휴가와 반차(그날 쉬는 시간) */
+type Off = { am: boolean; pm: boolean };
 const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch { /* 저장소가 막힌 브라우저 */ } };
 
 export default function Report() {
@@ -37,7 +39,7 @@ export default function Report() {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const editable = date === today || admin;
+  const editable = date >= today || admin, ahead = date > today;
 
   // 화면을 켜 둔 채 시간이 바뀌면 탭도 따라 바꾼다. 고치던 내용이 있으면 그대로 둔다.
   const typing = useRef(false);
@@ -54,13 +56,12 @@ export default function Report() {
     api<{ prefs: Prefs }>("/api/me/prefs").then(r => live && setPrefs(cleanPrefs(r.prefs))).catch(() => live && setPrefs(cleanPrefs(null)));
     return () => { live = false; };
   }, [me]);
-  useEffect(() => {
-    if (!me) return;
-    let live = true;
-    setLeave(false);
-    api<{ leaves: Leave[] }>(`/api/leaves?from=${date}&to=${date}`).then(r => live && setLeave(onLeave(r.leaves, me.id, date))).catch(() => {});
-    return () => { live = false; };
-  }, [me, date]);
+  const off = useRef<Off>({ am: false, pm: false });
+  /** 그날 내 휴가와 반차를 읽어 화면에 알리고, 쉬는 시간을 돌려준다. */
+  async function readOff(id: number): Promise<{ off: Off; show: () => void }> {
+    const r = await api<{ leaves: Leave[]; halves: HalfLeave[] }>(`/api/leaves?from=${date}&to=${date}`);
+    return { off: offHalves(r.leaves, r.halves, id, date), show: () => { setLeave(onLeave(r.leaves, id, date)); setHalf(halfOf(r.halves, id, date)); } };
+  }
   async function savePrefs(p: Prefs) {
     const before = prefs;
     setPrefs(p);
@@ -71,16 +72,14 @@ export default function Report() {
   useEffect(() => {
     if (!me) return;
     let live = true;
-    setLoaded(false); setMsg({}); setNote(""); setFresh(null);
+    setLoaded(false); setMsg({}); setNote(""); setFresh(null); setLeave(false); setHalf(undefined);
     (async () => {
-      const [r, off] = await Promise.all([
-        api<{ reports: Row[] }>(`/api/reports?date=${date}`),
-        api<{ halves: HalfLeave[] }>(`/api/leaves?from=${date}&to=${date}`).then(x => halfOf(x.halves, me.id, date)).catch(() => undefined),
-      ]);
+      const [r, o] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`), readOff(me.id).catch(() => null)]);
       if (!live) return;
-      setHalf(off);
-      // 휴가 메뉴에서 넣은 반차는 아직 안 낸 보고에도 켜 둔다. 이미 낸 보고는 서버가 바꿔 둔다.
-      const withOff = (s: StartReport): StartReport => ({ ...s, halfAm: s.halfAm || off === "am", halfPm: s.halfPm || off === "pm" });
+      o?.show();
+      off.current = o?.off ?? { am: false, pm: false };
+      // 휴가 메뉴에서 넣은 휴가와 반차는 아직 안 낸 보고에도 켜 둔다. 이미 낸 보고는 서버가 바꿔 둔다.
+      const withOff = (s: StartReport): StartReport => ({ ...s, halfAm: s.halfAm || off.current.am, halfPm: s.halfPm || off.current.pm });
       const map: Partial<Record<Kind, Row>> = {};
       for (const x of r.reports) map[x.kind] = x;
       setSaved(map);
@@ -94,10 +93,9 @@ export default function Report() {
       else {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
         if (!live) return;
-        if (last.report && date === today) {
-          // 반휴는 그날 것이므로 지난 보고에서 이어받지 않는다.
-          setStart(withOff({ ...normalizeStart(last.report.data), halfAm: false, halfPm: false }));
-          setNote(`지난번에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. 오늘 일정에 맞게 고쳐 주세요.`);
+        if (last.report && date >= today) {
+          setStart(withOff(carryStart(last.report.data)));
+          setNote(`지난번에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
         } else setStart(withOff(emptyStart()));
       }
       setDirty({ start: !!ds, end: !!de });
@@ -107,20 +105,37 @@ export default function Report() {
   }, [date, me, today]);
 
   // 전체스케줄이나 휴가에서 바뀐 내용을 20초 안에 가져온다. 고치던 내용이 있으면 덮지 않고 알린다.
-  const now = useRef({ at: "", dirty: false });
-  now.current = { at: saved.start?.updated_at ?? "", dirty: dirty.start };
+  const now = useRef({ saved: saved.start, start, dirty: dirty.start });
+  now.current = { saved: saved.start, start, dirty: dirty.start };
   useEffect(() => {
     if (!me || !loaded) return;
     let live = true;
     const check = async () => {
       if (document.hidden) return;
-      const r = await api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null), s = r?.reports.find(x => x.kind === "start");
-      if (!live || !s || s.updated_at <= now.current.at) return;
-      if (now.current.dirty) setFresh(s); else take(s);
+      const [r, o] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null), readOff(me.id).catch(() => null)]);
+      if (!live) return;
+      const was = off.current, { saved: old, dirty } = now.current;
+      let cur = now.current.start;
+      if (o) {
+        o.show();
+        off.current = o.off;
+        // 화면을 켜 둔 사이 휴가나 반차가 바뀌었으면, 아직 안 냈거나 고치던 보고에도 바로 켜고 끈다.
+        if ((!old || dirty) && (was.am !== o.off.am || was.pm !== o.off.pm)) {
+          cur = { ...cur, halfAm: was.am === o.off.am ? cur.halfAm : o.off.am, halfPm: was.pm === o.off.pm ? cur.halfPm : o.off.pm };
+          setStart(cur);
+          if (dirty) writeDraft(draftKey(me.id, date, "start"), cur);
+        }
+      }
+      const s = r?.reports.find(x => x.kind === "start");
+      if (!s || s.updated_at <= (old?.updated_at ?? "")) return;
+      if (!dirty) { take(s); return; }
+      // 반휴 표시만 바뀐 것이면 고치던 내용과 부딪치지 않는다.
+      const plain = (d: unknown) => JSON.stringify({ ...normalizeStart(d), halfAm: false, halfPm: false });
+      if (old && plain(old.data) === plain(s.data)) setSaved(x => ({ ...x, start: s })); else setFresh(s);
     };
     const t = setInterval(check, 20_000);
-    document.addEventListener("visibilitychange", check);
-    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", check); };
+    document.addEventListener("visibilitychange", check); window.addEventListener("focus", check);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
   }, [me, date, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   function take(s: Row) {
     setSaved(x => ({ ...x, start: s })); setStart(normalizeStart(s.data)); setDirty(d => ({ ...d, start: false })); setFresh(null);
@@ -136,7 +151,7 @@ export default function Report() {
     const r = await api<{ report: (Row & { work_date: string }) | null }>(`/api/reports/last-start?before=${date}`).catch(() => ({ report: null }));
     const prev = r.report;
     if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
-    update<StartReport>("start", setStart)({ ...normalizeStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
+    update<StartReport>("start", setStart)({ ...carryStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
     setNote(`${dateKo(prev.work_date)}에 보낸 스케줄을 불러왔어요.`);
   }
 
@@ -166,11 +181,11 @@ export default function Report() {
         </div>
         <label className="ml-auto flex items-center gap-2 text-sm font-medium text-[#3B5566] md:ml-0">
           날짜
-          <input type="date" value={date} max={today} onChange={e => e.target.value && setDate(e.target.value)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]" />
+          <input type="date" value={date} max={addDays(today, 366)} onChange={e => { const d = e.target.value; if (!d) return; setDate(d); if (d > today) setTab("start"); }} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]" />
         </label>
         {date !== today && <button onClick={() => setDate(today)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]">오늘로</button>}
       </div>
-      {leave && <p className="mt-3 rounded-md bg-[#FCE8EF] px-4 py-2 text-[15px] text-[#8A1F44]">{date === today ? "오늘은 휴가예요." : "휴가로 넣은 날이에요."} 보고를 내지 않아도 평가 점수에 반영하지 않아요.</p>}
+      {leave && <p className="mt-3 rounded-md bg-[#FCE8EF] px-4 py-2 text-[15px] text-[#8A1F44]">{date === today ? "오늘은 휴가예요." : "휴가로 넣은 날이에요."} 시작 전 보고에 오전반휴와 오후반휴가 켜져 있고, 보고를 내지 않아도 평가 점수에 반영하지 않아요.</p>}
       {half && !leave && <p className="mt-3 rounded-md bg-[#FFF4DC] px-4 py-2 text-[15px] text-[#7A5200]">휴가에 넣은 {HALF_LABEL[half]}가 시작 전 보고에 적용돼 있어요. {half === "am" ? "시작 전 보고" : "마감 보고"}를 {DUE[half === "am" ? "start" : "end"]}까지 못 보내도 미제출 점수에 반영하지 않아요.</p>}
       {fresh && <p role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[#FDECEA] px-4 py-2 text-[15px] text-[#A42A22]">고치는 사이에 다른 화면에서 시작 전 보고가 바뀌었어요. 그대로 제출하면 바뀐 내용이 사라져요.
         <button type="button" onClick={() => take(fresh)} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-1 text-[14px] font-semibold">바뀐 내용 불러오기</button></p>}
@@ -197,16 +212,17 @@ export default function Report() {
         ))}
       </div>
 
+      {ahead && <p className="mt-3 rounded-md bg-[#E3F0F2] px-4 py-2 text-[15px] text-[#0B5862]">앞날의 스케줄을 미리 내는 화면이에요. 통계와 점수에는 그날이 되면 반영돼요.{tab === "end" && " 마감 보고는 그날부터 낼 수 있어요."}</p>}
       {!editable && <p className="mt-3 rounded-md bg-[#EEF3F6] px-4 py-2 text-[15px] text-[#3B5566]">지난 날짜 보고서는 보기만 할 수 있어요. 고칠 내용은 팀장에게 알려 주세요.</p>}
       {note && tab === "start" && <p className="mt-3 rounded-md bg-[#E3F0F2] px-4 py-2 text-[15px] text-[#0B5862]">{note}</p>}
 
-      <fieldset disabled={!editable || !loaded} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
+      <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
           ? <div className="py-3"><ScheduleEditor value={start} onChange={update("start", setStart)} config={config} onLoadPrevious={editable ? loadPrevious : undefined} /></div>
-          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} prefs={prefs} onPrefs={savePrefs} />}
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} />}
       </fieldset>
 
-      {editable && (
+      {editable && !(ahead && tab === "end") && (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
             <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>

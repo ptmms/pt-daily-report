@@ -33,8 +33,8 @@ export default function AnalysisLayout() {
     const members = reportingMembers(cur.data.members, cur.data.reports);
     return {
       ready: true, error: cur.error, cfg: cur.data.config, members, data: cur.data,
-      cur: { idx: dayIndex(cur.data), dates: datesOf(from, to), from, to },
-      prev: prev.data ? { idx: dayIndex(prev.data), dates: datesOf(pf, pt), from: pf, to: pt } : null,
+      cur: { idx: dayIndex(cur.data, from === to), dates: datesOf(from, to), from, to },
+      prev: prev.data ? { idx: dayIndex(prev.data, pf === pt), dates: datesOf(pf, pt), from: pf, to: pt } : null,
     };
   }, [cur.data, cur.error, prev.data, from, to, pf, pt]);
 

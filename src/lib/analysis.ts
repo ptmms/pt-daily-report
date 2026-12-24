@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, won } from "../domain";
+import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, score, shiftBase, slotPatients, won } from "../domain";
 import { breakdown } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -50,8 +50,7 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       if (day.start) {
         const st = normalizeStart(day.start);
         for (const slot of makeSlots(st.interval, cfg.lunch)) {
-          if ((slot.part === "am" && st.halfAm) || (slot.part === "pm" && st.halfPm) || (slot.part === "lunch" && !st.lunchOn)) continue;
-          const n = (st.slots[slot.time] ?? []).filter(p => p.name.trim()).length;
+          const n = slotPatients(st, slot).length;
           if (n) { const h = `${slot.time.slice(0, 2)}시`; a.hours.set(h, (a.hours.get(h) ?? 0) + n); }
         }
       }

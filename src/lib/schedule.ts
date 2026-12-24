@@ -1,0 +1,21 @@
+// 전체스케줄 화면과 엑셀이 같이 쓰는 계산.
+import { type Config, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, halfOff, makeSlots, normalizeStart, offHalves } from "../domain";
+
+export type Report = { member_id: number; data: StartReport; submitted_at: string; updated_at: string; edited_by: string };
+export type DayData = { members: Member[]; reports: Report[]; leaves: Leave[]; halves: HalfLeave[]; events: { id: number; text: string }[] };
+
+/** 이 치료사의 그날 시작 전 보고. 아직 없으면 휴가·반차만 켠 빈 보고. */
+export function dayStart(d: DayData, memberId: number, date: string): { report?: Report; start: StartReport } {
+  const report = d.reports.find(r => r.member_id === memberId);
+  if (report) return { report, start: normalizeStart(report.data) };
+  const off = offHalves(d.leaves, d.halves, memberId, date);
+  return { start: { ...emptyStart(), halfAm: off.am, halfPm: off.pm } };
+}
+/** 놓일 시간에 맞춰 「쉬는 시간에 넣은 환자」 표시를 달거나 뗀다. */
+export function placed(s: StartReport, time: string, { inOff: _, ...p }: Patient, lunch: Config["lunch"]): Patient {
+  const slot = makeSlots(s.interval, lunch).find(x => x.time === time);
+  return slot && halfOff(s, slot.part) ? { ...p, inOff: true } : p;
+}
+/** 관리자는 모두의 것을, 팀원은 자기 것만 오늘과 앞날에 고친다. 서버도 같은 것을 확인한다. */
+export const canEditSchedule = (who: { admin: boolean; canReport: boolean; me: number; today: string }, memberId: number, date: string) =>
+  who.admin || (who.canReport && memberId === who.me && date >= who.today);

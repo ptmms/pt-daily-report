@@ -1,7 +1,7 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, type CustomItem, DUE, INCIDENT_KINDS, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -18,7 +18,7 @@ function withItems(g: RxGroup, items: string[]): RxGroup {
 }
 
 const OPEN_KEY = "pt.settings.open";
-const FOLDS = ["members", "delegate", "views", "board", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
+const FOLDS = ["members", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
 function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
@@ -43,8 +43,12 @@ export default function Settings() {
   const [newDel, setNewDel] = useState({ memberId: 0, start: today, end: today, permanent: false });
   const [views, setViews] = useState<Views>({});
 
+  // 전체 휴가수: 적던 글자. 칸을 벗어나면 저장한다.
+  const [totals, setTotals] = useState<Record<string, string>>({}), savedTotals = useRef<Record<string, number>>({});
+
   const load = useCallback(async () => {
-    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views }>("/api/admin/settings");
+    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number> }>("/api/admin/settings");
+    savedTotals.current = r.leaveTotals; setTotals(Object.fromEntries(Object.entries(r.leaveTotals).map(([id, n]) => [id, String(n)])));
     setMembers(r.members); setDels(r.delegations); setViews(r.views);
     setCfg(c => c ?? mergeConfig(r.config));
   }, []);
@@ -165,7 +169,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 메뉴만 그 팀원에게 보여요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄은 오늘 낸 자기 것만 고칠 수 있어요. 내 이력은 모두에게 보여요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 내 이력은 모두에게 보여요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄이 늘 보여요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
@@ -194,6 +198,25 @@ export default function Settings() {
               ))}
             </tbody>
           </table>
+        </div>
+      </Fold>
+
+      <Fold id="leaves" title="전체 휴가수" {...fold}>
+        <p className="mt-1 text-sm text-[#5B7180]">한 해에 쓸 수 있는 휴가수를 적어요(0.5일 단위, 비우면 「미입력」). 칸을 벗어나거나 Enter 를 치면 바로 저장되고, 휴가 화면 위쪽의 소진율에 쓰여요. 해가 바뀌면 새 숫자로 고쳐 주세요. 팀원에게는 자기 것만 보여요.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {members.filter(m => m.active).map(m => (
+            <label key={m.id} className="flex items-center gap-2 rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[15px]">
+              <span className="h-2 w-2 rounded-full" style={{ background: PART_COLOR[m.part] }} />{m.name}
+              <input type="number" min={0} max={366} step={0.5} inputMode="decimal" aria-label={`${m.name} 전체 휴가수`} placeholder="미입력" value={totals[m.id] ?? ""}
+                onChange={e => setTotals({ ...totals, [m.id]: e.target.value })} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                onBlur={e => {
+                  const n = Number(e.target.value) || 0;
+                  if (n === (savedTotals.current[m.id] ?? 0)) return;
+                  if (n < 0 || n > 366) { setMsg({ error: "휴가수는 0부터 366 사이로 적어 주세요" }); return; }
+                  run(() => api("/api/admin/leave-totals", { method: "PUT", json: { totals: { ...savedTotals.current, [m.id]: n } } }), `${m.name}님의 전체 휴가수를 ${n ? `${n}일로 저장했어요` : "비웠어요"}`);
+                }} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일
+            </label>
+          ))}
         </div>
       </Fold>
 
@@ -237,10 +260,39 @@ export default function Settings() {
         {leader ? <GoogleSetting /> : <p className="mt-2 text-[15px]">연동 설정은 팀장만 볼 수 있어요.</p>}
       </Fold>
 
+      <Fold id="open" title="마감 보고에서 한 명 열어 두기" {...fold}>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 항목은 그 치료사의 마감 보고에서 환자 한 명을 적는 줄이 처음부터 열려 있고, 빼면 「추가」를 눌러야 열려요. 열린 줄을 비워 두면 보고에 들어가지 않아요. 토요외래는 토요일에만 열려요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="text-[15px]">
+            <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">
+              <th scope="col" className="py-2 pr-6 text-left font-medium">이름</th>
+              {OPEN_ROWS.map(k => <th key={k} scope="col" className="w-[6.5rem] py-2 text-center font-medium">{OPEN_ROW_LABEL[k]}</th>)}
+            </tr></thead>
+            <tbody>
+              {members.filter(m => m.active).map(m => {
+                const own = openRowsOf(cfg, m);
+                return (
+                  <tr key={m.id} className="border-b border-[#EEF2F4] last:border-b-0">
+                    <th scope="row" className="py-1 pr-6 text-left font-medium"><span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</th>
+                    {OPEN_ROWS.map(k => {
+                      const on = own.includes(k);
+                      return <td key={k} className="p-0 text-center"><label className={`mx-1 my-0.5 grid cursor-pointer place-items-center rounded-md py-2 ${on ? "bg-[#E3F0F2]" : "hover:bg-[#F4F9FA]"}`}>
+                        <input type="checkbox" checked={on} aria-label={`${m.name} ${OPEN_ROW_LABEL[k]} 열어 두기`} className="h-4 w-4 accent-[#0E6B78]"
+                          onChange={() => patchCfg({ ...cfg, openRows: { ...cfg.openRows, [m.id]: on ? own.filter(x => x !== k) : [...own, k] } })} />
+                      </label></td>;
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Fold>
+
       <Fold id="lists" title="마감 보고 선택 목록" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 마감 보고에서 네모 칸으로 고르는 목록이에요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요. 끝에 「기타」 칸은 늘 붙어서 직접 적을 수 있어요.</p>
         <div className="mt-4 grid gap-4">
-          {([["missedReasons", "3. 미실시 사유"], ["incidentItems", "7. 환자사건 사유선택"], ["consultTopics", "10. 상담내용"]] as const).map(([k, l]) => (
+          {([["missedReasons", "3. 미실시 사유"], ["consultTopics", "8. 상담내용"], ["incidentItems", "10. 환자사건 사유선택"]] as const).map(([k, l]) => (
             <ChipList key={k} label={l} items={cfg[k]} onChange={list => patchCfg({ ...cfg, [k]: list })} />
           ))}
         </div>
@@ -313,11 +365,12 @@ export default function Settings() {
         <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
-            ["noStart", `업무 시작 전 보고 보내지 않음 (${DUE.start}부터)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}부터)`], ["noMissed", "3. 미실시 없음 (마감 보고한 날)"],
+            ["noStart", `업무 시작 전 보고 보내지 않음 (${DUE.start}부터)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}부터)`],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
-            ["extra", "4. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "4. 외래환자 추가처방 명당"], ["d3", "5. 3D 건당"], ["tetrax", "5. TETRAX 건당"], ["praise", "6. 칭찬 건당"], ["complaint", "6. 불만 건당"],
-            ["saturday", "8. 토요외래 명당"], ["lunch", "9. 점심치료 명당"], ["consult", "10. 상담 건당"], ["experience", "10. 환자경험 설명 명당"], ["attendance", "11. 근태 점수 배율"],
-          ] as [keyof Weights, string][]).map(([k, l]) => (
+            ["noMissed", "3. 미실시 없음 (마감 보고한 날)"], ["d3", "4. 3D 건당"], ["tetrax", "4. TETRAX 건당"], ["lunch", "5. 점심치료 명당"], ["saturday", "6. 토요외래 명당"],
+            ["extra", "7. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "7. 외래환자 추가처방 명당"], ["consult", "8. 상담 건당"], ["experience", "8. 환자경험 설명 명당"], ["praise", "9. 칭찬 건당"], ["complaint", "9. 불만 건당"],
+            ...INCIDENT_KINDS.map(k => [`incident:${k}`, `10. ${k} 건당`]), ["attendance", "11. 근태 점수 배율"],
+          ] as [keyof Weights | `incident:${string}`, string][]).map(([k, l]) => (
             <div key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">
               <span>{l}
                 {k === "extraOut" && (
@@ -328,13 +381,10 @@ export default function Settings() {
                   </button>
                 )}
               </span>
-              {numInput(w[k] as number, n => setW(k, n), l)}
+              {k.startsWith("incident:")
+                ? numInput(w.incident[k.slice(9)] ?? 0, n => patchCfg({ ...cfg, weights: { ...w, incident: { ...w.incident, [k.slice(9)]: n } } }), l)
+                : numInput(w[k as keyof Weights] as number, n => setW(k as keyof Weights, n), l)}
             </div>
-          ))}
-          {INCIDENT_KINDS.map(k => (
-            <label key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">7. {k} 건당
-              {numInput(w.incident[k] ?? 0, n => patchCfg({ ...cfg, weights: { ...w, incident: { ...w.incident, [k]: n } } }), k)}
-            </label>
           ))}
         </div>
       </Fold>

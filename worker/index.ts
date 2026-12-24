@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { ADMIN_VIEWS, type DateRange, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanViews, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { ADMIN_VIEWS, type DateRange, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Bindings, bad, bearerToken, checkSecret, clean, describeError, hashSecret, rateLimited } from "./lib";
 
 type Me = { id: number; name: string; part: string; role: string; must_change: number };
@@ -118,7 +118,7 @@ app.use("/journal/*", auth, journalAccess);
 app.use("/journal", auth, journalAccess);
 app.use("/admin/*", auth, adminOnly);
 
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), menu: menuOrder((await readPrefs(c.env.DB, c.get("me").id)).menu), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
 
 app.post("/me/logout", async c => {
   await c.env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(bearerToken(c.req.header("authorization"))).run();
@@ -138,7 +138,7 @@ app.post("/me/pin", async c => {
 
 app.get("/config", async c => c.json({ config: await readConfig(c.env.DB) }));
 
-// 개인 설정: 추가처방 치료실 고정, 묶음 버튼, 메뉴 순서(menu). 둘은 따로 저장하고 서로 지우지 않는다.
+// 개인 설정: 추가처방 치료실 고정·묶음 버튼, 메뉴 순서(menu), 팀장일지 달력 너비(journalWidth). 따로 저장하고 서로 지우지 않는다.
 async function readPrefs(db: D1Database, id: number): Promise<Record<string, unknown>> {
   const r = await db.prepare("SELECT value FROM member_prefs WHERE member_id = ?").bind(id).first<{ value: string }>();
   try { return (r && JSON.parse(r.value)) || {}; } catch { return {}; /* 깨진 값은 빈 설정으로 */ }
@@ -148,14 +148,19 @@ const writePrefs = (db: D1Database, id: number, v: unknown) =>
     .bind(id, JSON.stringify(v), now()).run();
 app.get("/me/prefs", async c => c.json({ prefs: cleanPrefs(await readPrefs(c.env.DB, c.get("me").id)) }));
 app.put("/me/prefs", async c => {
-  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs), { menu } = await readPrefs(c.env.DB, id);
-  await writePrefs(c.env.DB, id, { ...prefs, menu });
+  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs), { menu, journalWidth } = await readPrefs(c.env.DB, id);
+  await writePrefs(c.env.DB, id, { ...prefs, menu, journalWidth });
   return c.json({ prefs });
 });
 app.put("/me/menu", async c => {
   const id = c.get("me").id, menu = menuOrder((await body(c)).menu);
   await writePrefs(c.env.DB, id, { ...(await readPrefs(c.env.DB, id)), menu });
   return c.json({ menu });
+});
+app.put("/me/journal-width", async c => {
+  const id = c.get("me").id, journalWidth = cleanWidth((await body(c)).width);
+  await writePrefs(c.env.DB, id, { ...(await readPrefs(c.env.DB, id)), journalWidth });
+  return c.json({ journalWidth });
 });
 
 // --- 휴가·반차·행사 --------------------------------------------------------------------------
@@ -178,6 +183,16 @@ app.get("/leaves", async c => {
   }
   return c.json({ leaves: l.results, halves: h.results, events: e.results });
 });
+// 한 해 전체 휴가수(설정에서 팀장이 정한다). 관리자는 모두의 것을, 팀원은 자기 것만 본다.
+async function readLeaveTotals(db: D1Database): Promise<Record<string, number>> {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'leave_totals'").first<{ value: string }>();
+  try { return cleanTotals(r ? JSON.parse(r.value) : null); } catch { return {}; }
+}
+app.get("/leaves/totals", async c => {
+  if (!c.get("views").includes("leave")) return bad(c, "휴가 보기 권한이 없어요", 403);
+  const all = await readLeaveTotals(c.env.DB), id = c.get("me").id;
+  return c.json({ totals: c.get("admin") ? all : id in all ? { [id]: all[id] } : {} });
+});
 app.on(["POST", "DELETE"], "/leaves/*", async (c, next) => (c.get("views").includes("leave") ? next() : bad(c, "휴가 보기 권한이 없어요", 403)));
 
 const LEAVE_TABLE = { leave: "leaves", half: "half_leaves", event: "team_events" } as const;
@@ -192,17 +207,22 @@ async function oldLeave(c: Context<Env>, type: unknown, id: number): Promise<{ r
   if (!c.get("admin") && r.member_id !== c.get("me").id) return { res: bad(c, type === "event" ? "내가 넣은 행사만 고치고 지울 수 있어요" : "내 휴가만 고치고 지울 수 있어요", 403) };
   return { old: { ...r, type, id } };
 }
-const addLeave = (c: Context<Env>, memberId: number, r: DateRange, by = c.get("me").name) =>
-  c.env.DB.prepare("INSERT INTO leaves (member_id, start_date, end_date, edited_by, updated_at) VALUES (?, ?, ?, ?, ?)").bind(memberId, r.start, r.end, by, now());
-/** 반차를 그날 시작 전 보고의 반휴 표시에 옮긴다. 지난 보고서는 관리자가 넣은 반차만 바꾼다(보고서를 고치는 권한과 같다). */
-const markHalf = (c: Context<Env>, memberId: number, day: string, half: Half, on: boolean) => (!c.get("admin") && day < todayKst() ? [] : [
-  c.env.DB.prepare(`UPDATE reports SET data = json_set(data, '$.${half === "am" ? "halfAm" : "halfPm"}', json(?)), updated_at = ? WHERE member_id = ? AND work_date = ? AND kind = 'start'`).bind(on ? "true" : "false", now(), memberId, day),
-]);
+/** id 를 주면 그 번호로 넣는다. 고친 휴가가 먼저 입력한 순서(번호 순)를 지키게 한다. */
+const addLeave = (c: Context<Env>, memberId: number, r: DateRange, by = c.get("me").name, id: number | null = null) =>
+  c.env.DB.prepare("INSERT INTO leaves (id, member_id, start_date, end_date, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, memberId, r.start, r.end, by, now());
+/** 휴가·반차를 시작 전 보고의 오전반휴·오후반휴에 옮긴다. 지난 보고서는 관리자가 넣은 것만 바꾼다(보고서를 고치는 권한과 같다). */
+function markOff(c: Context<Env>, memberId: number, r: DateRange, halves: Half[], on: boolean) {
+  const from = c.get("admin") || r.start >= todayKst() ? r.start : todayKst();
+  if (from > r.end) return [];
+  const set = halves.map(h => `'$.${h === "am" ? "halfAm" : "halfPm"}', json('${on}')`).join(", ");
+  return [c.env.DB.prepare(`UPDATE reports SET data = json_set(data, ${set}), updated_at = ? WHERE member_id = ? AND work_date BETWEEN ? AND ? AND kind = 'start'`).bind(now(), memberId, from, r.end)];
+}
+const BOTH: Half[] = ["am", "pm"];
 /** 옛 일정을 없애는 문장들. day 를 주면 이어진 휴가에서 그날만 빼고 나머지는 남긴다. */
 function dropOld(c: Context<Env>, o: OldLeave, day?: string) {
   const stmts = [c.env.DB.prepare(`DELETE FROM ${LEAVE_TABLE[o.type]} WHERE id = ?`).bind(o.id)];
-  if (o.type === "half" && o.half) stmts.push(...markHalf(c, o.member_id, o.start, o.half, false));
-  if (o.type === "leave" && day) stmts.push(...toggleDay([{ start: o.start, end: o.end }], day).map(r => addLeave(c, o.member_id, r, o.edited_by)));
+  if (o.type !== "event") stmts.push(...markOff(c, o.member_id, day ? { start: day, end: day } : o, o.half ? [o.half] : BOTH, false));
+  if (o.type === "leave" && day) stmts.push(...toggleDay([{ start: o.start, end: o.end }], day).map((r, i) => addLeave(c, o.member_id, r, o.edited_by, i ? null : o.id)));
   return stmts;
 }
 
@@ -238,10 +258,12 @@ app.post("/leaves", async c => {
     }
   }
   const drop = old ? dropOld(c, old, day) : [];
+  // 고친 것은 처음 넣은 번호를 이어받아 달력에서의 순서가 바뀌지 않는다. 하루만 떼어 고칠 때는 남은 휴가가 번호를 갖는다.
+  const keep = (type: LeaveType, i: number) => (i === 0 && old?.type === type && (!day || old.start === old.end) ? old.id : null);
 
   if (kind === "event") {
     // 고칠 때는 처음 넣은 사람을 그대로 둔다.
-    await db.batch([...drop, ...ranges.map(r => db.prepare("INSERT INTO team_events (member_id, start_date, end_date, text, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(old?.member_id ?? me.id, r.start, r.end, text, me.name, now()))]);
+    await db.batch([...drop, ...ranges.map((r, i) => db.prepare("INSERT INTO team_events (id, member_id, start_date, end_date, text, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(keep("event", i), old?.member_id ?? me.id, r.start, r.end, text, me.name, now()))]);
     return c.json({ ok: true }, 201);
   }
 
@@ -258,13 +280,13 @@ app.post("/leaves", async c => {
   if (dup) return bad(c, `이미 넣은 휴가(${dup.s} ~ ${dup.e})와 겹쳐요`, 409);
   const half = h.results.find(x => hit(x.s, x.e) && !(old?.type === "half" && old.id === x.id));
   if (half) return bad(c, `${half.s}에 이미 넣은 반차가 있어요. 반차를 먼저 고치거나 지워 주세요`, 409);
-  if (kind === "leave") await db.batch([...drop, ...ranges.map(r => addLeave(c, memberId, r))]);
+  if (kind === "leave") await db.batch([...drop, ...ranges.flatMap((r, i) => [addLeave(c, memberId, r, undefined, keep("leave", i)), ...markOff(c, memberId, r, BOTH, true)])]);
   else {
     const days = rangeDates(ranges);
     if (days.length > 60) return bad(c, "반차는 한 번에 60일까지만 넣을 수 있어요");
-    await db.batch([...drop, ...days.flatMap(d => [
-      db.prepare("INSERT INTO half_leaves (member_id, day, half, edited_by, updated_at) VALUES (?, ?, ?, ?, ?)").bind(memberId, d, kind, me.name, now()),
-      ...markHalf(c, memberId, d, kind, true),
+    await db.batch([...drop, ...days.flatMap((d, i) => [
+      db.prepare("INSERT INTO half_leaves (id, member_id, day, half, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(keep("half", i), memberId, d, kind, me.name, now()),
+      ...markOff(c, memberId, { start: d, end: d }, [kind], true),
     ])]);
   }
   return c.json({ ok: true }, 201);
@@ -498,8 +520,11 @@ async function saveReport(db: D1Database, date: string, memberId: number, kind: 
 
 app.put("/reports/:date/:kind", async c => {
   const { date, kind } = c.req.param();
-  if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
-  if (!c.get("admin") && date !== todayKst()) return bad(c, "지난 날짜 보고서는 팀장만 고칠 수 있어요", 403);
+  if (!realDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
+  if (!c.get("admin") && date < todayKst()) return bad(c, "지난 날짜 보고서는 팀장만 고칠 수 있어요", 403);
+  if (date > addDays(todayKst(), 366)) return bad(c, "1년 뒤까지만 미리 낼 수 있어요");
+  // 앞날의 스케줄은 미리 낼 수 있지만, 그날 한 일을 적는 마감 보고는 그날부터 낸다.
+  if (kind === "end" && date > todayKst()) return bad(c, "마감 보고는 그날부터 낼 수 있어요");
   const b = await body(c);
   const row = await saveReport(c.env.DB, date, c.get("me").id, kind, b.data, "");
   return c.json({ report: row ? parseRow(row) : null });
@@ -538,7 +563,7 @@ app.get("/schedule", async c => {
   return c.json({ members, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results });
 });
 /**
- * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
+ * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건, 엑셀을 올리면 하루치 여러 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
  * 그 사이 누가 고쳤으면 아무것도 저장하지 않고 409 를 돌려준다.
  */
 app.put("/schedule", async c => {
@@ -546,9 +571,14 @@ app.put("/schedule", async c => {
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!realDate(date)) return bad(c, "날짜를 골라 주세요");
   const list = (Array.isArray(b.changes) ? b.changes : []).map((x: Record<string, unknown>) => ({ id: Number(x?.memberId), base: String(x?.base ?? ""), json: JSON.stringify(normalizeStart(x?.data)) }));
-  if (!list.length || list.length > 2 || new Set(list.map(x => x.id)).size !== list.length || list.some(x => x.json.length > 100_000)) return bad(c, "잘못된 요청이에요");
-  // 관리자는 모두의 것을, 팀원은 이미 낸 자기 것만 당일에 고친다(일일 보고와 같은 권한).
-  if (!c.get("admin") && (!c.get("views").includes("report") || list.some(x => x.id !== me.id || date !== todayKst() || !x.base))) return bad(c, "내 오늘 스케줄만 고칠 수 있어요", 403);
+  if (!list.length || list.length > 100 || new Set(list.map(x => x.id)).size !== list.length || list.some(x => x.json.length > 100_000)) return bad(c, "잘못된 요청이에요");
+  // 관리자는 모두의 것을, 팀원은 자기 것만 오늘과 앞날에 고친다(일일 보고와 같은 권한).
+  if (!c.get("admin")) {
+    if (!c.get("views").includes("report")) return bad(c, "일일 보고 보기 권한이 없어 스케줄을 고칠 수 없어요", 403);
+    if (list.some(x => x.id !== me.id)) return bad(c, "내 환자만 옮기고 고칠 수 있어요", 403);
+    if (date < todayKst()) return bad(c, "지난 날짜 스케줄은 팀장만 고칠 수 있어요", 403);
+  }
+  if (date > addDays(todayKst(), 366)) return bad(c, "1년 뒤까지만 미리 넣을 수 있어요");
   const marks = list.map(() => "?").join(", "), ids = list.map(x => x.id);
   const [m, r] = await db.batch<{ id: number; at: string }>([
     db.prepare(`SELECT id, '' at FROM members WHERE active = 1 AND id IN (${marks})`).bind(...ids),
@@ -699,13 +729,20 @@ app.get("/admin/settings", async c => {
     db.prepare("SELECT id, name, part, role, sort, active, created_at FROM members ORDER BY sort, id"),
     db.prepare("SELECT d.*, m.name FROM delegations d JOIN members m ON m.id = d.member_id ORDER BY d.id DESC LIMIT 200"),
   ]);
-  return c.json({ members: m.results, delegations: d.results, views: await readViews(db), config: await readConfig(db) });
+  return c.json({ members: m.results, delegations: d.results, views: await readViews(db), config: await readConfig(db), leaveTotals: await readLeaveTotals(db) });
+});
+
+app.put("/admin/leave-totals", leaderOnly, async c => {
+  const totals = cleanTotals((await body(c)).totals);
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('leave_totals', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(totals), now()).run();
+  return c.json({ totals });
 });
 
 app.put("/admin/viewers", leaderOnly, async c => {
   const views = cleanViews((await body(c)).views);
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('viewers', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(JSON.stringify({ v: 2, views }), now()).run();
+    .bind(JSON.stringify({ v: 3, views }), now()).run();
   return c.json({ views });
 });
 

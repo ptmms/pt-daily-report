@@ -21,12 +21,19 @@ const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
 const facesIn = (text: string) => (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(text) ? [...graphemes.segment(text)].map(s => s.segment).filter(s => /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(s)) : []);
 /** 항목 색을 옅게 깐 표시. 글자는 늘 짙은 색이라 어떤 색을 골라도 읽힌다. */
 const tint = (color: string, strong = false) => ({ background: `color-mix(in srgb, ${color} ${strong ? 26 : 13}%, white)`, borderColor: color });
+/** 저장할 항목과 글. */
+function written(f: { item: string; face: string[]; text: string }) {
+  const rest = f.item ? f.face : f.face.slice(1);
+  return { item: f.item || (f.face.length ? EMOJI + f.face[0] : ""), text: rest.length ? [rest.join(""), f.text].filter(Boolean).join(" ") : f.text };
+}
 const CHANGED_NOTE = "새로 전달된 팀장일지를 다시 불러와 적용했어요";
 
 
 /** 팀장일지. 팀장이 날짜를 고르고 항목을 골라 내용을 적는다. 보기 권한을 받은 사람은 읽기만 한다. */
 export default function Journal() {
-  const { leader, can, today, config, setConfig } = useSession();
+  const { leader, can, today, config, setConfig, journalWidth, saveJournalWidth } = useSession();
+  const split = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState<number | null>(null), width = wide ?? journalWidth;
   const allowed = can("journal");
   const items = config.journalItems, emojis = config.journalEmojis;
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -35,7 +42,8 @@ export default function Journal() {
   const onRange = useCallback((start: string, end: string) => setSpan({ start, end }), []);
   const dates = useMemo(() => rangeDates(ranges), [ranges]);
   const date = dates[0];
-  const blank = { id: 0, item: "", text: "", repeat: "" as JournalRepeat, until: "", start: "" };
+  // face: 항목과 함께 고른 이모티콘. 항목이 있으면 글 앞에 붙고, 이모티콘만 골랐으면 그것이 항목이 된다.
+  const blank = { id: 0, item: "", face: [] as string[], text: "", repeat: "" as JournalRepeat, until: "", start: "" };
   const [form, setForm] = useState(blank);
   // 항목별로 모아보기: 켜면 고른 항목만 달력과 목록에 보인다. 아무것도 안 골랐으면 모두 보인다.
   const [filtering, setFiltering] = useState(false);
@@ -87,11 +95,10 @@ export default function Journal() {
   }, [allowed, span, load]);
 
   const byDay = useMemo(() => {
-    const order = new Map(items.map((x, i) => [x.id, i]));
-    // 끌어서 정한 순서(sort)가 있는 일지는 앞에, 나머지는 항목 순서와 입력 순서대로.
-    const sorted = [...(entries ?? [])].sort((a, b) => (a.sort ?? 1e9) - (b.sort ?? 1e9) || (order.get(a.item) ?? 999) - (order.get(b.item) ?? 999) || a.id - b.id);
+    // 먼저 입력한 것이 위로 온다. 끌어서 정한 순서(sort)가 있는 일지는 그 순서대로 앞에 둔다.
+    const sorted = [...(entries ?? [])].sort((a, b) => (a.sort ?? 1e9) - (b.sort ?? 1e9) || a.id - b.id);
     return new Map(span ? datesBetween(span.start, span.end).map(d => [d, sorted.filter(e => journalOn(e, d))]) : []);
-  }, [entries, items, span]);
+  }, [entries, span]);
 
   // 항목(이름·색·줄·순서)을 바꾸면 바로 저장한다. 실패하면 되돌린다.
   const saveItems = (next: JournalItem[]) => saveSet({ journalItems: next }, { items: next });
@@ -109,10 +116,8 @@ export default function Journal() {
     return Array.from(out, r => r ?? []).filter(r => r.length);
   }, [items]);
   const chips = useRowDrag(rows, next => saveItems(next.flatMap((ids, row) => ids.flatMap(id => { const x = items.find(i => i.id === id); return x ? [{ ...x, row }] : []; }))), JOURNAL_ROWS);
-  // 이모티콘을 「새로 적기」 내용의 커서 자리에 넣는다.
+  // 이모티콘이나 줄바꿈을 「새로 적기」 내용의 커서 자리에 넣는다.
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  // 두 번 누르면 글에만 넣고, 첫 누르기로 바뀐 항목은 누르기 전 것으로 돌린다.
-  const before = useRef("");
   function insertFace(e: string) {
     const el = noteRef.current;
     if (!el) return;
@@ -151,7 +156,8 @@ export default function Journal() {
   const shown = drag.order.flatMap(id => byId.get(id) ?? []), sortable = leader && !shownOnly.length;
 
   const was = entries?.find(e => e.id === form.id);
-  const changed = !!was && (form.text !== was.text || form.item !== was.item || form.repeat !== was.repeat || form.start !== was.work_date || form.until !== (was.repeat_until ?? ""));
+  const out = written(form);
+  const changed = !!was && (out.text !== was.text || out.item !== was.item || form.repeat !== was.repeat || form.start !== was.work_date || form.until !== (was.repeat_until ?? ""));
   function pick(next: DateRange[]) {
     // 적어도 하루는 골라 둔다.
     if (!next.length || JSON.stringify(next) === JSON.stringify(ranges)) return;
@@ -169,14 +175,26 @@ export default function Journal() {
   const save = () => {
     const old = entries?.find(e => e.id === form.id);
     if (form.id) {
-      const json = { date: form.start, item: form.item, itemName: nameOf(form.item) || old?.item_name || "", text: form.text, repeat: form.repeat, until: form.until || null };
+      const json = { date: form.start, item: out.item, itemName: nameOf(out.item) || old?.item_name || "", text: out.text, repeat: form.repeat, until: form.until || null };
       return run(() => api(`/api/journal/${form.id}`, { method: "PUT", json }), "고친 내용을 저장했어요");
     }
     // 고른 날마다 한 건씩 넣는다.
-    return run(() => api("/api/journal", { method: "POST", json: { dates, item: form.item, itemName: nameOf(form.item), text: form.text, repeat: form.repeat, until: form.until || null } }),
+    return run(() => api("/api/journal", { method: "POST", json: { dates, item: out.item, itemName: nameOf(out.item), text: out.text, repeat: form.repeat, until: form.until || null } }),
       dates.length > 1 ? `${dates.length}일에 넣었어요` : "일지에 넣었어요");
   };
-  const edit = (e: JournalEntry) => { setFiltering(false); setEditing(null); setPicking(false); setForm({ id: e.id, item: e.item, text: e.text, repeat: e.repeat, until: e.repeat_until ?? "", start: e.work_date }); setMsg({}); };
+  const submit = () => {
+    if (busy) return;
+    if (!out.item) { setMsg({ error: "항목이나 이모티콘을 먼저 골라 주세요" }); return; }
+    save();
+  };
+  /** Enter 는 일지에 넣기, Ctrl+Enter 는 줄바꿈. 한글을 조합하는 중의 Enter 는 글자를 끝맺는 것이라 넣지 않는다. */
+  function noteKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) insertFace("\n");
+    else if (!e.repeat) submit();
+  }
+  const edit = (e: JournalEntry) => { setFiltering(false); setEditing(null); setPicking(false); setForm({ id: e.id, item: emojiOf(e.item) ? "" : e.item, face: emojiOf(e.item) ? [emojiOf(e.item)] : [], text: e.text, repeat: e.repeat, until: e.repeat_until ?? "", start: e.work_date }); setMsg({}); };
   const remove = (e: JournalEntry) => {
     if (confirm(e.repeat ? `「${look(e).name}」 일지는 ${REPEAT_LABEL[e.repeat]} 반복이에요. 반복되는 날 모두에서 지울까요?` : `「${look(e).name}」 일지를 지울까요?`))
       run(() => api(`/api/journal/${e.id}`, { method: "DELETE" }), "일지를 지웠어요");
@@ -221,6 +239,19 @@ export default function Journal() {
     } catch (err) { setExportMsg((err as Error).message); }
   }
 
+  // 달력 오른쪽 끝을 끌어 너비를 바꾼다. 놓으면 이 사람의 너비로 저장해 다음 로그인에도 이어진다.
+  function resize(e: React.PointerEvent<HTMLElement>) {
+    const box = split.current?.getBoundingClientRect(), bar = e.currentTarget;
+    if (!box || e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX, from = bar.parentElement!.getBoundingClientRect().width;
+    let at = 0;
+    const move = (m: PointerEvent) => { if (at || Math.abs(m.clientX - x0) > 3) { at = Math.min(75, Math.max(30, ((from + m.clientX - x0) / box.width) * 100)); setWide(at); } };
+    const end = () => { bar.removeEventListener("pointermove", move); bar.removeEventListener("lostpointercapture", end); if (at) saveJournalWidth(at); setWide(null); };
+    bar.setPointerCapture(e.pointerId);
+    bar.addEventListener("pointermove", move); bar.addEventListener("lostpointercapture", end);
+  }
+
   if (!allowed) return null;
 
   return (
@@ -235,7 +266,12 @@ export default function Journal() {
         <MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} />
       </div>
 
-      <div className="mt-2.5 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_36rem]">
+      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
+        <div className="relative min-w-0">
+        <div role="separator" aria-orientation="vertical" aria-label="달력 너비" aria-valuemin={30} aria-valuemax={75} aria-valuenow={width || 62} tabIndex={0} title="끌어서 달력 너비를 바꿔요. 두 번 누르면 처음 너비로 돌아가요"
+          onPointerDown={resize} onDoubleClick={() => { setWide(null); saveJournalWidth(0); }}
+          onKeyDown={e => { const d = e.key === "ArrowLeft" ? -2 : e.key === "ArrowRight" ? 2 : 0; if (d) { e.preventDefault(); saveJournalWidth(Math.min(75, Math.max(30, (width || 62) + d))); } }}
+          className="group absolute inset-y-0 -right-4 z-10 hidden w-4 cursor-col-resize touch-none place-items-center xl:grid"><span className={`h-16 w-1.5 rounded-full ${wide ? "bg-[#0E6B78]" : "bg-[#B4C4CE] group-hover:bg-[#0E6B78]"}`} /></div>
         <Calendar month={month} onMonth={setMonth} today={today} ranges={ranges} onSelect={pick} onRange={onRange} onMove={leader ? move : undefined} holiday={holidayOf}
           extra={shownOnly.length ? <span className="font-semibold text-[#0B4F59]">{shownOnly.map(nameOf).join(", ")}만 보는 중</span> : null}>
           {d => {
@@ -254,6 +290,7 @@ export default function Journal() {
             );
           }}
         </Calendar>
+        </div>
 
         <section aria-label={`${title} 일지`} className="grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] xl:sticky xl:top-20">
           <div>
@@ -316,8 +353,8 @@ export default function Journal() {
               onSave={it => { saveItems(it.id ? items.map(x => (x.id === it.id ? it : x)) : [...items, { ...it, id: crypto.randomUUID().slice(0, 8) }]); setEditing(null); }}
               onRemove={() => { saveItems(items.filter(x => x.id !== editing.id)); setForm(f => (f.item === editing.id ? { ...f, item: "" } : f)); setEditing(null); }} />}
           </div>
-          {leader && !filtering && <form data-note onSubmit={e => { e.preventDefault(); save(); }} className={`grid gap-2 rounded-md ${faces.movingKey ? "outline-2 outline-dashed outline-offset-4 outline-[#0E6B78]" : ""}`}>
-            <textarea ref={noteRef} aria-label="내용" placeholder="내용을 적어 주세요" rows={2} value={form.text} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} resize-y`} />
+          {leader && !filtering && <form data-note onSubmit={e => { e.preventDefault(); submit(); }} className={`grid gap-2 rounded-md ${faces.movingKey ? "outline-2 outline-dashed outline-offset-4 outline-[#0E6B78]" : ""}`}>
+            <textarea ref={noteRef} aria-label="내용" placeholder="내용을 적어주세요 / 줄바꿈 control+enter" rows={2} value={form.text} onKeyDown={noteKey} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} resize-y`} />
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
               {form.id > 0 && <label className="inline-flex items-center gap-1.5">{form.repeat ? "시작일" : "날짜"}<input type="date" required value={form.start} onChange={e => setForm({ ...form, start: e.target.value })} className={`${inputCls} py-1 text-[14px]`} /></label>}
               <select aria-label="반복" value={form.repeat} onChange={e => setForm({ ...form, repeat: e.target.value as JournalRepeat })} className={`${inputCls} py-1 text-[14px]`}>
@@ -326,31 +363,28 @@ export default function Journal() {
               {form.repeat && <label className="inline-flex items-center gap-1.5">끝나는 날<input type="date" value={form.until} min={form.start || dates[dates.length - 1]} onChange={e => setForm({ ...form, until: e.target.value })} className={`${inputCls} py-1 text-[14px]`} /><span className="text-[13px] text-[#7C93A2]">(비우면 계속)</span></label>}
             </div>
             <div className="flex items-center gap-2">
-              <button disabled={busy || !form.item} className="rounded-md bg-[#0E6B78] px-4 py-1.5 text-[15px] font-semibold text-white disabled:opacity-50">{form.id ? "고친 내용 저장" : "일지에 넣기"}</button>
+              <button disabled={busy || !out.item} className="rounded-md bg-[#0E6B78] px-4 py-1.5 text-[15px] font-semibold text-white disabled:opacity-50">{form.id ? "고친 내용 저장" : "일지에 넣기"}</button>
               {form.id > 0 && <button type="button" onClick={() => setForm(blank)} className={btn}>취소</button>}
-              <span aria-live="polite" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? (form.item ? "" : "항목을 골라 주세요")}</span>
+              <span aria-live="polite" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? (form.face.length > 0 ? `${form.face.join(" ")} 이모티콘${form.item ? `과 「${nameOf(form.item)}」 항목이 함께 들어가요` : "으로 넣어요"}` : form.item ? "" : "항목을 골라 주세요")}</span>
             </div>
           </form>}
           {(leader || (filtering && allFaces.length > 0)) && <div className="grid gap-1.5 border-t border-[#E3EAEE] pt-2">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[14px] font-semibold">이모티콘 <span className="text-[13px] font-normal text-[#7C93A2]">{filtering ? "항목과 함께 고를 수 있어요. 글에 넣은 것도 찾아요" : "두 번 누르거나 끌어서 내용에 넣고, 달력 날짜로도 끌어요"}</span></p>
-              {!filtering && <button type="button" aria-expanded={picking} onClick={() => setPicking(p => !p)} className={btn}>{picking ? "닫기" : "더하기·빼기"}</button>}
+              <p className="text-[14px] font-semibold">이모티콘 <span className="text-[13px] font-normal text-[#7C93A2]">{filtering ? "항목과 함께 고를 수 있어요. 글에 넣은 것도 찾아요" : "항목과 함께 고르거나, 두 번 눌러(끌어서) 글 속에 넣어요"}</span></p>
+              {!filtering && <button type="button" aria-expanded={picking} onClick={() => setPicking(p => !p)} className={`${btn} shrink-0`}>{picking ? "닫기" : "더하기·빼기"}</button>}
             </div>
-            <div {...faces.box} role={filtering ? "group" : "radiogroup"} aria-label={filtering ? "모아볼 이모티콘" : "이모티콘"}>
+            <div {...faces.box} role="group" aria-label={filtering ? "모아볼 이모티콘" : "이모티콘"}>
               <div {...faces.row(0)} className="flex min-h-8 flex-wrap gap-0.5">
                 {(filtering ? allFaces : faces.rows[0]).map(e => {
-                  const id = EMOJI + e, sel = filtering ? only.includes(id) : form.item === id;
-                  const press = (ev: React.MouseEvent) => {
-                    if (filtering) { setOnly(o => (o.includes(id) ? o.filter(x => x !== id) : [...o, id])); return; }
-                    if (ev.detail < 2) before.current = form.item;
-                    setForm(f => ({ ...f, item: f.item === id ? "" : id }));
-                  };
-                  return <button key={e} {...(filtering ? {} : faces.bind(e))} type="button" role={filtering ? "checkbox" : "radio"} aria-checked={sel} aria-label={`이모티콘 ${e}`} onClick={press} onDoubleClick={() => { if (!filtering) { insertFace(e); setForm(f => ({ ...f, item: before.current })); } }}
+                  const id = EMOJI + e, sel = filtering ? only.includes(id) : form.face.includes(e);
+                  // 고른 항목은 그대로 두고 이모티콘만 켜고 끈다. 두 번 누르면 켰다 꺼지므로 글에만 들어간다.
+                  const press = () => (filtering ? setOnly(o => (o.includes(id) ? o.filter(x => x !== id) : [...o, id])) : setForm(f => ({ ...f, face: f.face.includes(e) ? f.face.filter(x => x !== e) : [...f.face, e] })));
+                  return <button key={e} {...(filtering ? {} : faces.bind(e))} type="button" role="checkbox" aria-checked={sel} aria-label={`이모티콘 ${e}`} onClick={press} onDoubleClick={() => { if (!filtering) insertFace(e); }}
                     className={`emoji grid h-8 w-8 select-none place-items-center rounded-md text-[19px] leading-none ${filtering ? "" : "touch-none"} ${faces.movingKey === e ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : sel ? "bg-[#FFE9B8] outline-2 outline-[#10263A]" : "hover:bg-[#EEF3F6]"}`}>{e}</button>;
                 })}
               </div>
             </div>
-            {picking && !filtering && <EmojiPicker picked={emojis} onClose={() => setPicking(false)} onToggle={e => { saveEmojis(emojis.includes(e) ? emojis.filter(x => x !== e) : [...emojis, e]); setForm(f => (f.item === EMOJI + e ? { ...f, item: "" } : f)); }} />}
+            {picking && !filtering && <EmojiPicker picked={emojis} onClose={() => setPicking(false)} onToggle={e => { saveEmojis(emojis.includes(e) ? emojis.filter(x => x !== e) : [...emojis, e]); setForm(f => ({ ...f, face: f.face.filter(x => x !== e) })); }} />}
           </div>}
         </section>
       </div>

@@ -35,7 +35,7 @@ export default function Dashboard() {
 
   const view = useMemo(() => {
     if (!data) return null;
-    const idx = dayIndex(data);
+    const idx = dayIndex(data, from === to);
     const isOff = (id: number, d = leaveDate) => !!d && onLeave(data.leaves, id, d);
     // 팀장은 보고한 날에만 나오지만, 휴가면 휴가 표시를 위해 넣는다.
     const reporting = new Set(reportingMembers(data.members, data.reports).map(m => m.id));
@@ -178,7 +178,7 @@ export default function Dashboard() {
                         if (r.key === "incident" && view.per.get(m.id)!.days.some(x => x.day.end?.incidents?.some(y => SEVERE_INCIDENTS.includes(y.kind))))
                           shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
                         if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
-                          shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
+                          shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.leave ? "휴가" : d.start.halfAm && d.start.halfPm ? "오전·오후반휴" : d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
