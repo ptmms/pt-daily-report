@@ -4,7 +4,7 @@ import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type ActivityMark, activityBasis, activityProposal, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
   type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, score, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
@@ -12,6 +12,7 @@ import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reporting
 import { useSession } from "../../lib/session";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
+import { useActivityGate } from "../../components/ActivityGate";
 import ActivityDecision from "../../components/ActivityDecision";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../lib/extraStats";
 
@@ -81,6 +82,10 @@ export default function Dashboard() {
   ].filter(r => !view || !isHidden(view.config, r.key));
   const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
   const pending = view && !isHidden(view.config, "activity") ? view.ordered.filter(m => view.per.get(m.id)!.days.some(x => waiting(x.day))) : [];
+  const toAccept = pending.flatMap(m => view!.per.get(m.id)!.days.filter(x => waiting(x.day)).map(({ date, day }) => ({ memberId: m.id, name: m.name, date, points: activityProposal(normalizeEnd(day.end!).activities), basis: activityBasis(day.end) })));
+  // 기타 활동을 펴 둔 채 닫거나 다른 칸을 열면, 수락 전인 것을 먼저 묻는다.
+  const gate = useActivityGate(toAccept, open?.key === "activity", reload);
+  const show = (next: typeof open) => (next?.key === "activity" ? setOpen(next) : gate.close(() => setOpen(next)));
   const cols = (view?.ordered.length ?? 0) + 4;
   // 평균 = 합계 ÷ 적용인원. 줄마다 정한 수, 맨 위에 정한 수, 표에 나온 사람 수 순서로 쓴다.
   const people = (key: string) => view?.config.boardCounts[key] ?? view?.config.boardCounts["*"] ?? Math.max(1, view?.ordered.length ?? 1);
@@ -102,15 +107,16 @@ export default function Dashboard() {
 
   return (
     <main className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
+      {gate.dialog}
       {busy && data && <span className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <h1 className="text-[22px] font-bold tracking-[-0.02em]">통합 현황판</h1>
-        <PeriodPicker p={span} small onPeriod={() => setOpen(null)} />
+        <PeriodPicker p={span} small onPeriod={() => show(null)} />
         {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">
-        {single && <b>{dateKo(from)}</b>}
+        
         {view && single && <>
           <span>시작 전 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.started).length}</b>/{view.due("started")}명</span>
           <span>마감 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.ended).length}</b>/{view.due("ended")}명</span>
@@ -192,7 +198,7 @@ export default function Dashboard() {
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
-                            <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : { key: r.key, memberId: m.id })}
+                            <button type="button" aria-expanded={on} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
                               className={`block w-full px-3 py-1.5 text-right tabular-nums hover:bg-[#D3E8EC] ${on ? "bg-[#0E6B78] font-semibold text-white" : ""}`}>{shown}</button>
                           </td>
                         );
@@ -206,7 +212,7 @@ export default function Dashboard() {
                         <td colSpan={cols} className="p-0">
                           <div className="sticky left-0 max-w-[min(100%,calc(100vw-3rem))] px-4 py-3">
                             <ItemDetail member={openHere} itemKey={r.key} label={r.label} config={view.config} canEdit={admin}
-                              days={view.per.get(openHere.id)!.days} single={single} onSaved={reload} onClose={() => setOpen(null)} />
+                              days={view.per.get(openHere.id)!.days} single={single} onSaved={reload} onClose={() => show(null)} />
                           </div>
                         </td>
                       </tr>

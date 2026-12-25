@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
 import AccessNews from "./components/AccessNews";
+import { AcceptDialog, type PendingActivity } from "./components/ActivityGate";
+import MenuColor, { inkOn } from "./components/MenuColor";
 import LeaderNews from "./components/LeaderNews";
 import { content } from "./content";
 import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
+import { api } from "./lib/api";
 import { arrowNav } from "./lib/arrowNav";
 import { sweepKeep } from "./lib/draft";
 import { moveTo, useDragOrder } from "./lib/dragOrder";
@@ -29,22 +32,29 @@ const link = ({ isActive }: { isActive: boolean }) =>
 const PATH: Record<Menu, string> = { report: "/report", schedule: "/schedule", leave: "/leave", journal: "/journal", history: "/history", noshow: "/noshow", admin: "/admin", stats: "/admin/stats", analysis: "/admin/analysis", excel: "/admin/excel", settings: "/admin/settings" };
 const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).filter(k => p === PATH[k] || p.startsWith(`${PATH[k]}/`)).sort((a, b) => PATH[b].length - PATH[a].length)[0];
 
-/** 위쪽 메뉴. 모두에게 다 보이고, 권한이 없는 것은 흐리게 한다. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. */
+/** 위쪽 메뉴. 모두에게 다 보이고, 권한이 없는 것은 흐리게 한다. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. 두 번 누르거나 F2 로 색을 정한다. */
 function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
-  const { menu, saveMenu, grants } = useSession(), given = (k: Menu) => GRANTS.filter(g => g.menu === k && grants.includes(g.key)).map(g => g.label);
+  const { menu, menuColors, saveMenu, saveMenuColor, grants } = useSession(), given = (k: Menu) => GRANTS.filter(g => g.menu === k && grants.includes(g.key)).map(g => g.label);
   const { order, movingKey, box, bind } = useDragOrder(menu, saveMenu);
+  const [paint, setPaint] = useState<{ k: Menu; left: number; top: number } | null>(null);
+  const paintAt = (k: Menu, el: Element) => { const r = el.getBoundingClientRect(); setPaint({ k, left: r.left, top: r.bottom + 6 }); };
+  const closePaint = useCallback(() => setPaint(null), []);
+  const tip = "끌어서 순서를 바꾸고, 두 번 눌러 색을 정할 수 있어요";
   return (
     <nav {...box} className="flex flex-wrap gap-x-0.5 gap-y-0.5" aria-label="메뉴">
       {order.map((k, i) => (
-        <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n끌어서 순서를 바꿀 수 있어요` : "끌어서 순서를 바꿀 수 있어요"} draggable={false}
+        <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n${tip}` : tip} draggable={false}
           className={s => `relative touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
-          {...bind(k)}
+          style={s => { const c = menuColors[k]; return c ? { background: c, color: inkOn(c), ...(s.isActive ? { boxShadow: "0 0 0 2px #fff, 0 0 0 4px #10263A" } : {}) } : undefined; }}
+          {...bind(k)} onDoubleClick={e => { e.preventDefault(); paintAt(k, e.currentTarget); }}
           onKeyDown={e => {
+            if (e.key === "F2") { e.preventDefault(); paintAt(k, e.currentTarget); return; }
             const to = e.shiftKey && (e.key === "ArrowLeft" ? order[i - 1] : e.key === "ArrowRight" ? order[i + 1] : undefined);
             if (to) { e.preventDefault(); saveMenu(moveTo(menu, k, to)); }
           }}>{MENU_LABEL[k]}{allowed(k) && given(k).length > 0 && <span className="pointer-events-none absolute -top-2 right-0 rounded bg-[#FFE3A3] px-1 text-[10px] font-bold leading-[14px] text-[#7A5200] shadow-[0_0_0_1px_#E3BE62]">권한자</span>}</NavLink>
       ))}
       <span className="self-center whitespace-nowrap pl-1.5 text-[11px] tracking-[-0.03em] text-[#7C93A2]">드래그해서 메뉴의 위치를 옮길 수 있습니다</span>
+      {paint && <MenuColor key={paint.k} menu={paint.k} color={menuColors[paint.k] ?? ""} left={paint.left} top={paint.top} onPick={c => saveMenuColor(paint.k, c)} onClose={closePaint} />}
     </nav>
   );
 }
@@ -64,6 +74,12 @@ function NoAccess({ menu }: { menu: Menu }) {
 function Shell() {
   const { me, admin, leader, views, can, loading, logout, skipPin } = useSession();
   const loc = useLocation();
+  const [pending, setPending] = useState<PendingActivity[]>([]);
+  // 팀장이 나갈 때 수락 전인 기타 활동이 있으면 먼저 묻는다. 물어보지 못해도 로그아웃은 된다.
+  const leave = async () => {
+    const l = leader ? await api<{ items: PendingActivity[] }>("/api/admin/activity/pending").then(r => r.items).catch(() => []) : [];
+    if (l.length) setPending(l); else logout();
+  };
   const p = loc.pathname;
   if (loading) return <div className="min-h-screen bg-[#F2F6F8]" />;
   if (!me) return p === "/" ? <Outlet /> : <Navigate to="/" replace />;
@@ -92,11 +108,12 @@ function Shell() {
               <span className="text-[#6B8392] max-[1680px]:hidden">{leader ? (me.name === "팀장" ? "" : "팀장") : admin ? `${me.part} · 위임 관리자` : views.some(k => !(BASE_VIEWS as readonly View[]).includes(k)) ? `${me.part} · 보기 권한` : me.part}</span>
             </span>
             <NavLink to="/account" className="text-[#5B7180] hover:text-[#10263A]">비밀번호</NavLink>
-            <button onClick={logout} className="rounded-md border border-[#C9D6DE] px-3 py-1 hover:bg-[#EEF3F6]">로그아웃</button>
+            <button onClick={leave} className="rounded-md border border-[#C9D6DE] px-3 py-1 hover:bg-[#EEF3F6]">로그아웃</button>
           </div>
         </div>
       </header>
       {denied ? <NoAccess menu={here} /> : <Outlet />}
+      {pending.length > 0 && <AcceptDialog items={pending} onCancel={() => setPending([])} onDone={() => { setPending([]); logout(); }} />}
       {leader ? <LeaderNews key={me.id} memberId={me.id} /> : <AccessNews key={me.id} />}
     </div>
   );

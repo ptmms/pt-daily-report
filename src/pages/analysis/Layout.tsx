@@ -2,9 +2,10 @@ import { useMemo, useState } from "react";
 import { NavLink, Outlet, useOutletContext } from "react-router";
 import ExcelTools from "../../components/ExcelTools";
 import PeriodPicker, { type PeriodState, usePeriod } from "../../components/PeriodPicker";
-import { type Config, type Member, dateKo } from "../../domain";
+import type { Config, Member } from "../../domain";
 import { type RangeData, dayIndex, reportingMembers, useRange } from "../../lib/adminData";
-import { datesOf, prevRange } from "../../lib/analysis";
+import { datesOf } from "../../lib/analysis";
+import { prevRange } from "../../lib/period";
 import { useSession } from "../../lib/session";
 
 export type Ctx = {
@@ -13,7 +14,7 @@ export type Ctx = {
   /** 전년과 비교를 켰는가, 비교 기간을 부르는 말, 기간이 아직 안 끝났는가 */
   yearly: boolean; was: string; unfinished: boolean;
   /** 기타 활동 칸은 기간을 따로 고른다. */
-  act: { span: PeriodState; data: RangeData | null; error: string };
+  act: { span: PeriodState; data: RangeData | null; error: string; reload: () => void };
   prev: { idx: ReturnType<typeof dayIndex>; dates: string[]; from: string; to: string } | null;
 };
 export const useAnalysis = () => useOutletContext<Ctx>();
@@ -28,7 +29,7 @@ export default function AnalysisLayout() {
   const [pf, pt] = prevRange(unit, from, to, yearly);
   const cur = useRange(from, to);
   const prev = useRange(pf, pt);
-  const actSpan = usePeriod("month", 30), act = useRange(actSpan.from, actSpan.to);
+  const actSpan = usePeriod("year", 30), act = useRange(actSpan.from, actSpan.to);
 
   const ctx = useMemo<Omit<Ctx, "act"> | null>(() => {
     if (!cur.data) return null;
@@ -51,17 +52,11 @@ export default function AnalysisLayout() {
 
   return (
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-[-0.02em]">분석</h1>
-          <p className="mt-0.5 text-[15px] text-[#5B7180]">
-            비교하는 기간: {dateKo(pf)}{pf !== pt && ` ~ ${dateKo(pt)}`}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <h1 className="text-[26px] font-bold tracking-[-0.02em]">분석</h1>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <PeriodPicker p={span} />
-          <button type="button" aria-pressed={yearly} onClick={() => setYearly(y => !y)} title={yearly ? "바로 앞 기간과 비교하기" : "작년 같은 기간과 비교하기"}
-            className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>
+          <PeriodPicker p={span} side={<button type="button" aria-pressed={yearly} onClick={() => setYearly(y => !y)} title={yearly ? "바로 앞 기간과 비교하기" : "작년 같은 기간과 비교하기"}
+            className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>} />
         </div>
       </div>
       <nav aria-label="분석 종류" className="mt-4 flex gap-1 overflow-x-auto border-b border-[#DCE5EA]">
@@ -71,7 +66,7 @@ export default function AnalysisLayout() {
       </nav>
       {can("excel") && ctx && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} make={make} disabled={!ready} onImported={() => { cur.reload(); prev.reload(); act.reload(); }} /></div>}
       {cur.error && !cur.data && <p className="mt-4 text-[#A42A22]">{cur.error}</p>}
-      {!ctx ? <div className="mt-5 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : <div className="mt-5"><Outlet context={{ ...ctx, act: { span: actSpan, data: act.data, error: act.error } } satisfies Ctx} /></div>}
+      {!ctx ? <div className="mt-5 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : <div className="mt-5"><Outlet context={{ ...ctx, act: { span: actSpan, data: act.data, error: act.error, reload: () => { act.reload(); cur.reload(); } } } satisfies Ctx} /></div>}
     </main>
   );
 }

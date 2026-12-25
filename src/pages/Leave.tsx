@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Calendar from "../components/Calendar";
 import LeaveUsage from "../components/LeaveUsage";
 import { type DutyData, DutyCount, DutyMaker } from "../components/SaturdayPanel";
@@ -207,25 +207,23 @@ export default function LeavePage() {
       <div className="grid items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_13.5rem]">
       <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); setForm(f => ({ ...f, ranges })); }} onRange={onRange} holiday={holidayOf}
         onMove={move} preview={(key, from, to) => { const l = everyRow.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
-        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#E3CC73] bg-[#FFF9DB]" />메모</span>{!!duty?.duties.length && <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#1D4E89] px-1 text-[11px] font-semibold leading-4 text-white">근무</span>토요근무</span>}</>}>
+        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#E3CC73] bg-[#FFF9DB]" />메모</span>{!!duty?.duties.length && <span className="inline-flex items-center gap-1.5"><span className="rounded border border-[#8FA9CC] bg-[#EAF0F8] px-1 text-[11px] font-semibold leading-4 text-[#1D4E89]">근무 이름</span>토요근무</span>}</>}>
         {d => {
           const all = byDay.get(d) ?? [], at = all.findIndex(l => l.type === "half" && !leads.has(l.member_id));
           // 반차는 칸의 아래쪽에 모은다.
           const parts = at < 0 ? [all] : [all.slice(0, at), all.slice(at)];
-          return <div className="flex min-h-full flex-col justify-between gap-1">{parts.map((list, p) => <div key={p} className="flex flex-wrap gap-1">
-            {list.map((l, i) => {
+          return <div className="flex min-h-full flex-col justify-between gap-1">{parts.map((list, p) => <div key={p} className={`flex flex-wrap ${list[0]?.type === "duty" ? "gap-x-[3px] gap-y-1" : "gap-1"}`}>
+            {list.map(l => {
               const own = l.member_id === me.id, can = canEdit(l), event = noteOf(l), on = picked(l) && inRanges(form.ranges, d);
-              const cls = `inline-flex max-w-full items-center gap-1 rounded border ${l.type === "duty" ? "px-1 text-[13px]" : "px-1.5 py-0.5 text-[14px]"} leading-tight ${event ? `w-full ${NOTE[event].cls}` : own ? "!border-2 border-[#F08C2E] !px-[5px] !py-px font-bold" : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
+              const cls = `inline-flex max-w-full items-center gap-1 rounded border ${l.type === "duty" ? "px-[3px] text-[13px]" : "px-1.5 py-0.5 text-[14px]"} leading-tight ${event ? `w-full ${NOTE[event].cls}` : own ? `!border-2 border-[#F08C2E] font-bold ${l.type === "duty" ? "!px-px" : "!px-[5px] !py-px"}` : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
               // 이름마다 통계와 같은 색. 옅은 바탕에서도 읽히게 글자만 조금 짙게 한다.
               const color = colorOf(l), style = event ? undefined : { color: `color-mix(in srgb, ${color} 82%, black)`, background: `color-mix(in srgb, ${color} 13%, white)`, ...(own ? {} : { borderColor: `color-mix(in srgb, ${color} 45%, white)` }) };
               const inside = event ? <><b className="shrink-0 text-[12px]">{KIND_LABEL[l.kind]}</b>{event === "memo" && !l.shared && <span className="shrink-0 rounded bg-[#8A6A00] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}<span className="truncate">{l.text}</span></>
-                : <>{l.type !== "duty" && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} />}<span className="min-w-[3em] text-center">{l.name}</span>{l.type === "half" && <span className="rounded px-1 text-[11px] font-semibold leading-4 text-white" style={{ background: HALF_COLOR[l.kind as Half] }}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
+                : <>{l.type !== "duty" && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} />}{l.type === "duty" ? <span className="whitespace-nowrap tracking-[-0.03em]"><span className="mr-[2px] text-[10px] font-medium opacity-80">근무</span>{l.name}</span> : <span className="min-w-[3em] text-center">{l.name}</span>}{l.type === "half" && <span className="rounded px-1 text-[11px] font-semibold leading-4 text-white" style={{ background: HALF_COLOR[l.kind as Half] }}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
               const long = l.type === "leave" && l.start_date !== l.end_date, what = event ? `${KIND_LABEL[l.kind]} ${l.text} (${event === "memo" && !l.shared ? "나만 보기" : l.name})` : `${l.name} ${KIND_LABEL[l.kind]}`;
-              const chip = can
+              return can
                 ? <button key={l.key} type="button" data-entry={l.key} title={`${what}\n누르면 고치기${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} style={style} className={`${cls} hover:brightness-95`}>{inside}</button>
                 : <span key={l.key} title={what} style={style} className={cls}>{inside}</span>;
-              // 토요근무자는 앞에 「근무」를 한 번만 적고 이름을 이어 놓아, 여러 명이어도 한 칸에 보인다.
-              return l.type === "duty" && list[i - 1]?.type !== "duty" ? <Fragment key={l.key}><span className="self-center rounded bg-[#1D4E89] px-1 text-[11px] font-semibold leading-4 text-white">근무</span>{chip}</Fragment> : chip;
             })}
           </div>)}</div>;
         }}

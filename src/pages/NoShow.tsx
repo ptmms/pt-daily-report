@@ -1,8 +1,10 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { PART_COLOR, dateKo, num } from "../domain";
 import PeriodPicker, { usePeriod } from "../components/PeriodPicker";
 import { SendKakao, SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
 import { inputCls } from "../components/fields";
+import { NoShowDelta, type NoShowStat } from "../components/NoShowDelta";
+import { prevRange } from "../lib/period";
 import { api } from "../lib/api";
 import type { NoShowData, NoShowPlan } from "../lib/excelNoShow";
 import { useSession } from "../lib/session";
@@ -21,9 +23,19 @@ const valueOf = (r: NoShowRow, k: SortKey): string | number =>
 /** 숫자는 큰 것부터, 글자는 가나다부터 시작한다. */
 const startsDown = (k: SortKey) => k === "count" || k === "booked" || k === "rate" || k === "watch";
 
+const NoShowYear = lazy(() => import("../components/NoShowYear"));
+type Totals = { patients: number; total: number; inn: number; out: number; rate: number; watched: number };
+const STATS: { key: keyof Totals; label: string; unit: string }[] = [{ key: "patients", label: "부도 환자", unit: "명" }, { key: "total", label: "부도횟수", unit: "회" }, { key: "inn", label: "입원 부도", unit: "회" }, { key: "out", label: "외래 부도", unit: "회" }, { key: "rate", label: "전체 부도율", unit: "%" }, { key: "watched", label: "주시환자", unit: "명" }];
+/** 위쪽 네 칸과 전년 비교에 쓰는 합계 */
+function totals(d: NoShowData, rows: NoShowRow[], kind: Kind): Totals {
+  const total = rows.reduce((n, r) => n + r.count, 0), of = (k: string) => d.list.reduce((n, x) => n + (x.type === k ? x.times : 0), 0);
+  const booked = Object.values(d.booked).reduce((a, b) => a + b[kind === "입원" ? 1 : kind === "외래" ? 2 : 0], 0) + d.list.reduce((n, x) => n + (x.listed || (kind && x.type !== kind) ? 0 : x.times), 0);
+  return { patients: rows.length, total, inn: of("입원"), out: of("외래"), rate: booked ? (total / booked) * 100 : 0, watched: rows.filter(r => r.watch).length };
+}
+
 /** 부도율관리: 시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조한 부도 환자 명단 */
 export default function NoShow() {
-  const { leader } = useSession();
+  const { leader, today } = useSession();
   const span = usePeriod("month", 90), { from, to } = span;
   const [data, setData] = useState<NoShowData | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -37,6 +49,8 @@ export default function NoShow() {
   const [plan, setPlan] = useState<NoShowPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
+  const [yearly, setYearly] = useState(false);
+  const [old, setOld] = useState<{ key: string; data: NoShowData } | null>(null);
   const [panel, setPanel] = useState<"" | "sms" | "log">("");
 
   const load = useCallback((a: string, b: string) => api<NoShowData>(`/api/noshow?from=${a}&to=${b}`), []);
@@ -45,6 +59,13 @@ export default function NoShow() {
     load(from, to).then(r => live && setData(r)).catch(e => live && setMsg({ error: e.message }));
     return () => { live = false; };
   }, [from, to, tick, load]);
+  const [pf, pt] = prevRange(span.unit, from, to, true), oldKey = `${pf}|${pt}`;
+  useEffect(() => {
+    if (!yearly) return;
+    let live = true;
+    load(pf, pt).then(r => live && setOld({ key: `${pf}|${pt}`, data: r })).catch(e => live && setMsg({ error: e.message }));
+    return () => { live = false; };
+  }, [yearly, pf, pt, tick, load]);
   useEffect(() => { setPicked([]); setOpen(""); }, [from, to]);
   const reload = () => setTick(t => t + 1);
   const run = async (fn: () => Promise<string | void>) => {
@@ -64,9 +85,11 @@ export default function NoShow() {
         return (typeof x === "number" ? x - (y as number) : x.localeCompare(y as string, "ko")) * dir || b.count - a.count || a.name.localeCompare(b.name, "ko");
       });
   }, [rows, find, only, sort]);
-  const chosen = every.filter(r => picked.includes(r.key)), watched = rows.filter(r => r.watch).length, total = rows.reduce((n, r) => n + r.count, 0);
-  const booked = data ? Object.values(data.booked).reduce((a, b) => a + b[kind === "입원" ? 1 : kind === "외래" ? 2 : 0], 0) + data.list.reduce((n, x) => n + (x.listed || (kind && x.type !== kind) ? 0 : x.times), 0) : 0;
-  const all = shown.length > 0 && shown.every(r => picked.includes(r.key)), split = (k: string) => data?.list.reduce((n, x) => n + (x.type === k ? x.times : 0), 0) ?? 0;
+  const chosen = every.filter(r => picked.includes(r.key)), now = useMemo(() => (data ? totals(data, rows, kind) : null), [data, rows, kind]);
+  // 전년과 비교: 작년 같은 기간을 같은 기준(입원·외래, 주시 기준)으로 센다.
+  const past = useMemo(() => (yearly && old?.key === oldKey ? totals(old.data, byPatient(old.data.list, old.data.booked, old.data.patients, old.data.limit, kind), kind) : null), [yearly, old, oldKey, kind]);
+  const stats: NoShowStat[] = now && past ? STATS.filter(s => !kind || (s.key !== "inn" && s.key !== "out")).map(s => ({ label: s.label, unit: s.unit, now: now[s.key], was: past[s.key] })) : [];
+  const all = shown.length > 0 && shown.every(r => picked.includes(r.key));
 
   const sent = (m: { ok?: string; error?: string }) => { setSending(""); setMsg(m); setPicked([]); reload(); };
   const savePatient = (r: NoShowRow, p: { phone?: string; watch?: Watch }) => run(async () => {
@@ -94,18 +117,20 @@ export default function NoShow() {
 
   return (
     <main className="mx-auto max-w-[1320px] px-4 pb-16 pt-6 sm:px-6">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <PeriodPicker p={span} />
+          <PeriodPicker p={span} side={<button type="button" aria-pressed={yearly} onClick={() => setYearly(v => !v)} title={yearly ? "비교를 끄기" : "작년 같은 기간과 비교하기"}
+            className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>} />
         </div>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        {([["부도 환자", `${rows.length}명`], ["부도횟수", kind ? `${total}회` : `${total}회 (입원 ${split("입원")} · 외래 ${split("외래")})`], ["전체 부도율", booked ? `${num((total / booked) * 100)}%` : "0%"], ["주시환자", `${watched}명`]] as const).map(([l, v], i) => (
-          <div key={l} className={`rounded-lg px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA] ${i === 3 && watched ? "bg-[#FDF1EF]" : "bg-white"}`}><p className="text-[13px] text-[#5B7180]">{l}</p><p className={`text-[22px] font-bold tabular-nums ${i === 3 && watched ? "text-[#B3261E]" : ""}`}>{data ? v : "–"}</p></div>
-        ))}
+        {([["부도 환자", `${now?.patients}명`], ["부도횟수", kind ? `${now?.total}회` : `${now?.total}회 (입원 ${now?.inn} · 외래 ${now?.out})`], ["전체 부도율", `${num(now?.rate ?? 0)}%`], ["주시환자", `${now?.watched}명`]] as const).map(([l, v], i) => { const s = stats.find(x => x.label === l), watched = !!now?.watched; return (
+          <div key={l} className={`rounded-lg px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA] ${i === 3 && watched ? "bg-[#FDF1EF]" : "bg-white"}`}><p className="text-[13px] text-[#5B7180]">{l}</p><p className={`text-[22px] font-bold tabular-nums ${i === 3 && watched ? "text-[#B3261E]" : ""}`}>{data ? v : "–"}</p>{s && <p className="text-[13px] tabular-nums text-[#7C93A2]">작년 같은 기간 {num(s.was)}{s.unit} · <NoShowDelta s={s} /></p>}</div>
+        ); })}
       </div>
+      {yearly && data && old && old.key === oldKey && <Suspense fallback={<div className="mt-3 h-72 animate-pulse rounded-lg bg-white" />}><NoShowYear stats={stats} now={kind ? data.list.filter(x => x.type === kind) : data.list} was={kind ? old.data.list.filter(x => x.type === kind) : old.data.list} dates={[from, to]} wasDates={[pf, pt]} unfinished={to > today} /></Suspense>}
 
       <section className="mt-3 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
         <div className="flex flex-wrap items-center gap-2 px-4 py-3">
@@ -114,7 +139,7 @@ export default function NoShow() {
             {([["", "전체"], ["입원", "입원"], ["외래", "외래"]] as [Kind, string][]).map(([k, l]) => <button key={l} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[15px] first:border-l-0 ${kind === k ? "bg-[#A9446B] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDEDF3]"}`}>{l}</button>)}
           </div>
           <label className={`ml-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[17px] font-semibold ${only ? "border-[#B3261E] bg-[#FDF1EF] text-[#B3261E]" : "border-[#C9D6DE] hover:border-[#B3261E]"}`}><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-5 w-5 accent-[#B3261E]" />주시환자만 보기</label>
-          <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="하나만 적으면 그 기준만, 둘 다 적으면 둘 다 넘는 환자를 주시환자로 봐요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">/</span>{limitBox("rate", "%", "부도율")}이상</span>
+          <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="횟수와 비율 가운데 하나만 해당돼도 주시환자로 봐요. 비운 칸은 쓰지 않아요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">또는</span>{limitBox("rate", "%", "부도율")}이상</span>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2F4] px-4 py-2.5">
           <span className="text-[14px] text-[#5B7180]">{chosen.length ? `환자 ${chosen.length}명을 골랐어요` : "보낼 환자를 표에서 골라 주세요"}</span>

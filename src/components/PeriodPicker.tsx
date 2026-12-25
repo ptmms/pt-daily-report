@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { type Period, SPAN_PERIODS, addDays, dateKo, periodRange, shiftSpan, spanOf } from "../domain";
 import { useSession } from "../lib/session";
 import { inputCls } from "./fields";
@@ -32,9 +32,10 @@ export function usePeriod(first: Period = "month", days = 30, date = "") {
 }
 export type PeriodState = ReturnType<typeof usePeriod>;
 
-export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, small }: { p: PeriodState; periods?: [Period, string][]; onPeriod?: () => void; small?: boolean }) {
+export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, small, side }: { /** 같은 줄 끝에 놓을 단추 */ side?: ReactNode; p: PeriodState; periods?: [Period, string][]; onPeriod?: () => void; small?: boolean }) {
   const { period, base, custom } = p, ok = (v: string) => /^20\d\d-/.test(v), today = useSession().today;
   return (
+    <div className="inline-grid min-w-0 max-w-full justify-items-center gap-1.5">
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       <div role="radiogroup" aria-label="조회 기간" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE] [&>button]:whitespace-nowrap">
         {periods.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={period === k} onClick={() => { p.choose(k); onPeriod?.(); }}
@@ -50,11 +51,13 @@ export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, smal
           <button type="button" aria-label="이전" onClick={() => p.move(-1)} className={btn}>‹</button>
           <input type="date" aria-label="기준 날짜" title="날짜를 고르면 그날부터 고른 기간만큼 보여요" value={base} onChange={e => ok(e.target.value) && p.pick(e.target.value)} className={inputCls} />
           <button type="button" aria-label="다음" onClick={() => p.move(1)} className={btn}>›</button>
-          {p.from !== p.to && <b className="text-[14px] font-semibold text-[#10263A] [word-break:keep-all]">{dateKo(p.from)} ~ {dateKo(p.to)}</b>}
           {p.picked && period !== "day" && base < today && <button type="button" aria-pressed={p.open} onClick={p.toToday} title={p.open ? "고른 기간만큼 다시 보여요" : "고른 날짜부터 오늘까지 보여요"} className={`${btn} ${p.open ? "!border-[#0E6B78] !bg-[#E3F0F2] text-[#0B5862]" : ""}`}>오늘까지</button>}
           {(p.picked || base !== today) && <button type="button" onClick={p.reset} title="오늘이 든 기간으로 돌아가요" className={btn}>오늘</button>}
         </div>
       )}
+      {side}
+    </div>
+      <p aria-live="polite" aria-label="보고 있는 기간" className="text-center text-[15px] font-semibold text-[#10263A] [word-break:keep-all]">{dateKo(p.from)}{p.from !== p.to && ` ~ ${dateKo(p.to)}`}</p>
     </div>
   );
 }

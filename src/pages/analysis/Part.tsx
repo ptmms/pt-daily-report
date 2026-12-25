@@ -4,7 +4,7 @@ import Chart from "../../components/Chart";
 import { PARTS, PART_COLOR } from "../../domain";
 import { KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { partInsights } from "../../lib/insights";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
@@ -80,7 +80,7 @@ export default function Part() {
           </table>
         </div>
       </Card>
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card title="1인 1일 치료 환자"><Chart config={r.charts.perDay} label="치료실별 1인 1일 치료 환자" height={260} /></Card>
         <Card title="팀 평균 대비" sub="팀 평균 = 100"><Chart config={r.charts.radar} label="치료실별 팀 평균 대비" height={260} /></Card>
         <Card title="환산 수가 비중"><Chart config={r.charts.fee} label="치료실별 수가 비중" height={260} /></Card>
@@ -88,7 +88,7 @@ export default function Part() {
       <Card title="날짜별 1인 치료 환자" sub="그날 보고한 사람 기준"><Chart config={r.charts.trend} label="치료실별 날짜별 추이" /></Card>
 
       {chosen && (
-        <section className="grid gap-4 rounded-lg bg-[#EAF2F5] p-4">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-[#EAF2F5] p-4">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="mr-2 text-[18px] font-bold">치료실 자세히</h2>
             {r.parts.map(g => (
@@ -101,7 +101,7 @@ export default function Part() {
             {CARDS.map(k => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(chosen.a)} compare={chosen.p?.pd ? KPI[k].get(chosen.p) : null} compareLabel={was} />)}
           </div>
           {yearly && prev && <YearCompare a={chosen.a} p={chosen.p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <Card title={`${chosen.part} 짚어 볼 점`}><Insights items={ins} /></Card>
             <Card title="팀원별" sub="한 사람당 하루 환자 많은 순">
               <div className="overflow-x-auto">
@@ -122,11 +122,11 @@ export default function Part() {
               </div>
             </Card>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            <Card title="미실시 사유"><RankList rows={top(chosen.a.reasons, 5)} unit="명" /></Card>
-            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} fees={chosen.a.rxFee} note={stayNote(cfg)} n={5} />
-            <FeeRank title="토요외래 치료항목" count={chosen.a.sat} fees={chosen.a.satFee} n={5} />
-            <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} fees={chosen.a.lunchFee} n={5} />
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <MissedRank a={chosen.a} />
+            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} who={chosen.a.who.rx} fees={chosen.a.rxFee} note={stayNote(cfg)} />
+            <FeeRank title="토요외래 치료항목" count={chosen.a.sat} who={chosen.a.who.sat} fees={chosen.a.satFee} />
+            <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} who={chosen.a.who.lunch} fees={chosen.a.lunchFee} />
             <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
           </div>
           <ActivityCard key={chosen.part} members={chosen.list} />

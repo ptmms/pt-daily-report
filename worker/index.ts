@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, cleanIds, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { type StayStat, stayStats, stayWindow } from "../src/stay";
@@ -190,7 +190,7 @@ const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
   const has = await Promise.all(GRANTS.map(async g => (await readEditors(c.env.DB, g.key)).includes(c.get("me").id)));
   return GRANTS.filter((_, i) => has[i]).map(g => g.key);
 };
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
 
 // 마지막으로 확인한 뒤 내 권한에서 달라진 것. 처음 묻는 사람은 지금 권한을 적어 두기만 한다.
 app.get("/me/access", async c => {
@@ -237,14 +237,19 @@ const writePrefs = (db: D1Database, id: number, v: unknown) =>
     .bind(id, JSON.stringify(v), now()).run();
 app.get("/me/prefs", async c => c.json({ prefs: cleanPrefs(await readPrefs(c.env.DB, c.get("me").id)) }));
 app.put("/me/prefs", async c => {
-  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs), { menu, journalWidth } = await readPrefs(c.env.DB, id);
-  await writePrefs(c.env.DB, id, { ...prefs, menu, journalWidth });
+  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs), { menu, menuColors, journalWidth } = await readPrefs(c.env.DB, id);
+  await writePrefs(c.env.DB, id, { ...prefs, menu, menuColors, journalWidth });
   return c.json({ prefs });
 });
 app.put("/me/menu", async c => {
   const id = c.get("me").id, menu = menuOrder((await body(c)).menu);
   await writePrefs(c.env.DB, id, { ...(await readPrefs(c.env.DB, id)), menu });
   return c.json({ menu });
+});
+app.put("/me/menu-colors", async c => {
+  const id = c.get("me").id, menuColors = cleanMenuColors((await body(c)).colors);
+  await writePrefs(c.env.DB, id, { ...(await readPrefs(c.env.DB, id)), menuColors });
+  return c.json({ menuColors });
 });
 app.put("/me/journal-width", async c => {
   const id = c.get("me").id, journalWidth = cleanWidth((await body(c)).width);
@@ -856,6 +861,26 @@ app.put("/admin/attendance/:memberId/:date", async c => {
   return c.json({ ok: true });
 });
 
+const PUT_MARK = `INSERT INTO activity_marks (work_date, member_id, points, state, basis, decided_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(work_date, member_id) DO UPDATE SET points = excluded.points, state = excluded.state, basis = excluded.basis, decided_by = excluded.decided_by, updated_at = excluded.updated_at`;
+/** 수락을 기다리는 기타 활동(최근 1년). 로그아웃할 때 묻는 데 쓴다. */
+app.get("/admin/activity/pending", leaderOnly, async c => {
+  const { results } = await c.env.DB.prepare(`SELECT r.member_id, r.work_date, r.data, m.name, k.basis FROM reports r JOIN members m ON m.id = r.member_id LEFT JOIN activity_marks k ON k.member_id = r.member_id AND k.work_date = r.work_date
+    WHERE r.kind = 'end' AND m.active = 1 AND r.work_date >= ? AND json_array_length(r.data, '$.activities') > 0 ORDER BY r.work_date DESC, m.sort, m.id`).bind(addDays(todayKst(), -366)).all<{ member_id: number; work_date: string; data: string; name: string; basis: string | null }>();
+  return c.json({ items: results.flatMap(r => { const end = normalizeEnd(JSON.parse(r.data)), basis = activityBasis(end); return basis && basis !== r.basis ? [{ memberId: r.member_id, name: r.name, date: r.work_date, points: activityProposal(end.activities), basis }] : []; }) });
+});
+/** 여러 건을 제안 점수대로 한꺼번에 수락한다. 보고 있던 내용(basis)과 지금 보고가 다르면 그 건은 빼고 세어 알린다. */
+app.post("/admin/activity/accept", leaderOnly, async c => {
+  const b = await body(c), db = c.env.DB, t = now(), by = c.get("me").name;
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 1000).filter((x): x is { memberId: number; date: string; basis: string } => !!x && Number.isInteger(x.memberId) && isDate(x.date) && typeof x.basis === "string");
+  if (!items.length) return bad(c, "수락할 기타 활동이 없어요");
+  const { results } = await db.prepare("SELECT r.member_id, r.work_date, r.data FROM reports r JOIN json_each(?) j ON r.member_id = json_extract(j.value, '$.memberId') AND r.work_date = json_extract(j.value, '$.date') WHERE r.kind = 'end'").bind(JSON.stringify(items.map(({ memberId, date }) => ({ memberId, date })))).all<{ member_id: number; work_date: string; data: string }>();
+  const ends = new Map(results.map(r => [`${r.work_date}|${r.member_id}`, normalizeEnd(JSON.parse(r.data))]));
+  const same = items.filter(x => { const e = ends.get(`${x.date}|${x.memberId}`); return !!e && !!x.basis && activityBasis(e) === x.basis; });
+  if (!same.length) return bad(c, "기타 활동 내용이 그 사이 바뀌었어요. 새 내용을 확인하고 다시 눌러 주세요", 409);
+  await db.batch(same.map(x => db.prepare(PUT_MARK).bind(x.date, x.memberId, activityProposal(ends.get(`${x.date}|${x.memberId}`)!.activities), "ok", x.basis, by, t)));
+  return c.json({ saved: same.length, changed: items.length - same.length });
+});
 // 기타 활동 점수의 최종 수락. state: ok(수락) / no(반영 안 함) / null(확인 전으로 되돌리기)
 app.put("/admin/activity/:memberId/:date", leaderOnly, async c => {
   const date = c.req.param("date"), memberId = Number(c.req.param("memberId")), db = c.env.DB, b = await body(c), points = Number(b.points);
@@ -867,8 +892,7 @@ app.put("/admin/activity/:memberId/:date", leaderOnly, async c => {
   if (!basis) return bad(c, "이날 적은 기타 활동이 없어요", 404);
   // 보고 있던 내용과 지금 보고가 다르면 새 내용을 보고 정하게 한다.
   if (b.basis !== basis) return bad(c, "기타 활동 내용이 그 사이 바뀌었어요. 새 내용을 확인하고 다시 눌러 주세요", 409);
-  await db.prepare(`INSERT INTO activity_marks (work_date, member_id, points, state, basis, decided_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(work_date, member_id) DO UPDATE SET points = excluded.points, state = excluded.state, basis = excluded.basis, decided_by = excluded.decided_by, updated_at = excluded.updated_at`).bind(date, memberId, Math.round(points * 10) / 10, b.state, basis, c.get("me").name, now()).run();
+  await db.prepare(PUT_MARK).bind(date, memberId, Math.round(points * 10) / 10, b.state, basis, c.get("me").name, now()).run();
   return c.json({ ok: true });
 });
 

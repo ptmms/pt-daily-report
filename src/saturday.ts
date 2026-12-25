@@ -13,6 +13,8 @@ export const cleanSaturday = (v: unknown): SaturdaySetting => {
 export const LEADER_MAX = 2;
 /** 횟수가 같은데 더 서야 할 때 먼저 서는 순서. 목록에 없는 사람은 후임(명단 아래쪽)부터, 팀장은 맨 나중이다. */
 const EXTRA_FIRST = ["서예준", "지용헌", "김민규", "고유진", "양은숙", "이영민", "최성창"];
+/** 팀장과 이 사람이 함께 서는 것은 한 달에 0.3번(1년에 3~4번)으로 맞춘다. */
+export const RARE_PAIR = { name: "이영민", perMonth: 0.3 };
 const OT = "작업치료실";
 
 export const saturdaysOf = (from: string, to: string) => { const first = datesBetween(from, addDays(from, 6)).find(isSaturday)!, out: string[] = []; for (let d = first; d <= to; d = addDays(d, 7)) out.push(d); return out; };
@@ -71,6 +73,7 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
     }
     // 두세 명뿐인 묶음은 이어서 서는 것을 피하기보다 연휴 근무를 고르게 나누는 쪽을 앞세운다.
     const nearCost = n >= 3 * k ? 260 : 60;
+    const boss = list.findIndex(m => m.role === "leader"), mate = list.findIndex(m => m.name === RARE_PAIR.name);
     const gapMax = Math.max(1, n - 1), choices = combos(n, k);
     for (const day of [...days].sort()) {
       const month = day.slice(0, 7), monthly = (i: number) => [...by].filter(([d, l]) => d.startsWith(month) && l.includes(i)).length;
@@ -88,6 +91,11 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
         let cost = c.reduce((s, i) => s + cost1[i], 0), couples = 0;
         for (const a of c) for (const b of c) if (b > a) {
           couples++;
+          if ((a === boss && b === mate) || (a === mate && b === boss)) {
+            // 그달까지 채워야 할 만큼은 짝짓고, 그보다 많으면 다른 길이 없을 때만 짝짓는다.
+            cost += (pairs.get(pair(a, b)) ?? 0) < Math.round(RARE_PAIR.perMonth * Number(month.slice(5))) ? -700 : 4000;
+            continue;
+          }
           // 선임과 후임이 멀수록, 아직 덜 만난 짝일수록 좋다.
           cost += (70 * (pairs.get(pair(a, b)) ?? 0) - 60 * ((b - a) / gapMax)) * (2 / k);
         }

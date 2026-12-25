@@ -4,10 +4,10 @@ import Chart from "../../components/Chart";
 import { inputCls } from "../../components/fields";
 import { voiceEntries } from "../../components/VoicePopup";
 import { PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
-import { HOURS, KPI, aggregate, fmtU, top } from "../../lib/analysis";
+import { HOURS, KPI, aggregate, fmtU } from "../../lib/analysis";
 import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank } from "./ui";
 import Everyone from "./Everyone";
 import { useAnalysis } from "./Layout";
 
@@ -118,12 +118,12 @@ export default function Person() {
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           <Card title="시간대별 스케줄 환자"><Chart config={r.charts.hours} label="시간대별 환자" height={220} /></Card>
-          <Card title="미실시 사유"><RankList rows={top(a.reasons, 5)} unit="명" /></Card>
+          <MissedRank a={a} />
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg)} n={5} />
-          <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} n={5} />
-          <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} n={5} />
+          <FeeRank title="추가처방 치료항목" count={a.rx} who={a.who.rx} fees={a.rxFee} note={stayNote(cfg)} />
+          <FeeRank title="토요외래 치료항목" count={a.sat} who={a.who.sat} fees={a.satFee} />
+          <FeeRank title="점심시간 치료항목" count={a.lunch} who={a.who.lunch} fees={a.lunchFee} />
         </div>
         <Card title="칭찬·불만·환자사건" sub={`${r.voices.length}건`}>
           {!r.voices.length ? <p className="text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : (

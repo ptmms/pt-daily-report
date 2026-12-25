@@ -4,7 +4,7 @@ import Chart from "../../components/Chart";
 import { MAIN_TX, PARTS, PART_COLOR } from "../../domain";
 import { DOW, HOURS, KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { teamInsights } from "../../lib/insights";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
@@ -90,10 +90,10 @@ export default function Team() {
         </Card>
       </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card title="미실시 사유"><RankList rows={top(a.reasons)} unit="명" /></Card>
-        <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg)} />
-        <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} />
-        <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} />
+        <MissedRank a={a} />
+        <FeeRank title="추가처방 치료항목" count={a.rx} who={a.who.rx} fees={a.rxFee} note={stayNote(cfg)} />
+        <FeeRank title="토요외래 치료항목" count={a.sat} who={a.who.sat} fees={a.satFee} />
+        <FeeRank title="점심시간 치료항목" count={a.lunch} who={a.who.lunch} fees={a.lunchFee} />
       </div>
       <ActivityCard members={members} />
       <Card title="전체 지표" sub={`${was}과 비교`}>

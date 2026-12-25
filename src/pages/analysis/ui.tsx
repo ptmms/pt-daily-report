@@ -2,10 +2,13 @@ import { type ReactNode, useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { ACTIVITY_PERIODS, type Config, type Member, dateKo, num, stayOf, won } from "../../domain";
+import { type PendingActivity, acceptActivities, signed, useActivityGate } from "../../components/ActivityGate";
+import SortRank from "../../components/SortRank";
+import { useSession } from "../../lib/session";
 import PeriodPicker from "../../components/PeriodPicker";
 import { useAnalysis } from "./Layout";
 import { activityEntries } from "../../lib/insights";
-import { type Agg, type Kpi, KPIS, delta, fmtU, sumOf, top, withFee } from "../../lib/analysis";
+import { type Agg, type Kpi, KPIS, delta, fmtU, rankRows, sumOf } from "../../lib/analysis";
 
 export const PALETTE = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
 
@@ -49,21 +52,20 @@ export function Insights({ items }: { items: { tone: "good" | "bad" | "info"; te
   );
 }
 
-/** 많은 순 목록 + 가로 막대. 세 번째 값(금액)이 있으면 함께 보인다. */
-export function RankList({ rows, unit = "건", empty = "적힌 내용이 없어요." }: { rows: [string, number, number?][]; unit?: string; empty?: string }) {
+/** 많은 순 목록 + 가로 막대 */
+export function RankList({ rows, unit = "건", empty = "적힌 내용이 없어요." }: { rows: [string, number][]; unit?: string; empty?: string }) {
   if (!rows.length) return <p className="py-4 text-center text-[15px] text-[#7C93A2]">{empty}</p>;
   const max = Math.max(...rows.map(r => r[1]), 1), total = rows.reduce((a, r) => a + r[1], 0);
   return (
     <ol className="grid gap-1.5">
-      {rows.map(([l, v, money], i) => (
+      {rows.map(([l, v], i) => (
         <li key={l} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 text-[15px]">
           <span className="text-right text-[13px] text-[#8A9BA6]">{i + 1}</span>
           <div className="relative overflow-hidden rounded bg-[#F1F5F7] px-2 py-1">
             <div className="absolute inset-y-0 left-0 bg-[#CFE6EA]" style={{ width: `${(v / max) * 100}%` }} />
             <span className="relative [word-break:keep-all]">{l}</span>
           </div>
-          <span className="text-right leading-tight tabular-nums"><b>{v.toLocaleString("ko-KR")}</b>{unit} <span className="text-[13px] text-[#8A9BA6]">{Math.round((v / total) * 100)}%</span>
-            {money !== undefined && <span className={`block text-[13px] ${money ? "font-semibold text-[#8A5A00]" : "text-[#A3B3BD]"}`}>{money ? won(money) : "금액 없음"}</span>}</span>
+          <span className="text-right leading-tight tabular-nums"><b>{v.toLocaleString("ko-KR")}</b>{unit} <span className="text-[13px] text-[#8A9BA6]">{Math.round((v / total) * 100)}%</span></span>
         </li>
       ))}
     </ol>
@@ -71,33 +73,42 @@ export function RankList({ rows, unit = "건", empty = "적힌 내용이 없어�
 }
 
 /** 치료항목과 금액. 합계는 목록에 다 안 나온 항목까지 더한 것이다. */
-export function FeeRank({ title, count, fees, note, n = 6 }: { title: string; count: Map<string, number>; fees: Map<string, number>; note?: string; n?: number }) {
+export function FeeRank({ title, count, who, fees, note }: { title: string; count: Map<string, number>; who: Map<string, Set<string>>; fees: Map<string, number>; note?: string }) {
+  const rows = useMemo(() => rankRows(count, who, fees), [count, who, fees]);
   return (
-    <Card title={title} sub="건수와 금액">
+    <Card title={title} sub="금액·건수·인원">
       {count.size > 0 && <p className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-[#FFF8E8] px-2.5 py-1.5 text-[14px]"><span className="text-[#6B5B2E]">금액 합계</span><b className="text-[17px] tabular-nums text-[#8A5A00]">{won(sumOf(fees))}</b></p>}
-      <RankList rows={withFee(top(count, n), fees)} />
+      <SortRank label={title} rows={rows} />
       {note && count.size > 0 && <p className="mt-2 text-[13px] leading-snug text-[#7C93A2] [word-break:keep-all]">{note}</p>}
     </Card>
   );
 }
 /** 마감 보고의 기타 활동. 긍정과 부정으로 나누어 치료사 이름과 건수를 보이고, 이름을 누르면 그 사람의 내용이 펼쳐진다. 기간은 이 칸에서 따로 고른다. */
 export function ActivityCard({ members }: { members: Member[] }) {
-  const { act: { span, data, error } } = useAnalysis();
-  const [open, setOpen] = useState<Record<string, number>>({});
-  const { sides, points, total } = useMemo(() => {
+  const { act: { span, data, error, reload } } = useAnalysis(), { leader } = useSession();
+  const [open, setOpen] = useState<Record<string, number>>({}), [busy, setBusy] = useState(""), [failed, setFailed] = useState("");
+  const { sides, points, total, pending } = useMemo(() => {
     const list = activityEntries(data, members);
     const side = (kind: string) => {
       const rows = list.filter(x => x.kind === kind);
       return { rows, who: members.map(m => ({ m, rows: rows.filter(x => x.memberId === m.id) })).filter(x => x.rows.length) };
     };
-    return { sides: { 긍정: side("긍정"), 부정: side("부정") }, points: list.reduce((n, x) => n + x.points, 0), total: list.length };
+    return { sides: { 긍정: side("긍정"), 부정: side("부정") }, points: list.reduce((n, x) => n + x.points, 0), total: list.length, pending: list.flatMap((x): PendingActivity[] => (x.first && x.waiting ? [{ memberId: x.memberId, name: x.name, date: x.date, points: x.plan, basis: x.basis }] : [])) };
   }, [data, members]);
+  const gate = useActivityGate(pending, Object.values(open).some(Boolean), reload);
+  const accept = async (key: string, item: PendingActivity) => {
+    setBusy(key); setFailed("");
+    try { await acceptActivities([item]); reload(); } catch (e) { setFailed((e as Error).message); reload(); } finally { setBusy(""); }
+  };
+  const toggle = (kind: string, id: number) => { const next = open[kind] === id ? 0 : id, go = () => setOpen(o => ({ ...o, [kind]: next })); if (open[kind]) gate.close(go); else go(); };
   return (
     <Card title="기타 활동" sub="이름을 누르면 내용이 펼쳐져요. 기간은 위쪽 기간과 따로 골라요">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <PeriodPicker p={span} periods={ACTIVITY_PERIODS} small />
         {total > 0 && <span className="rounded-md bg-[#FFF8E8] px-3 py-1.5 text-[14px] text-[#6B5B2E]">근태확인에 반영한 점수 <b className="text-[16px] tabular-nums text-[#8A5A00]">{points > 0 ? "+" : ""}{num(points)}</b>점</span>}
       </div>
+      {failed && <p role="alert" className="mt-2 text-[14px] text-[#A42A22]">{failed}</p>}
+      {gate.dialog}
       {error && !data ? <p className="mt-3 text-[15px] text-[#A42A22]">{error}</p> : (
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           {([["긍정", "border-[#BFE3CB] bg-[#F3FBF6]", "#1F7A45"], ["부정", "border-[#F3C5BF] bg-[#FEF6F5]", "#B3261E"]] as const).map(([kind, box, color]) => {
@@ -106,7 +117,7 @@ export function ActivityCard({ members }: { members: Member[] }) {
               <section key={kind} aria-label={`기타 활동 ${kind}`} className={`rounded-lg border p-3 ${box}`}>
                 <h3 className="font-semibold" style={{ color }}>{kind} <span className="tabular-nums">{rows.length}건</span></h3>
                 {!who.length ? <p className="mt-2 text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : <div className="mt-2 flex flex-wrap gap-1.5">
-                  {who.map(x => <button key={x.m.id} type="button" aria-expanded={pick === x} onClick={() => setOpen(o => ({ ...o, [kind]: o[kind] === x.m.id ? 0 : x.m.id }))}
+                  {who.map(x => <button key={x.m.id} type="button" aria-expanded={pick === x} onClick={() => toggle(kind, x.m.id)}
                     className={`rounded-md border px-3 py-1 text-[15px] ${pick === x ? "border-transparent font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#10263A]"}`} style={pick === x ? { background: color } : undefined}>{x.m.name} <span className="tabular-nums">{x.rows.length}</span></button>)}
                 </div>}
                 {pick && <ul className="mt-2 grid max-h-72 gap-1.5 overflow-y-auto">
@@ -114,6 +125,8 @@ export function ActivityCard({ members }: { members: Member[] }) {
                     <li key={v.key} className="rounded-md bg-white px-3 py-1.5 text-[15px]">
                       <p className="flex flex-wrap gap-x-2 text-[13px] text-[#6B8392]"><span>{dateKo(v.date)}</span><span className="ml-auto">{v.state}</span></p>
                       <p className="whitespace-pre-wrap break-words">{v.reason || <span className="text-[#7C93A2]">사유 없음</span>}</p>
+                      {leader && v.waiting && <button type="button" disabled={busy === v.key} onClick={() => accept(v.key, { memberId: v.memberId, name: v.name, date: v.date, points: v.plan, basis: v.basis })} title="근태확인 점수에 더해요. 점수를 고치려면 현황판의 기타 활동에서 바꿔요"
+                        className="mb-0.5 mt-1.5 rounded-md bg-[#0E6B78] px-4 py-1 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">{busy === v.key ? "수락하는 중…" : `수락 (${v.several ? "그날 합계 " : ""}${signed(v.plan)})`}</button>}
                     </li>
                   ))}
                 </ul>}
@@ -124,6 +137,11 @@ export function ActivityCard({ members }: { members: Member[] }) {
       )}
     </Card>
   );
+}
+/** 미실시 사유. 금액은 없고 건수(BID 는 2건)와 인원으로 본다. */
+export function MissedRank({ a }: { a: Agg }) {
+  const rows = useMemo(() => rankRows(a.reasons, a.who.reasons), [a]);
+  return <Card title="미실시 사유" sub="건수·인원"><SortRank label="미실시 사유" rows={rows} /></Card>;
 }
 export const stayNote = (cfg: Config) => `입원은 1일 처방금액 × 입원환자 평균 치료일수 ${stayOf(cfg)}일${cfg.stayDays ? "" : cfg.stayAuto ? "(시작 전 보고로 계산)" : "(아직 기록이 없어 1일)"}, 외래는 1일 처방금액 × 일수로 계산했어요.`;
 

@@ -712,6 +712,9 @@ export function menuOrder(raw: unknown): Menu[] {
   const saved = Array.isArray(raw) ? [...new Set(raw)].filter((k): k is Menu => (MENUS as readonly unknown[]).includes(k)) : [];
   return [...saved, ...MENUS.filter(k => !saved.includes(k))];
 }
+/** 위쪽 메뉴에 사람마다 정한 색. 정하지 않은 메뉴는 무색이다. */
+export type MenuColors = Partial<Record<Menu, string>>;
+export const cleanMenuColors = (raw: unknown): MenuColors => Object.fromEntries(Object.entries((raw ?? {}) as Record<string, unknown>).filter(([k, v]) => (MENUS as readonly string[]).includes(k) && typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)));
 /** 팀장이 팀원에게 따로 줄 수 있는 보기 권한. REPORT_VIEWS 는 같은 자료(/admin/range)를 읽는 메뉴, ADMIN_VIEWS 는 위임 관리자에게 늘 있는 메뉴. */
 export const REPORT_VIEWS = ["admin", "stats", "analysis", "excel"] as const satisfies readonly Menu[];
 export const ADMIN_VIEWS = [...REPORT_VIEWS, "schedule", "noshow"] as const satisfies readonly Menu[];

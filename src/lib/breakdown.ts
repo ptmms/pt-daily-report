@@ -19,7 +19,7 @@ export const DIMS: Record<string, Dim[]> = {
 const etcLabel = (etc: string) => (etc.trim() ? `기타 · ${etc.trim()}` : "기타");
 /** 치료항목이 순위 목록에 나오는 이름 */
 export const itemName = (it: string, etc: string, group: string) => (it === OTHER ? etcLabel(etc) : group ? `${it} (${group})` : it);
-const pick = (x: string, etc: string) => (x === OTHER ? etcLabel(etc) : x);
+export const pick = (x: string, etc: string) => (x === OTHER ? etcLabel(etc) : x);
 const typeOf = (t: string) => t || "구분 안 함";
 
 /** 하루 한 사람의 보고에서 내용별 건수(명수). BID 는 두 명으로 센다. */

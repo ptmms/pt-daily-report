@@ -42,7 +42,7 @@ export function collect(reports: Report[], members: Who[], cfg: Config) {
 export type Booked = Record<string, [number, number, number]>;
 export type Kind = "" | "입원" | "외래";
 
-/** 주시환자 기준. 하나만 있으면 그것만, 둘 다 있으면 둘 다 넘어야 주시환자다. */
+/** 주시환자 기준. 횟수와 비율 가운데 하나만 넘어도 주시환자다. 비운 기준은 보지 않는다. */
 export type Limit = { count: number | null; rate: number | null };
 export function cleanLimit(v: unknown): Limit | null {
   // 예전에는 횟수(숫자)만 저장했다.
@@ -51,8 +51,8 @@ export function cleanLimit(v: unknown): Limit | null {
   const limit = { count: n(r.count, 999), rate: n(r.rate, 100) };
   return limit.count === null && limit.rate === null ? null : limit;
 }
-export const limitText = (l: Limit) => [l.count !== null && `${l.count}회 이상`, l.rate !== null && `${l.rate}% 이상`].filter(Boolean).join(", 부도율 ").replace(/^(?=\d+%)/, "부도율 ");
-const over = (l: Limit, count: number, rate: number) => (l.count === null || count >= l.count) && (l.rate === null || rate >= l.rate);
+export const limitText = (l: Limit) => [l.count !== null && `${l.count}회 이상`, l.rate !== null && `${l.rate}% 이상`].filter(Boolean).join(" 또는 부도율 ").replace(/^(?=\d+%)/, "부도율 ");
+const over = (l: Limit, count: number, rate: number) => (l.count !== null && count >= l.count) || (l.rate !== null && rate >= l.rate);
 
 export type NoShowRow = {
   key: string; name: string; count: number; /** 스케줄에 오른 횟수. 엑셀로만 넣은 환자는 부도횟수와 같다 */ booked: number; rate: number;

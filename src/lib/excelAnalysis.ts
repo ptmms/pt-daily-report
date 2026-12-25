@@ -10,10 +10,10 @@ import { type Insight, activityEntries, compareTo, partInsights, personInsights,
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const TONE = { good: "좋음", bad: "살펴보기", info: "참고" };
 const says = (l: Insight[]): Cell[][] => l.map(i => [TONE[i.tone], i.text]);
-const RANKS: [string, (a: Agg) => Map<string, number>, ((a: Agg) => Map<string, number>)?][] = [["미실시 사유", a => a.reasons], ["추가처방 치료항목", a => a.rx, a => a.rxFee], ["토요외래 치료항목", a => a.sat, a => a.satFee], ["점심시간 치료항목", a => a.lunch, a => a.lunchFee], ["환자사건", a => a.incidents], ["기타 활동", a => a.activities]];
-const ranks = (who: Cell[], a: Agg): Cell[][] => RANKS.flatMap(([l, get, money]) => {
+const RANKS: [string, (a: Agg) => Map<string, number>, ((a: Agg) => Map<string, number>)?, ((a: Agg) => Map<string, Set<string>>)?][] = [["미실시 사유", a => a.reasons, undefined, a => a.who.reasons], ["추가처방 치료항목", a => a.rx, a => a.rxFee, a => a.who.rx], ["토요외래 치료항목", a => a.sat, a => a.satFee, a => a.who.sat], ["점심시간 치료항목", a => a.lunch, a => a.lunchFee, a => a.who.lunch], ["환자사건", a => a.incidents], ["기타 활동", a => a.activities]];
+const ranks = (who: Cell[], a: Agg): Cell[][] => RANKS.flatMap(([l, get, money, people]) => {
   const list = [...get(a)].sort((x, y) => y[1] - x[1]), sum = list.reduce((n, x) => n + x[1], 0);
-  return list.map(([k, v], i) => [...who, l, i + 1, k, v, r1((v / sum) * 100), money ? Math.round(money(a).get(k) ?? 0) : ""]);
+  return list.map(([k, v], i) => [...who, l, i + 1, k, v, r1((v / sum) * 100), money ? Math.round(money(a).get(k) ?? 0) : "", people ? people(a).get(k)?.size ?? 0 : ""]);
 });
 const kpiHead = KPIS.map(k => `${k.label}(${k.unit})`);
 const kpis = (a: Agg): Cell[] => KPIS.map(k => r1(k.get(a)));
@@ -91,9 +91,9 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
   ], [12, 10, 8, 26, 10, 12, 18]);
 
   addSheet(wb, "순위", [
-    ["구분", "이름", "내용", "순위", "항목", "수", "비율(%)", "금액(원)"],
+    ["구분", "이름", "내용", "순위", "항목", "수", "비율(%)", "금액(원)", "인원(명)"],
     ...ranks(["팀", "팀 전체"], team), ...parts.flatMap(g => ranks(["치료실", g.part], g.a)), ...each.flatMap(x => ranks(["개인", x.m.name], x.a)),
-  ], [10, 12, 20, 8, 20, 8, 10, 14]);
+  ], [10, 12, 20, 8, 20, 8, 10, 14, 10]);
 
   const voices = data ? members.flatMap(m => voiceEntries(data.reports.filter(x => x.member_id === m.id), [m]).map(v => [v.date, m.part, m.name, v.kind === "사건" ? "환자사건" : v.kind, v.title, v.body ?? ""] as Cell[])) : [];
   addSheet(wb, "칭찬·불만·사건", [["날짜", "치료실", "이름", "구분", "제목", "내용"], ...voices.sort((x, y) => String(x[0]).localeCompare(String(y[0])))], [12, 12, 10, 10, 30, 60]);
