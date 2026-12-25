@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients, slotPatients } from "../domain";
+import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, sameName, schedulePatients, slotPatients } from "../domain";
 
+import SameName from "./SameName";
 import { boxCls } from "./fields";
 
 const typeBox = boxCls("pink");
@@ -27,7 +28,9 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, askSame }: {
+  /** 같은 이름을 또 적으면 동명이인인지 묻는다(일일 보고에서만) */
+  askSame?: boolean;
   /** CCR 옆에 미실시 체크 칸을 둔다(일일 보고에서만) */
   withMissed?: boolean;
   /** 휴가나 반차가 들어 있는 날: 반휴는 휴가 메뉴를 따르고 여기서 바꾸지 않는다 */
@@ -54,6 +57,19 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       const els = box_.current?.querySelectorAll<HTMLInputElement>(`[data-slot="${t}"]`);
       els?.[els.length - 1]?.focus();
     });
+  };
+  // --- 같은 이름 묻기 ---
+  const [same, setSame] = useState<{ t: string; i: number; name: string; type: string; at: string; next: string } | null>(null);
+  // 이름 칸에 들어올 때의 이름, 「그냥 처리함」을 고른 환자(이 화면에서는 다시 묻지 않는다)
+  const before = useRef(""), fine = useRef(new Set<string>());
+  const askName = (s: StartReport, t: string, i: number) => {
+    const p = s.slots[t]?.[i], hit = askSame && p && !fine.current.has(`${p.name.trim()}|${p.type}`) ? sameName(s, config.lunch, t, i) : null;
+    if (p && hit) setSame({ t, i, name: p.name.trim(), type: p.type, ...hit });
+  };
+  const pickType = (t: string, i: number, type: Patient["type"]) => {
+    const list = listOf(t).map((x, j) => (j === i ? { ...x, type } : x)), next = { ...value, slots: { ...value.slots, [t]: list } };
+    onChange(next);
+    if (type) askName(next, t, i);
   };
   // --- 이름 끌어서 옮기기 ---
   const latest = useRef({ value, onChange });
@@ -163,13 +179,14 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
               <button type="button" tabIndex={-1} disabled={disabled || !p.name.trim()} onPointerDown={e => grab(e, s.time, i, true)}
                 aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
                 className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
-              <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onChange={e => setPatient(s.time, i, { name: e.target.value })}
+              <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onFocus={e => { before.current = e.target.value.trim(); }}
+                onBlur={e => { if (e.target.value.trim() !== before.current) askName(latest.current.value, s.time, i); }} onChange={e => setPatient(s.time, i, { name: e.target.value })}
                 aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
                 className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
               <span className={checkGrid} style={checkCols}>
                 {PATIENT_TYPES.map(t => (
                   <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
-                    onChange={() => setPatient(s.time, i, { type: p.type === t ? "" : t })} />
+                    onChange={() => pickType(s.time, i, p.type === t ? "" : t)} />
                 ))}
                 <Bar />
                 {MAIN_TX.map(t => (
@@ -267,6 +284,9 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         {column("오전", "am", "halfAm", "오전반휴")}
         {column("오후", "pm", "halfPm", "오후반휴")}
       </div>
+      {same && <SameName name={same.name} where={`${same.at} ${same.type}`} next={same.next}
+        onKeep={() => { fine.current.add(`${same.name}|${same.type}`); setSame(null); }}
+        onOther={() => { if ((value.slots[same.t]?.[same.i]?.name ?? "").trim() === same.name) setPatient(same.t, same.i, { name: same.next }); setSame(null); }} />}
       {drag && (
         <div aria-hidden className="pointer-events-none fixed z-50 rounded-md bg-[#0E6B78] px-2.5 py-1 text-[14px] font-semibold text-white shadow-lg" style={{ left: drag.x + 12, top: drag.y + 8 }}>
           {drag.name}{drag.over && drag.over.t !== drag.t ? ` → ${drag.over.t}` : ""}

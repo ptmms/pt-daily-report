@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Config, type DayInput, type EndReport, type HalfLeave, type Leave, type Member, type StartReport, dueNow, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
+import { type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type HalfLeave, type Leave, type Member, type StartReport, dueNow, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
 export type InstructionRow = { id: number; work_date: string; member_id: number; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
-  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; version?: string;
+  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; version?: string;
 };
 
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
@@ -80,7 +80,7 @@ export function useRange(from: string, to: string, poll = 0) {
 /** (날짜, 사람) 별 하루 입력. future 를 끄면 미리 낸 앞날의 보고는 넣지 않는다(기간 합계와 점수는 그날이 되어야 더한다). */
 export function dayIndex(d: RangeData, future = true) {
   const today = todayKst();
-  const map = new Map<string, DayInput & { startRow?: ReportRow; endRow?: ReportRow }>();
+  const map = new Map<string, DayInput & { startRow?: ReportRow; endRow?: ReportRow; mark?: ActivityMark }>();
   const key = (date: string, id: number) => `${date}|${id}`;
   const get = (date: string, id: number) => { const k = key(date, id); if (!map.has(k)) map.set(k, {}); return map.get(k)!; };
   for (const r of d.reports) {
@@ -90,6 +90,7 @@ export function dayIndex(d: RangeData, future = true) {
     if (isLate(r)) x.late = { ...x.late, [r.kind]: true };
   }
   for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
+  for (const k of d.activities ?? []) { const x = map.get(key(k.work_date, k.member_id)); if (x?.end) { x.mark = k; x.activity = activityPoints(k, x.end); } }
   // 휴가·미제출은 보고가 없는 날에도 알아야 해서, 처음 물을 때 채워 둔다.
   const worked = new Set(d.reports.map(r => r.work_date)), byId = new Map(d.members.map(m => [m.id, m]));
   return {

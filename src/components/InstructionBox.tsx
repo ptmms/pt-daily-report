@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { timeKo } from "../domain";
 import { api } from "../lib/api";
+import { useDraft } from "../lib/draft";
 
 export type Instruction = { id: number; work_date: string; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 
 /** 일일 보고 맨 위, 날짜 칸 옆(같은 높이): 그날 받은 팀장 지시사항과 회신 칸. */
 export default function InstructionBox({ date, canReply }: { date: string; canReply: boolean }) {
   const [list, setList] = useState<Instruction[] | null>(null);
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [drafts, setDrafts] = useDraft<Record<number, string>>("replies", {});
   const [msg, setMsg] = useState<Record<number, { ok?: string; error?: string }>>({});
   const [busy, setBusy] = useState<number | null>(null);
 

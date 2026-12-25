@@ -13,7 +13,7 @@ const WIDTHS = [12, 8, 12, 10, 10, 16, 30, 8, 10, 24, 10];
 
 const L = {
   schedule: "스케줄", startFlag: "근무구분", am830: "08:30 치료", missed: "미실시", extra: "추가처방", d3: "3D", tetrax: "TETRAX", feedback: "칭찬/불만",
-  incident: "환자사건", saturday: "토요외래", lunch: "점심치료", consult: "환자상담", attendance: "근태확인",
+  incident: "환자사건", saturday: "토요외래", lunch: "점심치료", consult: "환자상담", activity: "기타 활동", attendance: "근태확인",
 };
 const FLAGS = { halfAm: "오전반휴", halfPm: "오후반휴", lunchOn: "점심시간 활성화" } as const;
 /** 반휴·휴가로 쉬는 시간에 일부러 넣은 환자(값 칸) */
@@ -43,6 +43,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     for (const r of e.saturday) out.push(row(L.saturday, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.lunch) out.push(row(L.lunch, { patient: r.name, kind: r.staff ? "교직원" : "일반", type: r.type, sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.consults) out.push(row(L.consult, { patient: r.name, type: r.type, pick: r.topics, text: r.etc, exp: r.always }));
+    for (const r of e.activities) if (r.kind || r.reason.trim()) out.push(row(L.activity, { kind: r.kind, text: r.reason }));
     for (const it of cfg.items) {
       const v = e.custom[it.id];
       if (it.type === "list" && Array.isArray(v)) for (const t of v) out.push(row(it.label, { text: t }));
@@ -122,6 +123,7 @@ export function templateWorkbook(cfg: Config) {
     ["2026-12-01", "이영민", L.saturday, "정*호", "", rx0?.name ?? "", "", "", "", rx0?.items[0] ?? "", ""],
     ["2026-12-01", "이영민", L.lunch, "한*진", "교직원", rx0?.name ?? "", "", "", "외래", (rx0?.items.slice(0, 2) ?? []).join(","), ""],
     ["2026-12-01", "이영민", L.consult, "윤*아", "", "", "", "", "입원", cfg.consultTopics[0] ?? "", "O"],
+    ["2026-12-01", "이영민", L.activity, "", "긍정", "", "신입 치료사 교육을 도움", "", "", "", ""],
     ["2026-12-01", "이영민", L.attendance, "", "", "", "", 5, "", "", ""],
   ];
   const wb = XLSX.utils.book_new();
@@ -138,7 +140,7 @@ export function templateWorkbook(cfg: Config) {
     [L.saturday, `환자명, 세부=치료실(${rooms}), 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
     [L.lunch, `환자명, 구분=교직원/일반, 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
     [L.consult, "환자명, 외래/입원, 선택항목=상담내용 쉼표로(기타면 내용에 적기), 환자경험=O"],
-    [L.attendance, "값=근태 점수"], ["추가 항목", "항목=설정에서 만든 이름, 값 또는 내용"],
+    [L.activity, "구분=긍정/부정, 내용=사유. 점수는 팀장이 현황판에서 수락해야 반영돼요"], [L.attendance, "값=근태 점수(기타 활동 점수는 빼고)"], ["추가 항목", "항목=설정에서 만든 이름, 값 또는 내용"],
     [], ["주의", "올리면 파일에 있는 날짜·이름의 보고는 파일 내용으로 바뀌어요."],
   ]);
   guide["!cols"] = [{ wch: 12 }, { wch: 90 }];
@@ -236,6 +238,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
         end().consults.push({ name: s(patient), type: pt(type), topics: topics.length || !s(text) ? topics : [OTHER], etc: s(text), always: /^(o|y|1|예|✓|v)/i.test(s(exp)) });
         break;
       }
+      case L.activity: end().activities.push({ kind: s(kind) === "긍정" || s(kind) === "부정" ? s(kind) as "긍정" | "부정" : "", reason: s(text) }); break;
       case L.attendance: day.att = Number(value) || 0; break;
       default: {
         const it = custom.get(s(item));
@@ -267,7 +270,7 @@ function canon(kind: "start" | "end", data: unknown) {
   const sort = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]);
   const rows = (l: object[]) => l.map(({ auto: _, ...x }: { auto?: true }) => sort(x));
   const custom = sort(e.custom).filter(([, v]) => v !== "" && v !== 0 && !(Array.isArray(v) && !v.length));
-  return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), rows(e.consults), custom]);
+  return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), rows(e.consults), rows(e.activities.filter(x => x.kind || x.reason.trim())), custom]);
 }
 
 export type ImportDiff = Pick<ImportResult, "reports" | "attendance"> & { changes: { date: string; name: string; what: string; isNew: boolean }[]; same: number };

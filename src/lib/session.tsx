@@ -1,9 +1,9 @@
 import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
-import { type Config, DEFAULT_CONFIG, cleanWidth, type Menu, type Part, type View, menuOrder, mergeConfig, todayKst } from "../domain";
+import { type Config, type Grant, DEFAULT_CONFIG, cleanWidth, type Menu, type Part, type View, menuOrder, mergeConfig, todayKst } from "../domain";
 import { ApiError, api, token } from "./api";
 
 export type Me = { id: number; name: string; part: Part; role: "leader" | "member"; must_change: number };
-type State = { me: Me | null; admin: boolean; leader: boolean; views: View[]; menu: Menu[]; /** 팀장일지 달력 너비(%), 0 이면 처음 너비 */ journalWidth: number; today: string; loading: boolean };
+type State = { me: Me | null; admin: boolean; leader: boolean; views: View[]; /** 따로 받은 고치기 권한(팀장은 비어 있다) */ grants: Grant[]; menu: Menu[]; /** 팀장일지 달력 너비(%), 0 이면 처음 너비 */ journalWidth: number; today: string; loading: boolean };
 type Session = State & {
   config: Config; skipPin: boolean;
   /** 이 메뉴를 볼 수 있는가(팀장, 위임, 보기 권한) */
@@ -21,12 +21,12 @@ const SKIP = "pt.skipPin";
 const read = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const write = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* 막힌 저장소 */ } };
 
-const signedOut: State = { me: null, admin: false, leader: false, views: [], menu: menuOrder(null), journalWidth: 0, today: todayKst(), loading: false };
+const signedOut: State = { me: null, admin: false, leader: false, views: [], grants: [], menu: menuOrder(null), journalWidth: 0, today: todayKst(), loading: false };
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(() => {
     const c = token.get() ? read<{ state: State }>(CACHE) : null;
-    return c ? { ...c.state, views: c.state.views ?? [], menu: menuOrder(c.state.menu), journalWidth: cleanWidth(c.state.journalWidth), today: todayKst(), loading: false } : { ...signedOut, loading: !!token.get() };
+    return c ? { ...c.state, views: c.state.views ?? [], grants: c.state.grants ?? [], menu: menuOrder(c.state.menu), journalWidth: cleanWidth(c.state.journalWidth), today: todayKst(), loading: false } : { ...signedOut, loading: !!token.get() };
   });
   const [config, setConfigState] = useState<Config>(() => mergeConfig(read<{ config: Config }>(CACHE)?.config ?? DEFAULT_CONFIG));
   const [skipPin, setSkip] = useState(() => !!token.get() && read<string>(SKIP) === token.get());

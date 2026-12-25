@@ -10,6 +10,7 @@ export const DIMS: Record<string, Dim[]> = {
   incident: [{ key: "kind", label: "사건 구분" }, { key: "items", label: "사건 항목" }, { key: "type", label: "외래/입원" }, { key: "reported", label: "보고서 작성" }],
   praise: [{ key: "type", label: "칭찬/불만" }],
   complaint: [{ key: "type", label: "칭찬/불만" }],
+  activity: [{ key: "kind", label: "긍정/부정" }],
   lunch: [{ key: "items", label: "치료항목" }, { key: "group", label: "치료 구분" }, { key: "type", label: "외래/입원" }, { key: "staff", label: "교직원" }],
   consult: [{ key: "topics", label: "상담내용" }, { key: "type", label: "외래/입원" }],
   experience: [{ key: "topics", label: "상담내용" }, { key: "type", label: "외래/입원" }],
@@ -59,6 +60,9 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
     case "praise": case "complaint":
       for (const r of named(e.feedback)) if ((item === "praise") === (r.kind === "칭찬")) add(r.kind);
       break;
+    case "activity":
+      for (const r of e.activities) if (r.kind) add(r.kind);
+      break;
     case "lunch":
       for (const r of named(e.lunch)) {
         if (dim === "type") add(typeOf(r.type));
@@ -87,7 +91,7 @@ export function orderLabels(labels: string[], totals: Map<string, number>, cfg: 
     dim === "reason" ? cfg.missedReasons : dim === "topics" ? cfg.consultTopics :
     dim === "group" ? cfg.rxGroups.map(g => g.name) :
     dim === "items" && (item === "extra" || item === "saturday" || item === "lunch") ? cfg.rxGroups.flatMap(g => g.items.map(i => `${i} (${g.name})`)) :
-    dim === "kind" ? [...INCIDENT_KINDS] :
+    dim === "kind" ? (item === "activity" ? ["긍정", "부정"] : [...INCIDENT_KINDS]) :
     dim === "items" && item === "incident" ? cfg.incidentItems : [];
   const rank = (l: string) => { const i = known.indexOf(l); return i < 0 ? 1e6 - (totals.get(l) ?? 0) : i; };
   return [...labels].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "ko"));

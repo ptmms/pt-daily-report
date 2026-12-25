@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
@@ -155,9 +155,32 @@ export default function Report() {
     setNote(s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
   }
 
+  // 미실시 환자의 사유와 외래·입원을, 다른 팀원이 먼저 적어 둔 것이 있으면 빈 칸에만 채운다. 이름마다 한 번만 묻는다.
+  const [missedFrom, setMissedFrom] = useState<Record<string, string>>({});
+  const endNow = useRef({ end, date }), askedNames = useRef(new Set<string>());
+  endNow.current = { end, date };
+  async function fillReasons() {
+    if (!me || !loaded || !editable || date > today) return;
+    const names = [...new Set(endNow.current.end.missed.filter(r => r.name.trim() && !r.reason).map(r => nameKey(r.name)))].filter(k => !askedNames.current.has(`${date}|${k}`));
+    await Promise.all(names.map(async k => {
+      askedNames.current.add(`${date}|${k}`);
+      const r = await api<{ hint: { day: string; staff: string; type: "외래" | "입원" | ""; reason: string; etc: string } | null }>(`/api/reports/missed-hint?date=${date}&name=${encodeURIComponent(k)}`).catch(() => { askedNames.current.delete(`${date}|${k}`); return null; });
+      const h = r?.hint, now = endNow.current;
+      if (!h || now.date !== date || !now.end.missed.some(x => nameKey(x.name) === k && !x.reason)) return;
+      const next = { ...now.end, missed: now.end.missed.map(x => (nameKey(x.name) === k && !x.reason ? { ...x, reason: h.reason, etc: h.etc, type: x.type || h.type } : x)) };
+      endNow.current = { end: next, date };
+      update<EndReport>("end", setEnd)(next);
+      setMissedFrom(m => ({ ...m, [k]: `${h.staff}님이 ${h.day === date ? "같은 날" : dateKo(h.day)} 적은 내용으로 채웠어요. 다르면 고쳐 주세요` }));
+    }));
+  }
+  // 시작 전 보고에서 체크해 넘어온 환자는 마감 보고를 열 때 채운다.
+  const autoNames = end.missed.filter(r => r.auto && !r.reason).map(r => nameKey(r.name)).join("|");
+  useEffect(() => { if (tab === "end" && autoNames) fillReasons(); }, [tab, autoNames, loaded, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { askedNames.current.clear(); setMissedFrom({}); }, [date]);
+
   if (!me) return null;
 
-  const update = <T,>(k: Kind, set: (v: T) => void) => (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me.id, date, k), k === "start" ? { ...v, off: off.current } : v); setMsg({}); };
+  function update<T>(k: Kind, set: (v: T) => void) { return (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me!.id, date, k), k === "start" ? { ...v, off: off.current } : v); setMsg({}); }; }
 
   /** 시작 전 보고의 미실시 체크를 마감 보고의 미실시 환자에 옮긴다. 바뀐 것이 없으면 그대로 둔다. */
   function fillMissed(s: StartReport) {
@@ -267,8 +290,8 @@ export default function Report() {
 
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor value={start} onChange={changeStart} withMissed config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
-          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} />}
+          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 
       {editable && !(ahead && tab === "end") && (

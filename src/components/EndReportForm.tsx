@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from "react";
 import {
-  type OpenRow, type Config, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, rxHeads,
+  type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
+  blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -11,6 +11,10 @@ const FEEDBACK_CHIPS = {
   칭찬: "border-[#B5E2C6] bg-[#EAF7EF] has-[:checked]:bg-[#CDEFD9]",
   불만: "border-[#F1C2BC] bg-[#FDEEEC] has-[:checked]:bg-[#F8D3CE]",
 };
+
+const ACTIVITY_CHIPS = { 긍정: FEEDBACK_CHIPS.칭찬, 부정: FEEDBACK_CHIPS.불만 };
+/** 통계에 쓰이는 칸의 여백에 적는 안내 */
+const BD = "통계되어 B/D를 구축하고 있는 중입니다.";
 
 const smallBtn = "rounded-md border px-1.5 py-0.5 text-[13px] font-medium whitespace-nowrap";
 
@@ -76,12 +80,16 @@ function BundleButtons({ row, group, groups, prefs, onPrefs, apply }: {
 }
 
 /** 마감 보고 입력. only 를 주면 그 항목 하나만 그린다(현황판 펼침 편집). */
-export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed"], prefs, onPrefs }: {
+export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed"], prefs, onPrefs, onMissedName, missedFrom }: {
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
   /** 내 보고를 쓸 때만: 치료실 고정과 묶음 */
   prefs?: Prefs | null; onPrefs?: (p: Prefs) => void;
+  /** 미실시 환자 이름을 다 적었을 때(칸을 벗어나거나 Enter) */
+  onMissedName?: () => void;
+  /** 다른 사람이 먼저 적은 사유로 채운 환자(nameKey) → 어디서 가져왔는지 */
+  missedFrom?: Record<string, string>;
 }) {
   const set = <K extends keyof EndReport>(k: K, val: EndReport[K]) => onChange({ ...v, [k]: val });
   const heads = (rows: { name: string; bid?: boolean }[]) => rows.filter(r => r.name.trim()).reduce((n, r) => n + (r.bid ? 2 : 1), 0);
@@ -178,13 +186,15 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       {show("missed") && (
         <Section id="end-missed" no="3" title={L("missed")} count={`총 ${heads(v.missed)}명`}>
           {!only && !v.missed.length && !open.includes("missed") && <p className="mb-1.5 text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</p>}
-          <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가"
+          <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (<>
               <Line>
-                <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value, auto: undefined })} className={nameCls} />
+                <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value, auto: undefined })}
+                  onBlur={onMissedName} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onMissedName?.(); }} className={nameCls} />
                 {typeBoxes(r, put, "미실시 환자", true)}
                 {!only && !r.name.trim() && <span className="text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</span>}
               </Line>
+              {r.reason && missedFrom?.[nameKey(r.name)] && <p role="status" className="text-[13px] text-[#0B6B4F]">{missedFrom[nameKey(r.name)]}</p>}
               <PickRow label="사유선택" color="blue">
                 <Boxes label="미실시 사유" options={[...config.missedReasons, OTHER]} value={r.reason} onChange={x => put({ reason: x[0] ?? "" })}
                   etc={r.etc} onEtc={etc => put({ etc })} compact />
@@ -229,7 +239,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("consult", "experience") && (
         <Section id="end-consult" no="8" title={L("consult")} count={`총 ${v.consults.filter(c => c.name.trim()).length}건${isHidden(config, "experience") ? "" : ` · 환자경험 ${v.consults.filter(c => c.name.trim() && c.always).length}`}`}>
-          <Rows rows={v.consults} minOne={open.includes("consult")} onChange={r => set("consults", r)} blank={() => ({ name: "", type: "" as PatientType, topics: [], etc: "", always: false })} addLabel="상담 추가"
+          <Rows rows={v.consults} minOne={open.includes("consult")} onChange={r => set("consults", r)} blank={() => ({ name: "", type: "" as PatientType, topics: [], etc: "", always: false })} addLabel="상담 추가" note={only ? undefined : `${BD} 상담내용은 정확하게 기입해 주세요`}
             render={(r, put) => (<>
               <Line>
                 <input aria-label="상담 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value })} className={nameCls} />
@@ -265,7 +275,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("incident") && (
         <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
-          <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가"
+          <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (
               <div className="flex flex-wrap gap-x-3 gap-y-1 lg:flex-nowrap">
                 <div className="grid min-w-0 content-start gap-1">
@@ -287,6 +297,18 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 <textarea aria-label="환자사건 환자이름(병실), 간단내용" placeholder="환자이름(병실), 간단내용" value={r.reason} onChange={e => put({ reason: e.target.value })} rows={2}
                   className={`${inputCls} min-w-52 flex-1 resize-y py-1 leading-snug`} />
               </div>
+            )} />
+        </Section>
+      )}
+
+      {show("activity") && (
+        <Section id="end-activity" no="11" title={L("activity")} count={`긍정 ${v.activities.filter(x => x.kind === "긍정").length} · 부정 ${v.activities.filter(x => x.kind === "부정").length}`}>
+          <Rows rows={v.activities} minOne onChange={r => set("activities", r)} blank={(): ActivityRow => ({ kind: "", reason: "" })} addLabel="기타 활동 추가"
+            render={(r, put) => (
+              <Line>
+                <Boxes label="기타 활동 구분" options={["긍정", "부정"]} value={r.kind} chips={ACTIVITY_CHIPS} tone={r.kind === "부정" ? "red" : "green"} onChange={x => put({ kind: (x[0] ?? "") as ActivityRow["kind"] })} compact />
+                <input aria-label="기타 활동 사유" placeholder="근태확인 점수에 반영될 수 있습니다" value={r.reason} maxLength={500} onChange={e => put({ reason: e.target.value })} className={`${inputCls} min-w-52 flex-1 py-1`} />
+              </Line>
             )} />
         </Section>
       )}

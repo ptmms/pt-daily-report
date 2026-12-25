@@ -5,26 +5,32 @@ import VoicePopup from "../../components/VoicePopup";
 import { inputCls } from "../../components/fields";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
+  type ActivityMark, activityBasis, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
   type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, periodRange, score, shiftBase, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
 import { useSession } from "../../lib/session";
+import { readKeep, useDraft, writeKeep } from "../../lib/draft";
+import ActivityDecision from "../../components/ActivityDecision";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../lib/extraStats";
 
-type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow };
+type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow; mark?: ActivityMark };
+/** 팀장이 아직 확인하지 않은(또는 수락한 뒤 내용이 바뀐) 기타 활동이 있는가 */
+const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
 export default function Dashboard() {
-  const { today, admin, leader, can } = useSession();
+  const { me, today, admin, leader, can } = useSession();
+  // 고치다 만 칸이 있으면(창이 꺼졌거나 다른 메뉴에 다녀온 경우) 그날 그 칸을 다시 펴 준다.
+  const [left] = useState(() => (admin && me ? readKeep<{ date: string; key: string; memberId: number }>(me.id, "board-open") : null));
   const [period, setPeriod] = useState<Period>("day");
-  const [base, setBase] = useState(today);
+  const [base, setBase] = useState(left?.date ?? today);
   const [custom, setCustom] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
   const [from, to] = periodRange(period, base, custom.from, custom.to);
   const single = from === to;
   const { data, error, reload, busy, stale } = useRange(from, to, 20);
-  const [open, setOpen] = useState<{ key: string; memberId: number } | null>(null);
+  const [open, setOpen] = useState<{ key: string; memberId: number } | null>(left);
   const [picked, setPicked] = useState<number[]>([]);
   const [more, setMore] = useState(false);
   const [countError, setCountError] = useState("");
@@ -78,6 +84,7 @@ export default function Dashboard() {
     ...(view?.config.items ?? []).map(it => ({ key: `custom:${it.id}`, label: it.label })),
   ].filter(r => !view || !isHidden(view.config, r.key));
   const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
+  const pending = view && !isHidden(view.config, "activity") ? view.ordered.filter(m => view.per.get(m.id)!.days.some(x => waiting(x.day))) : [];
   const cols = (view?.ordered.length ?? 0) + 4;
   // 평균 = 합계 ÷ 적용인원. 줄마다 정한 수, 맨 위에 정한 수, 표에 나온 사람 수 순서로 쓴다.
   const people = (key: string) => view?.config.boardCounts[key] ?? view?.config.boardCounts["*"] ?? Math.max(1, view?.ordered.length ?? 1);
@@ -130,6 +137,7 @@ export default function Dashboard() {
         {view && view.off.size > 0 && <span className="text-[#8A1F44]">{single ? "" : "오늘 "}휴가 <b className="tabular-nums">{view.off.size}</b>명 <span className="text-[13px]">(○는 다음 날도 휴가)</span></span>}
         {!single && <span className="text-[#5B7180]">기간 합계예요.</span>}
         {view && data && <VoicePopup reports={data.reports} members={data.members} />}
+        {pending.length > 0 && <button type="button" onClick={() => setOpen({ key: "activity", memberId: pending[0].id })} className="rounded-md bg-[#FFE3A3] px-3 py-0.5 font-semibold text-[#5E4500] hover:brightness-95">기타 활동 수락 전: {pending.map(m => m.name).join(", ")}</button>}
         {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
         <span className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
       </div>
@@ -198,6 +206,8 @@ export default function Dashboard() {
                           shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
                         if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.leave ? "휴가" : d.start.halfAm && d.start.halfPm ? "오전·오후반휴" : d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
+                        if (r.key === "activity" && view.per.get(m.id)!.days.some(x => waiting(x.day)))
+                          shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFE3A3] px-1.5 text-xs font-semibold text-[#7A5200]">수락 전</span>{shown}</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
@@ -224,7 +234,7 @@ export default function Dashboard() {
                 );
               })}
               <tr className="border-t border-[#E6ECF0] bg-[#FBF8EF]">
-                <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">11</span>근태확인 <span className="text-sm text-[#8A7A4A]">{single && admin ? "팀장 입력" : ""}</span></th>
+                <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{ITEM_NO.attendance}</span>근태확인 <span className="text-sm text-[#8A7A4A]">{single && admin ? "팀장 입력 + 수락한 기타 활동" : ""}</span></th>
                 {view.ordered.map(m => {
                   const p = view.per.get(m.id)!, att = p.days[0]?.day.attendance;
                   return single && admin ? (
@@ -234,6 +244,7 @@ export default function Dashboard() {
                         onBlur={e => { if (e.target.value.trim() !== String(att ?? "")) saveAttendance(m.id, e.target.value.trim()); }}
                         onKeyDown={e => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                         className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
+                      {!!p.days[0]?.day.activity && <span className="mt-0.5 block text-right text-[12px] tabular-nums text-[#5E4500]">활동 {p.days[0].day.activity! > 0 ? "+" : ""}{num(p.days[0].day.activity!)} = <b>{num(p.m.attendance ?? 0)}</b></span>}
                     </td>
                   ) : <td key={m.id} className={td}>{num(p.m.attendance ?? 0)}</td>;
                 })}
@@ -331,6 +342,7 @@ function clearItem(e: EndReport, key: string): EndReport {
   else if (key === "praise") x.feedback = e.feedback.filter(f => f.kind !== "칭찬");
   else if (key === "complaint") x.feedback = e.feedback.filter(f => f.kind !== "불만");
   else if (key === "incident") x.incidents = [];
+  else if (key === "activity") x.activities = [];
   else if (key === "consult" || key === "experience") x.consults = [];
   else if (key === "missed" || key === "extra" || key === "saturday" || key === "lunch") x[key] = [];
   else if (key.startsWith("custom:")) delete x.custom[key.slice(7)];
@@ -340,18 +352,27 @@ function clearItem(e: EndReport, key: string): EndReport {
 function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, showDate }: {
   member: Member; itemKey: string; config: Config; canEdit: boolean; date: string; day: Day; kind: "start" | "end"; onSaved: () => void; showDate: boolean;
 }) {
-  const [start, setStart] = useState<StartReport>(day.start ? normalizeStart(day.start) : emptyStart());
-  const [end, setEnd] = useState<EndReport>(day.end ? normalizeEnd(day.end) : emptyEnd());
-  const [dirty, setDirty] = useState(false);
+  const { me: self, leader } = useSession(), me = self!.id, row = kind === "start" ? day.startRow : day.endRow;
+  // 고치다 만 내용. 그 사이 보고가 바뀌었으면(at 이 다르면) 새 보고를 덮지 않도록 쓰지 않는다.
+  const name = `board.${member.id}.${date}.${itemKey}`, at = row?.updated_at ?? "";
+  const [kept] = useState(() => { const k = canEdit ? readKeep<{ at: string; data: unknown }>(me, name) : null; return k?.at === at ? k.data : null; });
+  const [start, setStart] = useState<StartReport>(kept && kind === "start" ? normalizeStart(kept) : day.start ? normalizeStart(day.start) : emptyStart());
+  const [end, setEnd] = useState<EndReport>(kept && kind === "end" ? normalizeEnd(kept as EndReport) : day.end ? normalizeEnd(day.end) : emptyEnd());
+  const [dirty, setDirty] = useState(!!kept);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
-  const row = kind === "start" ? day.startRow : day.endRow;
+  const change = (data: StartReport | EndReport) => {
+    if (kind === "start") setStart(data as StartReport); else setEnd(data as EndReport);
+    setDirty(true); writeKeep(me, name, { at, data }); writeKeep(me, "board-open", { date, key: itemKey, memberId: member.id });
+  };
+  const forget = () => { setDirty(false); writeKeep(me, name, null); writeKeep(me, "board-open", null); };
+  const undo = () => { forget(); setStart(day.start ? normalizeStart(day.start) : emptyStart()); setEnd(day.end ? normalizeEnd(day.end) : emptyEnd()); };
 
   async function save(data: StartReport | EndReport, ok: string) {
     setBusy(true); setMsg({});
     try {
       await api(`/api/admin/reports/${member.id}/${date}/${kind}`, { method: "PUT", json: { data } });
-      setMsg({ ok }); setDirty(false); onSaved();
+      setMsg({ ok }); forget(); onSaved();
     } catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
   }
@@ -369,15 +390,18 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
       </p>
       <fieldset disabled={!canEdit || busy}>
         {kind === "start"
-          ? <ScheduleEditor value={start} onChange={v => { setStart(v); setDirty(true); }} config={config} />
-          : <EndReportForm value={end} onChange={v => { setEnd(v); setDirty(true); }} config={config} only={itemKey} />}
+          ? <ScheduleEditor value={start} onChange={change} config={config} />
+          : <EndReportForm value={end} onChange={change} config={config} only={itemKey} />}
       </fieldset>
+      {itemKey === "activity" && <ActivityDecision key={`${day.mark?.state}|${day.mark?.points}`} end={day.end} mark={day.mark} memberId={member.id} date={date} leader={leader} unsaved={dirty} onSaved={onSaved} />}
       {canEdit && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span aria-live="polite" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? (dirty ? "고친 내용이 있어요" : "")}</span>
-          {row && <button onClick={clear} disabled={busy} className="ml-auto rounded-md border border-[#E3C3C0] bg-white px-3 py-1.5 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]">이 항목 비우기</button>}
+          <span className="ml-auto" />
+          {dirty && <button onClick={undo} disabled={busy} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] hover:border-[#0E6B78]">고친 내용 버리기</button>}
+          {row && <button onClick={clear} disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-1.5 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]">이 항목 비우기</button>}
           <button onClick={() => save(kind === "start" ? start : end, "저장했어요")} disabled={busy || !dirty}
-            className={`${row ? "" : "ml-auto"} rounded-md bg-[#0E6B78] px-5 py-1.5 text-[14px] font-semibold text-white disabled:opacity-40`}>저장</button>
+            className={`rounded-md bg-[#0E6B78] px-5 py-1.5 text-[14px] font-semibold text-white disabled:opacity-40`}>저장</button>
         </div>
       )}
     </div>
@@ -388,7 +412,7 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
 function InstructionPanel({ date, members, picked, setPicked, sent, onSent }: {
   date: string; members: Member[]; picked: number[]; setPicked: (ids: number[]) => void; sent: InstructionRow[]; onSent: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft("instruct", "");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [showSent, setShowSent] = useState(false);

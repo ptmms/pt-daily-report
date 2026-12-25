@@ -234,3 +234,32 @@ CREATE TABLE IF NOT EXISTS sms_log (
   sent_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sms_log_key ON sms_log (key, sent_at);
+
+-- 토요근무. 한 사람이 하루에 한 번.
+CREATE TABLE IF NOT EXISTS saturday_duty (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE (day, member_id)
+);
+
+-- 마감 보고의 기타 활동을 팀장이 확인한 것. state 는 ok(수락) 또는 no(반영 안 함), basis 는 그때의 내용. 내용이 바뀌면 다시 확인한다.
+CREATE TABLE IF NOT EXISTS activity_marks (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  points REAL NOT NULL,
+  state TEXT NOT NULL,
+  basis TEXT NOT NULL,
+  decided_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (work_date, member_id)
+);
+
+-- 팀원이 마지막으로 확인한 권한(JSON 목록). 지금 권한과 다르면 그 팀원에게 알린다.
+CREATE TABLE IF NOT EXISTS seen_access (
+  member_id INTEGER PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

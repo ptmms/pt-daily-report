@@ -7,11 +7,14 @@ import { PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
 import { HOURS, KPI, aggregate, fmtU, top } from "../../lib/analysis";
 import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
-import { Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import Everyone from "./Everyone";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
 const RANKED = ["perDay", "feePerDay", "score", "missRate"];
+/** 팀원 선택에서 「팀원전체」 */
+const ALL = -1;
 const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
 
 export default function Person() {
@@ -20,8 +23,10 @@ export default function Person() {
   const [id, setId] = useState<number>(0);
   const me = members.find(m => m.id === id) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
 
+  const everyone = id === ALL;
+  const mine = useMemo(() => (me ? [me] : []), [me]);
   const r = useMemo(() => {
-    if (!me) return null;
+    if (!me || everyone) return null;
     const a = aggregate(cur.idx, [me], cur.dates, cfg);
     const p = prev ? aggregate(prev.idx, [me], prev.dates, cfg) : null;
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -61,20 +66,27 @@ export default function Person() {
     const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays, was);
     const voices = data ? voiceEntries(data.reports.filter(x => x.member_id === me.id), [me]) : [];
     return { a, p, perPerson, rank, ins, voices, weekdays, charts: { trend, items, points, hours } };
-  }, [me, cfg, members, cur, prev, data, today, was]);
+  }, [me, cfg, members, cur, prev, data, today, was, everyone]);
 
-  if (!me || !r) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에 보고한 팀원이 없어요.</p>;
-  const { a, p } = r;
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+  if (!me) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에 보고한 팀원이 없어요.</p>;
+  const who = (
+    <>
         <label htmlFor="who" className="text-[15px] font-medium text-[#5B7180]">팀원</label>
-        <select id="who" value={me.id} onChange={e => setId(Number(e.target.value))} className={`${inputCls} min-w-[220px]`}>
+        <select id="who" value={everyone ? ALL : me.id} onChange={e => setId(Number(e.target.value))} className={`${inputCls} min-w-[220px]`}>
+          <option value={ALL}>팀원전체</option>
           {[...PARTS, "관리"].map(part => {
             const list = members.filter(m => m.part === part);
             return list.length ? <optgroup key={part} label={part}>{list.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup> : null;
           })}
         </select>
+    </>
+  );
+  if (!r) return <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><div className="flex flex-wrap items-center gap-3">{who}</div><Everyone onPick={setId} /></div>;
+  const { a, p } = r;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        {who}
         <span className="rounded-full px-3 py-0.5 text-[14px] font-semibold text-white" style={{ background: PART_COLOR[me.part] }}>{me.part}</span>
         <span className="text-[14px] text-[#5B7180]">보고한 날 {a.pd}일 · 시작 전 {a.started}일 · 마감 {a.ended}일{r.weekdays ? ` · 평일 ${r.weekdays}일` : ""}</span>
       </div>
@@ -109,7 +121,7 @@ export default function Person() {
           <Card title="미실시 사유"><RankList rows={top(a.reasons, 5)} unit="명" /></Card>
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg.stayDays)} n={5} />
+          <FeeRank title="추가처방 치료항목" count={a.rx} fees={a.rxFee} note={stayNote(cfg)} n={5} />
           <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} n={5} />
           <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} n={5} />
         </div>
@@ -125,6 +137,7 @@ export default function Person() {
             </ul>
           )}
         </Card>
+        <ActivityCard key={me.id} data={data} members={mine} a={a} />
       </>}
     </div>
   );

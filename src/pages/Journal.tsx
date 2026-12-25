@@ -8,6 +8,7 @@ import { inputCls } from "../components/fields";
 import { EMOJI, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
 import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
+import { readKeep, useDraft } from "../lib/draft";
 import { type IcsEvent, buildIcs, download, googleAddUrl, rruleFor } from "../lib/ics";
 import { useListOrder, useRowDrag } from "../lib/dragOrder";
 import { useSession } from "../lib/session";
@@ -34,20 +35,20 @@ const CHANGED_NOTE = "새로 전달된 팀장일지를 다시 불러와 적용�
 
 /** 팀장일지. 팀장이 날짜를 고르고 항목을 골라 내용을 적는다. 보기 권한을 받은 사람은 읽기만 한다. */
 export default function Journal() {
-  const { leader, can, today, config, setConfig, journalWidth, saveJournalWidth } = useSession();
+  const { me, leader, can, today, config, setConfig, journalWidth, saveJournalWidth } = useSession();
   const split = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState<number | null>(null), width = wide ?? journalWidth;
   const allowed = can("journal");
   const items = config.journalItems, emojis = config.journalEmojis;
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [ranges, setRanges] = useState<DateRange[]>([{ start: today, end: today }]);
+  const [month, setMonth] = useState(() => { const f = readKeep<{ id: number; start: string }>(me?.id ?? 0, "journal"); return (f?.id ? f.start : today).slice(0, 7); });
+  const [ranges, setRanges] = useState<DateRange[]>(() => { const f = readKeep<{ id: number; start: string }>(me?.id ?? 0, "journal"), d = f?.id ? f.start : today; return [{ start: d, end: d }]; });
   const [span, setSpan] = useState<DateRange | null>(null);
   const onRange = useCallback((start: string, end: string) => setSpan({ start, end }), []);
   const dates = useMemo(() => rangeDates(ranges), [ranges]);
   const date = dates[0];
   // face: 항목과 함께 고른 이모티콘. 항목이 있으면 글 앞에 붙고, 이모티콘만 골랐으면 그것이 항목이 된다.
   const blank = { id: 0, item: "", face: [] as string[], text: "", repeat: "" as JournalRepeat, until: "", start: "" };
-  const [form, setForm] = useState(blank);
+  const [form, setForm] = useDraft("journal", blank);
   // 항목별로 모아보기: 켜면 고른 항목만 달력과 목록에 보인다. 아무것도 안 골랐으면 모두 보인다.
   const [filtering, setFiltering] = useState(false);
   const [only, setOnly] = useState<string[]>([]);

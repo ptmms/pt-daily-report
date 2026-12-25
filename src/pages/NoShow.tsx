@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { type Period, PART_COLOR, addDays, dateKo, num, periodRange, shiftBase } from "../domain";
+import { PART_COLOR, dateKo, num } from "../domain";
+import PeriodPicker, { usePeriod } from "../components/PeriodPicker";
 import { SendKakao, SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
 import { inputCls } from "../components/fields";
 import { api } from "../lib/api";
@@ -8,7 +9,6 @@ import { useSession } from "../lib/session";
 import { type Kind, type NoShowRow, WATCH_LABEL, type Watch, byPatient, kindsText, limitText, phoneText } from "../noshow";
 
 const excel = () => import("../lib/excelNoShow");
-const RANGES: [Period, string][] = [["day", "당일"], ["week", "주간"], ["month", "월간"], ["quarter", "분기별"], ["custom", "기간별"]];
 const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 
 type SortKey = "name" | "kinds" | "count" | "booked" | "rate" | "parts" | "staff" | "reasons" | "watch" | "phone";
@@ -23,11 +23,8 @@ const startsDown = (k: SortKey) => k === "count" || k === "booked" || k === "rat
 
 /** 부도율관리: 시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조한 부도 환자 명단 */
 export default function NoShow() {
-  const { today, leader } = useSession();
-  const [period, setPeriod] = useState<Period>("month");
-  const [base, setBase] = useState(today);
-  const [custom, setCustom] = useState({ from: addDays(today, -89), to: today });
-  const [from, to] = periodRange(period, base, custom.from, custom.to);
+  const { leader } = useSession();
+  const span = usePeriod(90), { from, to } = span;
   const [data, setData] = useState<NoShowData | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "count", down: true });
@@ -103,21 +100,7 @@ export default function NoShow() {
           <p className="mt-0.5 text-[15px] text-[#5B7180]">{dateKo(from)}{from !== to && ` ~ ${dateKo(to)}`}</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div role="radiogroup" aria-label="조회 기간" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-            {RANGES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={period === k} onClick={() => setPeriod(k)} className={`border-l border-[#C9D6DE] px-3.5 py-2 text-[15px] first:border-l-0 ${period === k ? "bg-[#10263A] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
-          </div>
-          {period === "custom" ? (
-            <div className="flex items-center gap-2">
-              <input type="date" aria-label="시작일" value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} className={inputCls} />~
-              <input type="date" aria-label="종료일" value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} className={inputCls} />
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button type="button" aria-label="이전" onClick={() => setBase(shiftBase(period, base, -1))} className={btn}>‹</button>
-              <input type="date" aria-label="기준 날짜" value={base} onChange={e => e.target.value && setBase(e.target.value)} className={inputCls} />
-              <button type="button" aria-label="다음" onClick={() => setBase(shiftBase(period, base, 1))} className={btn}>›</button>
-            </div>
-          )}
+          <PeriodPicker p={span} />
         </div>
       </div>
 

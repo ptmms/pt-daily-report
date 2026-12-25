@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { readKeep, writeKeep } from "../lib/draft";
+import { useSession } from "../lib/session";
 import { AUTO_HOURS, KAKAO_DEFAULT, type Limit, type NoShowRow, SMS_DEFAULT, SMS_MAX, type SmsAuto, type SmsLog, fillKakao, fillText, limitText, phoneText, smsBytes } from "../noshow";
 import { inputCls } from "./fields";
 
 const line = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 const fill = "h-9 rounded-md bg-[#0E6B78] px-4 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50";
 const TEXT_KEY = "pt.sms.text";
+/** 보낼 내용. 적는 대로 이 브라우저에 남아 다음에도 그대로 나온다. */
+function useText() {
+  const [text, set] = useState(() => { try { return localStorage.getItem(TEXT_KEY) || SMS_DEFAULT; } catch { return SMS_DEFAULT; } });
+  return [text, (v: string) => { set(v); try { localStorage.setItem(TEXT_KEY, v); } catch { /* 저장소가 막힌 브라우저 */ } }] as const;
+}
 
 /** 문자 내용 칸. {이름}, {횟수} 를 넣는 단추와 길이, 미리보기가 붙는다. */
 function TextBox({ value, onChange, name, count, label, plain }: { /** 카카오톡처럼 글자 수로 요금이 갈리지 않을 때 */ plain?: boolean; value: string; onChange: (v: string) => void; name: string; count: number; label: string }) {
@@ -30,7 +37,7 @@ function TextBox({ value, onChange, name, count, label, plain }: { /** 카카오
 /** 고른 환자에게 문자 보내기. 번호가 없는 환자는 빼고 보낸다. 보내기 전에 받는 사람과 내용을 한 번 더 확인한다. */
 export function SendSms({ rows, onClose, onSent }: { rows: NoShowRow[]; onClose: () => void; onSent: (msg: { ok?: string; error?: string }) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [text, setText] = useState(() => { try { return localStorage.getItem(TEXT_KEY) || SMS_DEFAULT; } catch { return SMS_DEFAULT; } });
+  const [text, setText] = useText();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,7 +47,6 @@ export function SendSms({ rows, onClose, onSent }: { rows: NoShowRow[]; onClose:
     setBusy(true); setError("");
     try {
       const r = await api<{ sent: number; failed: { name: string; error: string }[] }>("/api/noshow/sms", { method: "POST", json: { to: to.map(x => ({ name: x.name, count: x.count })), text } });
-      try { localStorage.setItem(TEXT_KEY, text); } catch { /* 저장소가 막힌 브라우저 */ }
       onSent(r.failed.length ? { error: `${r.sent}명에게 보냈고 ${r.failed.length}명은 보내지 못했어요. ${r.failed.slice(0, 5).map(f => `${f.name}: ${f.error}`).join(" / ")}` } : { ok: `${r.sent}명에게 문자를 보냈어요` });
     } catch (e) { setError((e as Error).message); setSure(false); }
     finally { setBusy(false); }
@@ -78,7 +84,7 @@ async function copy(text: string, near: HTMLElement) {
 export function SendKakao({ rows, template, leader, onClose, onSent }: { rows: NoShowRow[]; template: string | null; leader: boolean; onClose: () => void; onSent: (msg: { ok?: string; error?: string }) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [way, setWay] = useState<"talk" | "copy">(template ? "talk" : "copy");
-  const [text, setText] = useState(() => { try { return localStorage.getItem(TEXT_KEY) || SMS_DEFAULT; } catch { return SMS_DEFAULT; } });
+  const [text, setText] = useText();
   const [done, setDone] = useState<string[]>([]);
   const [fallback, setFallback] = useState(false);
   const [sure, setSure] = useState(false);
@@ -97,7 +103,6 @@ export function SendKakao({ rows, template, leader, onClose, onSent }: { rows: N
   const copyRow = async (r: NoShowRow) => {
     if (!ref.current) return;
     if (await copy(fillText(text, r.name, r.count), ref.current)) { setDone(d => [...d.filter(k => k !== r.key), r.key]); setError(""); } else setError("복사하지 못했어요. 글을 끌어서 직접 복사해 주세요");
-    try { localStorage.setItem(TEXT_KEY, text); } catch { /* 저장소가 막힌 브라우저 */ }
   };
   const tab = (k: "talk" | "copy", l: string) => <button type="button" role="radio" aria-checked={way === k} disabled={busy} onClick={() => { setWay(k); setSure(false); setError(""); }} className={`flex-1 px-3 py-2 text-[14px] font-semibold ${way === k ? "bg-[#FEE500] text-[#191600]" : "bg-white text-[#5B7180] hover:bg-[#FFFBE0]"}`}>{l}</button>;
   return (
@@ -136,20 +141,24 @@ type Setting = { ready: boolean; kakaoReady: boolean; auto: SmsAuto; from: strin
 export function SmsSetting({ limit, onChanged }: { limit: Limit; onChanged: () => void }) {
   const [s, setS] = useState<Setting | null>(null);
   const [key, setKey] = useState({ apiKey: "", apiSecret: "", sender: "", pfId: "", templateId: "", text: "" });
-  const [auto, setAuto] = useState<SmsAuto | null>(null);
+  const [auto, showAuto] = useState<SmsAuto | null>(null);
+  // 저장하지 않은 내용은 브라우저에 적어 두고 다음에 되살린다. API Secret 은 적어 두지 않는다.
+  const me = useSession().me?.id ?? 0;
+  const editKey = (k: typeof key) => { setKey(k); writeKeep(me, "sms-link", { ...k, apiSecret: "" }); };
+  const setAuto = (a: SmsAuto) => { showAuto(a); writeKeep(me, "sms-auto", a); };
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
   const showLink = (l: Link | null) => { if (l) setKey({ apiKey: l.apiKey, apiSecret: "", sender: l.sender && phoneText(l.sender), pfId: l.pfId, templateId: l.templateId, text: l.text }); };
   const rule = `${limit.count}|${limit.rate}`;
   useEffect(() => {
     let live = true;
-    api<Setting>("/api/noshow/sms/setting").then(r => { if (live) { setS(r); showLink(r.link); setAuto(r.auto); } }).catch(e => live && setMsg({ error: e.message }));
+    api<Setting>("/api/noshow/sms/setting").then(r => { if (live) { setS(r); showLink(r.link); showAuto(readKeep<SmsAuto>(me, "sms-auto") ?? r.auto); const k = r.link && readKeep<typeof key>(me, "sms-link"); if (k) setKey(k); } }).catch(e => live && setMsg({ error: e.message }));
     return () => { live = false; };
-  }, [rule]);
+  }, [rule, me]);
   // 한쪽을 저장해도 다른 쪽에 적던 내용은 그대로 둔다.
   const save = async (path: "link" | "setting", json: unknown, ok: (r: Setting) => string) => {
     setBusy(true); setMsg({});
-    try { const r = await api<Setting>(`/api/noshow/sms/${path}`, { method: "PUT", json }); setS(r); if (path === "link") showLink(r.link); else setAuto(r.auto); setMsg({ ok: ok(r) }); onChanged(); }
+    try { const r = await api<Setting>(`/api/noshow/sms/${path}`, { method: "PUT", json }); setS(r); if (path === "link") { showLink(r.link); writeKeep(me, "sms-link", null); } else { showAuto(r.auto); writeKeep(me, "sms-auto", null); } setMsg({ ok: ok(r) }); onChanged(); }
     catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
   };
@@ -160,15 +169,15 @@ export function SmsSetting({ limit, onChanged }: { limit: Limit; onChanged: () =
       {s.link && <section className="grid content-start gap-2.5 rounded-lg border border-[#DCE5EA] p-4">
         <h3 className="font-semibold">문자 연결 <span className={`ml-1 rounded-full px-2 py-0.5 text-[13px] ${s.ready ? "bg-[#E4F5EA] text-[#1F6B43]" : "bg-[#F1EEE4] text-[#6B5B2E]"}`}>{s.ready ? "연결 정보 있음" : "아직 연결 안 함"}</span></h3>
         <p className="text-[14px] leading-relaxed text-[#5B7180] [word-break:keep-all]">문자 회사 <a href="https://solapi.com" target="_blank" rel="noreferrer" className="font-medium text-[#0B5862] underline">SOLAPI</a>에 가입해서 발신번호를 등록하고 충전한 뒤, API Key 와 Secret 을 여기에 적어 주세요. 문자 요금은 SOLAPI 에서 나가요. 이 칸은 팀장에게만 보여요.</p>
-        <label className="grid gap-1 text-sm font-medium">API Key<input value={key.apiKey} autoComplete="off" spellCheck={false} onChange={e => setKey({ ...key, apiKey: e.target.value.trim() })} className={inputCls} /></label>
-        <label className="grid gap-1 text-sm font-medium">API Secret<input type="password" autoComplete="new-password" value={key.apiSecret} placeholder={s.link.hasSecret ? "저장돼 있어요 (바꿀 때만 적기)" : ""} onChange={e => setKey({ ...key, apiSecret: e.target.value.trim() })} className={inputCls} /></label>
-        <label className="grid gap-1 text-sm font-medium">발신번호<input inputMode="tel" value={key.sender} placeholder="033-000-0000" onChange={e => setKey({ ...key, sender: e.target.value })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">API Key<input value={key.apiKey} autoComplete="off" spellCheck={false} onChange={e => editKey({ ...key, apiKey: e.target.value.trim() })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">API Secret<input type="password" autoComplete="new-password" value={key.apiSecret} placeholder={s.link.hasSecret ? "저장돼 있어요 (바꿀 때만 적기)" : ""} onChange={e => editKey({ ...key, apiSecret: e.target.value.trim() })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">발신번호<input inputMode="tel" value={key.sender} placeholder="033-000-0000" onChange={e => editKey({ ...key, sender: e.target.value })} className={inputCls} /></label>
         <h3 className="mt-2 border-t border-[#E3EAEE] pt-3 font-semibold">카카오톡 알림톡 연결 <span className={`ml-1 rounded-full px-2 py-0.5 text-[13px] ${s.kakaoReady ? "bg-[#E4F5EA] text-[#1F6B43]" : "bg-[#F1EEE4] text-[#6B5B2E]"}`}>{s.kakaoReady ? "연결 정보 있음" : "아직 연결 안 함"}</span></h3>
         <p className="text-[14px] leading-relaxed text-[#5B7180] [word-break:keep-all]">SOLAPI 에 카카오톡 비즈니스 채널을 연결하고 알림톡 템플릿을 등록해 심사를 받은 뒤, 두 ID 와 템플릿 내용을 똑같이 적어 주세요.</p>
-        <label className="grid gap-1 text-sm font-medium">채널 ID (pfId)<input value={key.pfId} autoComplete="off" spellCheck={false} onChange={e => setKey({ ...key, pfId: e.target.value.trim() })} className={inputCls} /></label>
-        <label className="grid gap-1 text-sm font-medium">템플릿 ID<input value={key.templateId} autoComplete="off" spellCheck={false} onChange={e => setKey({ ...key, templateId: e.target.value.trim() })} className={inputCls} /></label>
-        <label className="grid gap-1 text-sm font-medium">템플릿 내용<textarea rows={5} maxLength={SMS_MAX} value={key.text} placeholder={KAKAO_DEFAULT} onChange={e => setKey({ ...key, text: e.target.value })} className={`${inputCls} leading-relaxed`} /></label>
-        <p className="text-[13px] leading-relaxed text-[#5B7180] [word-break:keep-all]">바뀌는 말은 {"#{이름}"} 과 {"#{횟수}"} 만 쓸 수 있어요. <button type="button" onClick={() => setKey({ ...key, text: KAKAO_DEFAULT })} className="font-medium text-[#0B5862] underline">예시 넣기</button></p>
+        <label className="grid gap-1 text-sm font-medium">채널 ID (pfId)<input value={key.pfId} autoComplete="off" spellCheck={false} onChange={e => editKey({ ...key, pfId: e.target.value.trim() })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">템플릿 ID<input value={key.templateId} autoComplete="off" spellCheck={false} onChange={e => editKey({ ...key, templateId: e.target.value.trim() })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">템플릿 내용<textarea rows={5} maxLength={SMS_MAX} value={key.text} placeholder={KAKAO_DEFAULT} onChange={e => editKey({ ...key, text: e.target.value })} className={`${inputCls} leading-relaxed`} /></label>
+        <p className="text-[13px] leading-relaxed text-[#5B7180] [word-break:keep-all]">바뀌는 말은 {"#{이름}"} 과 {"#{횟수}"} 만 쓸 수 있어요. <button type="button" onClick={() => editKey({ ...key, text: KAKAO_DEFAULT })} className="font-medium text-[#0B5862] underline">예시 넣기</button></p>
         <button type="button" disabled={busy} onClick={() => save("link", key, r => (r.ready ? (r.kakaoReady ? "문자와 알림톡 연결을 저장했어요" : "문자 연결을 저장했어요. 알림톡은 세 칸을 모두 채워야 보낼 수 있어요") : "저장했어요. API Key, Secret, 발신번호를 모두 채워야 보낼 수 있어요"))} className={`${fill} justify-self-start`}>연결 저장</button>
       </section>}
       <section className="grid content-start gap-3 rounded-lg border border-[#DCE5EA] p-4">

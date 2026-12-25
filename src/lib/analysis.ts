@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, normalizeEnd, normalizeStart, num, periodRange, priceOf, score, shiftBase, shiftYear, slotPatients, won } from "../domain";
+import { type Config, type DayInput, type Member, type Period, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, normalizeEnd, normalizeStart, num, spanOf, priceOf, score, shiftSpan, stayOf, shiftYear, slotPatients, won } from "../domain";
 import { breakdown, itemName } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -11,8 +11,8 @@ const bump = (m: Map<string, number>, src: Map<string, number>) => { for (const 
 
 /** 비교할 기간. lastYear 면 작년 같은 기간(일별은 같은 날짜, 주별은 같은 요일끼리 맞도록 52주 전), 아니면 바로 앞의 같은 길이. */
 export function prevRange(period: Period, base: string, from: string, to: string, lastYear = false): [string, string] {
-  if (lastYear) return period === "week" ? [addDays(from, -364), addDays(to, -364)] : period === "month" || period === "quarter" ? periodRange(period, `${shiftYear(from, -1)}`, "", "") : [shiftYear(from, -1), shiftYear(to, -1)];
-  if (period !== "custom") { const [f, t] = periodRange(period, shiftBase(period, base, -1), from, to); return [f, t]; }
+  if (lastYear) return period === "week" ? [addDays(from, -364), addDays(to, -364)] : period === "month" || period === "quarter" || period === "year" ? spanOf(period, shiftYear(from, -1)) : [shiftYear(from, -1), shiftYear(to, -1)];
+  if (period !== "custom") return spanOf(period, shiftSpan(period, base, -1), from, to);
   const len = datesOf(from, to).length;
   return [addDays(from, -len), addDays(from, -1)];
 }
@@ -21,7 +21,7 @@ export type Agg = {
   b: Base; m: Base; fee: number; score: number; pd: number; started: number; ended: number;
   hours: Map<string, number>; dow: { sum: number; days: number }[];
   byDate: Map<string, { treated: number; fee: number; pd: number }>;
-  reasons: Map<string, number>; rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>; incidents: Map<string, number>;
+  reasons: Map<string, number>; rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>; incidents: Map<string, number>; /** 기타 활동 긍정·부정 건수 */ activities: Map<string, number>; /** 근태확인에 반영한 기타 활동 점수 */ activityPoints: number;
   /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 입원환자 평균 치료일수, 외래는 1일 금액 × 일수다. */
   rxFee: Map<string, number>; satFee: Map<string, number>; lunchFee: Map<string, number>;
   points: Base;
@@ -30,7 +30,7 @@ export type Agg = {
 /** 하루 한 사람의 치료항목 금액을 항목 이름(순위 목록과 같은 이름)별로 더한다. */
 function itemFees(day: DayInput, cfg: Config, a: Agg) {
   if (!day.end) return;
-  const e = normalizeEnd(day.end), stay = cfg.stayDays || 1;
+  const e = normalizeEnd(day.end), stay = stayOf(cfg);
   const add = (m: Map<string, number>, group: string, it: string, etc: string, times: number) => { const v = priceOf(cfg, group, it, etc) * times; if (v) { const k = itemName(it, etc, group); m.set(k, (m.get(k) ?? 0) + v); } };
   for (const r of e.extra) if (r.name.trim()) for (const it of r.items) add(a.rxFee, r.group, it, r.etc, itemTimes(r, it, cfg) * (r.type === "입원" ? stay : r.type === "외래" ? Math.max(1, r.days) : 1));
   for (const r of e.saturday) if (r.name.trim()) for (const it of r.items) add(a.satFee, r.group, it, r.etc, itemTimes(r, it, cfg));
@@ -41,7 +41,7 @@ function itemFees(day: DayInput, cfg: Config, a: Agg) {
 export function aggregate(idx: Index, members: Member[], dates: string[], cfg: Config): Agg {
   const a: Agg = {
     b: {}, m: {}, fee: 0, score: 0, pd: 0, started: 0, ended: 0, hours: new Map(), dow: Array.from({ length: 7 }, () => ({ sum: 0, days: 0 })),
-    byDate: new Map(), reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map(), incidents: new Map(), rxFee: new Map(), satFee: new Map(), lunchFee: new Map(), points: {},
+    byDate: new Map(), reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map(), incidents: new Map(), activities: new Map(), activityPoints: 0, rxFee: new Map(), satFee: new Map(), lunchFee: new Map(), points: {},
   };
   const w = cfg.weights;
   for (const d of dates) {
@@ -73,6 +73,7 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
       itemFees(day, cfg, a);
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
+      bump(a.activities, breakdown(day, cfg, "activity", "kind")); a.activityPoints += day.activity ?? 0;
       // 점수 구성
       for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident" && k !== "extra") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
       if (day.end) add("extra", extraPoints(normalizeEnd(day.end).extra, cfg));
@@ -100,6 +101,8 @@ export const KPIS: Kpi[] = [
   { key: "praise", label: "칭찬", unit: "건", get: a => a.m.praise ?? 0 },
   { key: "complaint", label: "불만", unit: "건", get: a => a.m.complaint ?? 0, lower: true },
   { key: "incident", label: "환자사건", unit: "건", get: a => a.m.incident ?? 0, lower: true },
+  { key: "activityGood", label: "기타 활동 긍정", unit: "건", get: a => a.activities.get("긍정") ?? 0 },
+  { key: "activityBad", label: "기타 활동 부정", unit: "건", get: a => a.activities.get("부정") ?? 0, lower: true },
   { key: "endRate", label: "마감 보고율", unit: "%", get: a => ratio(a.ended, a.pd), hint: "보고한 날 중 마감까지 낸 비율" },
 ];
 export const KPI = Object.fromEntries(KPIS.map(k => [k.key, k])) as Record<string, Kpi>;

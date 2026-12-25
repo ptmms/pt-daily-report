@@ -1,9 +1,25 @@
 // 분석 화면의 「한눈에 보기」 문장과 비교 계산. 화면과 엑셀 내려받기가 같이 쓴다.
-import { type Config, ITEM_KEYS, type Member, itemLabel, num } from "../domain";
+import { type Config, ITEM_KEYS, type Member, activityBasis, itemLabel, normalizeEnd, num } from "../domain";
+import type { RangeData } from "./adminData";
 import { type Agg, DOW, KPI, fmtU, josa, top } from "./analysis";
 
 export type Insight = { tone: "good" | "bad" | "info"; text: string };
 export type Person = { m: Member; a: Agg };
+
+/** 마감 보고에 적은 기타 활동을 최근 날짜부터. state 는 팀장이 수락했는지. */
+export function activityEntries(data: RangeData | null, members: Member[]) {
+  if (!data) return [];
+  const who = new Map(members.map(m => [m.id, m])), marks = new Map((data.activities ?? []).map(k => [`${k.work_date}|${k.member_id}`, k]));
+  return data.reports.flatMap(r => {
+    const m = r.kind === "end" ? who.get(r.member_id) : undefined;
+    if (!m) return [];
+    const end = normalizeEnd(r.data as never), rows = end.activities.filter(x => x.kind);
+    if (!rows.length) return [];
+    const k = marks.get(`${r.work_date}|${r.member_id}`), same = k?.basis === activityBasis(end);
+    const state = !k || !same ? "수락 전" : k.state === "ok" ? `수락함(${rows.length > 1 ? "그날 합계 " : ""}${k.points > 0 ? "+" : ""}${num(k.points)}점)` : "반영 안 함";
+    return rows.map((x, i) => ({ key: `${r.work_date}|${m.id}|${i}`, date: r.work_date, name: m.name, part: m.part, kind: x.kind, reason: x.reason.trim(), state }));
+  }).sort((x, y) => y.date.localeCompare(x.date));
+}
 
 /** 물리치료팀 분석 */
 export function teamInsights(a: Agg, p: Agg | null, parts: { part: string; a: Agg }[], was = "지난 기간"): Insight[] {

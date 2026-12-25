@@ -4,14 +4,14 @@ import Chart from "../../components/Chart";
 import { PARTS, PART_COLOR } from "../../domain";
 import { KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { partInsights } from "../../lib/insights";
-import { Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
+import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, RankList } from "./ui";
 import { useAnalysis } from "./Layout";
 
 const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
 const CARDS = ["treated", "perDay", "missRate", "feePerDay", "score", "endRate"];
 
 export default function Part() {
-  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis();
   const [sel, setSel] = useState("");
   const r = useMemo(() => {
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -124,11 +124,12 @@ export default function Part() {
           </div>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <Card title="미실시 사유"><RankList rows={top(chosen.a.reasons, 5)} unit="명" /></Card>
-            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} fees={chosen.a.rxFee} note={stayNote(cfg.stayDays)} n={5} />
+            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} fees={chosen.a.rxFee} note={stayNote(cfg)} n={5} />
             <FeeRank title="토요외래 치료항목" count={chosen.a.sat} fees={chosen.a.satFee} n={5} />
             <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} fees={chosen.a.lunchFee} n={5} />
             <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
           </div>
+          <ActivityCard key={chosen.part} data={data} members={chosen.list} a={chosen.a} />
         </section>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { Goal } from "../domain";
 import { api } from "../lib/api";
+import { useDraft } from "../lib/draft";
 import { useDragOrder } from "../lib/dragOrder";
 import { inputCls } from "./fields";
 
@@ -17,8 +18,8 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
   month: string; canEdit: boolean; reloadKey?: number; onSaved?: () => void;
 }) {
   const [goals, setGoals] = useState<Goal[] | null>(null);
-  const [text, setText] = useState("");
-  const [yearly, setYearly] = useState(false);
+  const [text, setText] = useDraft("goal", "");
+  const [yearly, setYearly] = useDraft("goal-yearly", false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
 

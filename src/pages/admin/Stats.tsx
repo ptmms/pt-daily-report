@@ -1,9 +1,10 @@
 import { Fragment, useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
+import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import { inputCls } from "../../components/fields";
 import ExcelTools from "../../components/ExcelTools";
-import { type Config, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERIODS, PERSON_COLORS, type Period, addDays, dateKo, fee, metrics, num, periodRange, personColors, score, shiftBase, won } from "../../domain";
+import { type Config, addDays, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, dateKo, fee, metrics, num, personColors, score, won } from "../../domain";
 import { dayIndex, useRange } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
@@ -29,10 +30,7 @@ const ALL_ITEMS = "__items";
 const PALETTE = PERSON_COLORS;
 
 export default function Stats() {
-  const { today, admin, can } = useSession();
-  const [period, setPeriod] = useState<Period>("month");
-  const [base, setBase] = useState(today);
-  const [custom, setCustom] = useState({ from: addDays(today, -13), to: today });
+  const { admin, can } = useSession();
   const [unit, setUnit] = useState<Unit>("all");
   const [part, setPart] = useState<string>(ALL);
   const [person, setPerson] = useState<number>(-1);
@@ -47,7 +45,7 @@ export default function Stats() {
   const [mode, setMode] = useState<"sum" | "avg">("sum");
   const [dimSel, setDimSel] = useState("");
   const [more, setMore] = useState(false);
-  const [from, to] = periodRange(period, base, custom.from, custom.to);
+  const span = usePeriod(14), { from, to } = span;
   const { data, error, reload } = useRange(from, to);
 
   const view = useMemo(() => {
@@ -180,21 +178,7 @@ export default function Stats() {
       <div className="mt-5 grid gap-4 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] lg:grid-cols-[auto_auto_1fr]">
         <div className="grid gap-2">
           <span className="text-sm font-medium text-[#5B7180]">기간</span>
-          <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-            {PERIODS.map(([k, l]) => <button key={k} onClick={() => setPeriod(k)} className={seg(period === k)}>{l}</button>)}
-          </div>
-          {period === "custom" ? (
-            <div className="flex items-center gap-2">
-              <input type="date" aria-label="시작일" value={custom.from} onChange={e => setCustom({ ...custom, from: e.target.value })} className={inputCls} />~
-              <input type="date" aria-label="종료일" value={custom.to} onChange={e => setCustom({ ...custom, to: e.target.value })} className={inputCls} />
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button onClick={() => setBase(shiftBase(period, base, -1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="이전">‹</button>
-              <input type="date" aria-label="기준 날짜" value={base} onChange={e => e.target.value && setBase(e.target.value)} className={inputCls} />
-              <button onClick={() => setBase(shiftBase(period, base, 1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="다음">›</button>
-            </div>
-          )}
+          <PeriodPicker p={span} />
         </div>
         <div className="grid content-start gap-2">
           <span className="text-sm font-medium text-[#5B7180]">단위</span>

@@ -1,14 +1,17 @@
 import { useEffect } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
+import AccessNews from "./components/AccessNews";
 import LeaderNews from "./components/LeaderNews";
 import { content } from "./content";
-import { BASE_VIEWS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
+import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
+import { sweepKeep } from "./lib/draft";
 import { moveTo, useDragOrder } from "./lib/dragOrder";
 import { SessionProvider, useSession } from "./lib/session";
 
 export default function App() {
   useEffect(() => {
+    sweepKeep();
     document.addEventListener("keydown", arrowNav);
     return () => document.removeEventListener("keydown", arrowNav);
   }, []);
@@ -28,18 +31,18 @@ const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).fil
 
 /** 위쪽 메뉴. 모두에게 다 보이고, 권한이 없는 것은 흐리게 한다. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. */
 function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
-  const { menu, saveMenu } = useSession();
+  const { menu, saveMenu, grants } = useSession(), given = (k: Menu) => GRANTS.filter(g => g.menu === k && grants.includes(g.key)).map(g => g.label);
   const { order, movingKey, box, bind } = useDragOrder(menu, saveMenu);
   return (
     <nav {...box} className="flex flex-wrap gap-x-0.5 gap-y-0.5" aria-label="메뉴">
       {order.map((k, i) => (
-        <NavLink key={k} to={PATH[k]} end={k === "admin"} title={allowed(k) ? "끌어서 순서를 바꿀 수 있어요" : NO_ACCESS} draggable={false}
-          className={s => `touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
+        <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n끌어서 순서를 바꿀 수 있어요` : "끌어서 순서를 바꿀 수 있어요"} draggable={false}
+          className={s => `relative touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
           {...bind(k)}
           onKeyDown={e => {
             const to = e.shiftKey && (e.key === "ArrowLeft" ? order[i - 1] : e.key === "ArrowRight" ? order[i + 1] : undefined);
             if (to) { e.preventDefault(); saveMenu(moveTo(menu, k, to)); }
-          }}>{MENU_LABEL[k]}</NavLink>
+          }}>{MENU_LABEL[k]}{allowed(k) && given(k).length > 0 && <span className="pointer-events-none absolute -top-2 right-0 rounded bg-[#FFE3A3] px-1 text-[10px] font-bold leading-[14px] text-[#7A5200] shadow-[0_0_0_1px_#E3BE62]">권한자</span>}</NavLink>
       ))}
       <span className="self-center whitespace-nowrap pl-1.5 text-[11px] tracking-[-0.03em] text-[#7C93A2]">드래그해서 메뉴의 위치를 옮길 수 있습니다</span>
     </nav>
@@ -94,7 +97,7 @@ function Shell() {
         </div>
       </header>
       {denied ? <NoAccess menu={here} /> : <Outlet />}
-      {leader && <LeaderNews key={me.id} memberId={me.id} />}
+      {leader ? <LeaderNews key={me.id} memberId={me.id} /> : <AccessNews key={me.id} />}
     </div>
   );
 }

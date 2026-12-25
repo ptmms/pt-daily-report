@@ -108,8 +108,10 @@ export function Boxes({ options, value, onChange, label, multiple, tone = "green
 }
 
 /** 행을 더하고 지우는 목록. 각 행의 모양은 render 가 정한다(줄은 <Line> 으로 나눈다). minOne 이면 비어 있어도 빈 줄 하나를 보여 준다. */
-export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, minOne }: {
+export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, minOne, note }: {
   rows: R[]; onChange: (rows: R[]) => void; blank: () => R; addLabel?: string; minOne?: boolean;
+  /** 「추가」 단추 옆 여백에 적는 안내 */
+  note?: string;
   render: (row: R, set: (patch: Partial<R>) => void, i: number) => ReactNode;
 }) {
   const shown = rows.length || !minOne ? rows : [blank()];
@@ -122,10 +124,13 @@ export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, mi
             className="absolute right-1 top-1 rounded px-2 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]">삭제</button>
         </div>
       ))}
-      <button type="button" onClick={() => onChange([...shown, blank()])}
-        className="justify-self-start rounded-md border border-dashed border-[#8FB0BC] px-3 py-1 text-[14px] font-medium text-[#0B5862] hover:bg-[#E9F3F5]">
-        + {addLabel}
-      </button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" onClick={() => onChange([...shown, blank()])}
+          className="rounded-md border border-dashed border-[#8FB0BC] px-3 py-1 text-[14px] font-medium text-[#0B5862] hover:bg-[#E9F3F5]">
+          + {addLabel}
+        </button>
+        {note && <span className="text-[14px] font-medium text-[#A9446B] [word-break:keep-all]">{note}</span>}
+      </div>
     </div>
   );
 }
