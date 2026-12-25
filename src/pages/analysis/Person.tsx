@@ -2,28 +2,29 @@ import { useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { inputCls } from "../../components/fields";
-import { voiceEntries } from "../../components/VoicePopup";
-import { PARTS, PART_COLOR, dateKo, itemLabel, num } from "../../domain";
+import { PARTS, PART_COLOR, itemLabel, num } from "../../domain";
 import { HOURS, KPI, aggregate, fmtU } from "../../lib/analysis";
 import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank } from "./ui";
+import { ActivityCard, Card, FeeRanks, VoiceList, YearCompare, Insights, KpiCard, MissedRank } from "./ui";
 import Everyone from "./Everyone";
+import Tip from "../../components/Tip";
+import { KPI_HELP } from "../../lib/help";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
 const RANKED = ["perDay", "feePerDay", "score", "missRate"];
-/** 팀원 선택에서 「팀원전체」 */
-const ALL = -1;
-const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
+/** 팀원 선택에서 「팀원전체」. 치료실은 그 이름이 값이다. */
+const ALL = "all";
+export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
 
 export default function Person() {
-  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const { today } = useSession();
-  const [id, setId] = useState<number>(0);
-  const me = members.find(m => m.id === id) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
+  const [sel, setSel] = useState("");
+  const me = members.find(m => String(m.id) === sel) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
 
-  const everyone = id === ALL;
+  const everyone = sel === ALL || PARTS.some(p => p === sel);
   const mine = useMemo(() => (me ? [me] : []), [me]);
   const r = useMemo(() => {
     if (!me || everyone) return null;
@@ -64,16 +65,16 @@ export default function Person() {
     const weekdays = weekdaysOf(cur.dates, today);
 
     const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays, was);
-    const voices = data ? voiceEntries(data.reports.filter(x => x.member_id === me.id), [me]) : [];
-    return { a, p, perPerson, rank, ins, voices, weekdays, charts: { trend, items, points, hours } };
-  }, [me, cfg, members, cur, prev, data, today, was, everyone]);
+    return { a, p, perPerson, rank, ins, weekdays, charts: { trend, items, points, hours } };
+  }, [me, cfg, members, cur, prev, today, was, everyone]);
 
   if (!me) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에 보고한 팀원이 없어요.</p>;
   const who = (
     <>
         <label htmlFor="who" className="text-[15px] font-medium text-[#5B7180]">팀원</label>
-        <select id="who" value={everyone ? ALL : me.id} onChange={e => setId(Number(e.target.value))} className={`${inputCls} min-w-[220px]`}>
+        <select id="who" value={everyone ? sel : me.id} onChange={e => setSel(e.target.value)} className={`${inputCls} min-w-[220px]`}>
           <option value={ALL}>팀원전체</option>
+          <optgroup label="치료실 전체">{PARTS.filter(p => members.some(m => m.part === p)).map(p => <option key={p} value={p}>{p}</option>)}</optgroup>
           {[...PARTS, "관리"].map(part => {
             const list = members.filter(m => m.part === part);
             return list.length ? <optgroup key={part} label={part}>{list.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup> : null;
@@ -81,7 +82,7 @@ export default function Person() {
         </select>
     </>
   );
-  if (!r) return <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><div className="flex flex-wrap items-center gap-3">{who}</div><Everyone onPick={setId} /></div>;
+  if (!r) return <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><div className="flex flex-wrap items-center gap-3">{who}</div><Everyone key={sel} part={sel === ALL ? "" : sel} onPick={id => setSel(String(id))} /></div>;
   const { a, p } = r;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
@@ -101,7 +102,7 @@ export default function Person() {
             <div className="mt-4 grid grid-cols-2 gap-2">
               {RANKED.map(k => { const rk = r.rank(k, me.id); return (
                 <div key={k} className="rounded-md bg-[#F5F8FA] px-3 py-2">
-                  <p className="text-[13px] text-[#5B7180]">{KPI[k].label} 순위</p>
+                  <p className="text-[13px] text-[#5B7180]"><Tip text={KPI_HELP[k]}>{KPI[k].label} 순위</Tip></p>
                   <p className="text-[18px] font-bold tabular-nums">{rk.n}<span className="text-[14px] font-normal text-[#5B7180]">위 / {rk.of}명</span></p>
                   <p className="text-[13px] text-[#7C93A2]">팀 평균 {fmtU(r.perPerson(k), KPI[k].unit)}</p>
                 </div>
@@ -121,22 +122,9 @@ export default function Person() {
           <MissedRank a={a} />
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <FeeRank title="추가처방 치료항목" count={a.rx} who={a.who.rx} fees={a.rxFee} note={stayNote(cfg)} />
-          <FeeRank title="토요외래 치료항목" count={a.sat} who={a.who.sat} fees={a.satFee} />
-          <FeeRank title="점심시간 치료항목" count={a.lunch} who={a.who.lunch} fees={a.lunchFee} />
+          <FeeRanks a={a} cfg={cfg} />
         </div>
-        <Card title="칭찬·불만·환자사건" sub={`${r.voices.length}건`}>
-          {!r.voices.length ? <p className="text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : (
-            <ul className="grid gap-2 md:grid-cols-2">
-              {r.voices.map(v => (
-                <li key={v.key} className={`rounded-md border px-3 py-2 text-[15px] ${v.severe ? "border-[#C0352B] bg-[#FFF5F4]" : v.kind === "칭찬" ? "border-[#BFE3CB] bg-[#F3FBF6]" : v.kind === "불만" ? "border-[#F3C5BF] bg-[#FEF6F5]" : "border-[#EFD9A6] bg-[#FFFBEF]"}`}>
-                  <div className="flex flex-wrap items-center gap-2"><b>{v.kind === "사건" ? "환자사건" : v.kind}</b><span>{v.title}</span><span className="ml-auto text-[13px] text-[#6B8392]">{dateKo(v.date)}</span></div>
-                  {v.body && <p className="mt-1 whitespace-pre-wrap [word-break:keep-all]">{v.body}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <VoiceList members={mine} />
         <ActivityCard key={me.id} members={mine} />
       </>}
     </div>

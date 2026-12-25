@@ -3,19 +3,23 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { ACTIVITY_PERIODS, type Config, type Member, dateKo, num, stayOf, won } from "../../domain";
 import { type PendingActivity, acceptActivities, signed, useActivityGate } from "../../components/ActivityGate";
+import Tip from "../../components/Tip";
+import { HELP, KPI_HELP } from "../../lib/help";
 import SortRank from "../../components/SortRank";
 import { useSession } from "../../lib/session";
 import PeriodPicker from "../../components/PeriodPicker";
 import { useAnalysis } from "./Layout";
+import { voiceEntries } from "../../components/VoicePopup";
 import { activityEntries } from "../../lib/insights";
-import { type Agg, type Kpi, KPIS, delta, fmtU, rankRows, sumOf } from "../../lib/analysis";
+import { type Agg, type Kpi, type RxLists, KPIS, delta, fmtU, rankRows, sumOf } from "../../lib/analysis";
 
 export const PALETTE = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
 
-export function Card({ title, sub, children, className = "" }: { title: string; sub?: string; children: ReactNode; className?: string }) {
+/** help 를 주지 않으면 제목으로 설명을 찾는다(lib/help). */
+export function Card({ title, sub, children, className = "", help = HELP[title] }: { title: string; sub?: string; children: ReactNode; className?: string; help?: string }) {
   return (
     <section className={`rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] ${className}`}>
-      <h2 className="font-semibold">{title}{sub && <span className="ml-2 text-[13px] font-normal text-[#7C93A2]">{sub}</span>}</h2>
+      <h2 className="font-semibold"><Tip text={help}>{title}</Tip>{sub && <span className="ml-2 text-[13px] font-normal text-[#7C93A2]">{sub}</span>}</h2>
       <div className="mt-3">{children}</div>
     </section>
   );
@@ -27,7 +31,7 @@ export function KpiCard({ k, value, compare, compareLabel = "지난 기간", str
   const good = dl && dl.d !== 0 ? (dl.d > 0) !== !!k.lower : null;
   return (
     <div className={`rounded-lg p-3.5 shadow-[0_0_0_1px_#DCE5EA] ${strong ? "bg-[#10263A] text-white" : "bg-white"}`}>
-      <p className={`text-[14px] ${strong ? "text-white/75" : "text-[#5B7180]"}`} title={k.hint}>{k.label}</p>
+      <p className={`text-[14px] ${strong ? "text-white/75" : "text-[#5B7180]"}`} ><Tip text={KPI_HELP[k.key]}>{k.label}</Tip></p>
       <p className="mt-0.5 text-[24px] font-bold tabular-nums tracking-[-0.02em]">{fmtU(value, k.unit)}</p>
       {dl && (
         <p className={`mt-0.5 text-[13px] tabular-nums ${good == null ? (strong ? "text-white/60" : "text-[#8A9BA6]") : good ? (strong ? "text-[#8FE3B0]" : "text-[#1F7A45]") : strong ? "text-[#FFB4AA]" : "text-[#B3261E]"}`}>
@@ -72,13 +76,25 @@ export function RankList({ rows, unit = "건", empty = "적힌 내용이 없어�
   );
 }
 
-/** 치료항목과 금액. 합계는 목록에 다 안 나온 항목까지 더한 것이다. */
-export function FeeRank({ title, count, who, fees, note }: { title: string; count: Map<string, number>; who: Map<string, Set<string>>; fees: Map<string, number>; note?: string }) {
-  const rows = useMemo(() => rankRows(count, who, fees), [count, who, fees]);
+const RX_TITLE = { rx: "추가처방 치료항목", sat: "토요외래 치료항목", lunch: "점심시간 치료항목" } as const;
+const RX_VIEWS = ["전체", "입원", "외래"] as const;
+const rxOf = (x: RxLists, kind: keyof typeof RX_TITLE) => ({ count: x[kind], who: x.who[kind], fees: x[`${kind}Fee`] });
+
+/** 치료항목과 금액. 전체·입원·외래로 나누어 본다. 합계는 목록에 다 안 나온 항목까지 더한 것이다. */
+export function FeeRank({ a, kind, note }: { a: Agg; kind: keyof typeof RX_TITLE; note?: string }) {
+  const [view, setView] = useState<(typeof RX_VIEWS)[number]>("전체"), title = RX_TITLE[kind];
+  const { count, fees, rows, rest } = useMemo(() => {
+    const x = rxOf(view === "전체" ? a : a.byType[view], kind), all = sumOf(a[kind]);
+    return { ...x, rows: rankRows(x.count, x.who, x.fees), rest: all - sumOf(a.byType.입원[kind]) - sumOf(a.byType.외래[kind]) };
+  }, [a, kind, view]);
   return (
     <Card title={title} sub="금액·건수·인원">
+      <div role="radiogroup" aria-label={`${title} 입원·외래`} className="mb-2 grid grid-cols-3 overflow-hidden rounded-md border border-[#C9D6DE] text-[14px]">
+        {RX_VIEWS.map(v => <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} className={`border-l border-[#C9D6DE] py-1 font-medium first:border-l-0 ${view === v ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{v}</button>)}
+      </div>
       {count.size > 0 && <p className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-[#FFF8E8] px-2.5 py-1.5 text-[14px]"><span className="text-[#6B5B2E]">금액 합계</span><b className="text-[17px] tabular-nums text-[#8A5A00]">{won(sumOf(fees))}</b></p>}
-      <SortRank label={title} rows={rows} />
+      <SortRank label={title} rows={rows} empty={view === "전체" ? undefined : `${view}로 적은 내용이 없어요.`} />
+      {rest > 0 && <p className="mt-2 text-[13px] leading-snug text-[#7C93A2] [word-break:keep-all]">입원·외래를 적지 않은 {num(rest)}건은 「전체」에만 들어가요.</p>}
       {note && count.size > 0 && <p className="mt-2 text-[13px] leading-snug text-[#7C93A2] [word-break:keep-all]">{note}</p>}
     </Card>
   );
@@ -135,6 +151,28 @@ export function ActivityCard({ members }: { members: Member[] }) {
           })}
         </div>
       )}
+    </Card>
+  );
+}
+/** 치료항목 세 칸 */
+export const FeeRanks = ({ a, cfg }: { a: Agg; cfg: Config }) => <><FeeRank a={a} kind="rx" note={stayNote(cfg)} /><FeeRank a={a} kind="sat" /><FeeRank a={a} kind="lunch" /></>;
+/** 칭찬·불만·환자사건의 내용. 여러 사람이면 이름을 함께 적는다. */
+export function VoiceList({ members }: { members: Member[] }) {
+  const { data } = useAnalysis(), [all, setAll] = useState(false);
+  const voices = useMemo(() => { const ids = new Set(members.map(m => m.id)); return data ? voiceEntries(data.reports.filter(x => ids.has(x.member_id)), members) : []; }, [data, members]);
+  return (
+    <Card title="칭찬·불만·환자사건" sub={`${voices.length}건`}>
+      {!voices.length ? <p className="text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : (
+        <ul className="grid gap-2 md:grid-cols-2">
+          {(all ? voices : voices.slice(0, 12)).map(v => (
+            <li key={v.key} className={`rounded-md border px-3 py-2 text-[15px] ${v.severe ? "border-[#C0352B] bg-[#FFF5F4]" : v.kind === "칭찬" ? "border-[#BFE3CB] bg-[#F3FBF6]" : v.kind === "불만" ? "border-[#F3C5BF] bg-[#FEF6F5]" : "border-[#EFD9A6] bg-[#FFFBEF]"}`}>
+              <div className="flex flex-wrap items-center gap-2"><b>{v.kind === "사건" ? "환자사건" : v.kind}</b>{members.length > 1 && <span className="font-medium text-[#0B5862]">{v.who}</span>}<span>{v.title}</span><span className="ml-auto text-[13px] text-[#6B8392]">{dateKo(v.date)}</span></div>
+              {v.body && <p className="mt-1 whitespace-pre-wrap [word-break:keep-all]">{v.body}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {voices.length > 12 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-2 w-full rounded-md border border-[#C9D6DE] py-1.5 text-[15px] font-medium text-[#0B5862] hover:border-[#0E6B78]">{all ? "접기 ▲" : `${voices.length - 12}건 더 보기 ▼`}</button>}
     </Card>
   );
 }

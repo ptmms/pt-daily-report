@@ -5,12 +5,14 @@ import type { Ctx } from "../pages/analysis/Layout";
 import { stayNote } from "../pages/analysis/ui";
 import { type Agg, DOW, HOURS, KPI, KPIS, aggregate, delta } from "./analysis";
 import { type Cell, DETAIL_WIDTHS, addSheet, detailSheet, download, newBook } from "./excel";
+import { HEAT_HOURS, PER100, deep, deepInsights, hm, pct, per100 } from "./deep";
 import { type Insight, activityEntries, compareTo, partInsights, personInsights, pointRows, teamInsights, weekdaysOf } from "./insights";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const TONE = { good: "좋음", bad: "살펴보기", info: "참고" };
 const says = (l: Insight[]): Cell[][] => l.map(i => [TONE[i.tone], i.text]);
-const RANKS: [string, (a: Agg) => Map<string, number>, ((a: Agg) => Map<string, number>)?, ((a: Agg) => Map<string, Set<string>>)?][] = [["미실시 사유", a => a.reasons, undefined, a => a.who.reasons], ["추가처방 치료항목", a => a.rx, a => a.rxFee, a => a.who.rx], ["토요외래 치료항목", a => a.sat, a => a.satFee, a => a.who.sat], ["점심시간 치료항목", a => a.lunch, a => a.lunchFee, a => a.who.lunch], ["환자사건", a => a.incidents], ["기타 활동", a => a.activities]];
+const RANKS: [string, (a: Agg) => Map<string, number>, ((a: Agg) => Map<string, number>)?, ((a: Agg) => Map<string, Set<string>>)?][] = [["미실시 사유", a => a.reasons, undefined, a => a.who.reasons], ["추가처방 치료항목", a => a.rx, a => a.rxFee, a => a.who.rx], ["토요외래 치료항목", a => a.sat, a => a.satFee, a => a.who.sat], ["점심시간 치료항목", a => a.lunch, a => a.lunchFee, a => a.who.lunch], ...(["입원", "외래"] as const).flatMap((t): [string, (a: Agg) => Map<string, number>, (a: Agg) => Map<string, number>, (a: Agg) => Map<string, Set<string>>][] => [[`추가처방 치료항목(${t})`, a => a.byType[t].rx, a => a.byType[t].rxFee, a => a.byType[t].who.rx], [`토요외래 치료항목(${t})`, a => a.byType[t].sat, a => a.byType[t].satFee, a => a.byType[t].who.sat], [`점심시간 치료항목(${t})`, a => a.byType[t].lunch, a => a.byType[t].lunchFee, a => a.byType[t].who.lunch]]),
+  ["환자사건", a => a.incidents], ["기타 활동", a => a.activities]];
 const ranks = (who: Cell[], a: Agg): Cell[][] => RANKS.flatMap(([l, get, money, people]) => {
   const list = [...get(a)].sort((x, y) => y[1] - x[1]), sum = list.reduce((n, x) => n + x[1], 0);
   return list.map(([k, v], i) => [...who, l, i + 1, k, v, r1((v / sum) * 100), money ? Math.round(money(a).get(k) ?? 0) : "", people ? people(a).get(k)?.size ?? 0 : ""]);
@@ -94,6 +96,23 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
     ["구분", "이름", "내용", "순위", "항목", "수", "비율(%)", "금액(원)", "인원(명)"],
     ...ranks(["팀", "팀 전체"], team), ...parts.flatMap(g => ranks(["치료실", g.part], g.a)), ...each.flatMap(x => ranks(["개인", x.m.name], x.a)),
   ], [10, 12, 20, 8, 20, 8, 10, 14, 10]);
+
+  if (data) {
+    const d = deep({ cur, prev, list: members, team: members, cfg, data, today }), avg = (n: number, of: number) => (of ? r1(n / of) : "");
+    addSheet(wb, "분석 더보기", [
+      ["더 찾아본 내용"], ...says(deepInsights(d)),
+      [], ["요일·시간 붐빔표", "하루 평균 스케줄 환자(명)"], ["요일", ...HEAT_HOURS.map(h => `${h}시`)], ...[1, 2, 3, 4, 5, 6, 0].map(i => [DOW[i], ...HEAT_HOURS.map(h => avg(d.heat.get(`${i}|${h}`) ?? 0, d.dowDays[i]))] as Cell[]),
+      [], ["미실시율(%)"], ["시간", ...HEAT_HOURS.map(h => `${h}시`)], ["비율", ...HEAT_HOURS.map(h => (d.missHour.get(h) ? r1(pct(d.missHour.get(h)!)) : ""))], ["요일", ...DOW], ["비율", ...d.missDow.map(r => (r.of ? r1(pct(r)) : ""))],
+      [], ["팀원별"], ["이름", "가동률(%)", "하루 빈 칸", "시작 전 평균 시각", "시작 전 제때(%)", "마감 평균 시각", "마감 제때(%)", ...PER100.map(x => `환자 100명당 ${x[0]}`), ...MAIN_TX.map(t => `${t}(명)`)],
+      ...d.people.filter(p => p.a.pd).map(p => [p.m.name, p.slots.open ? r1((p.slots.used / p.slots.open) * 100) : "", avg(p.slots.open - p.slots.used, p.slots.days), ...(["start", "end"] as const).flatMap(k => { const s = p.send[k]; return [s.n ? hm(s.sum / s.n) : "", s.of ? r1(((s.of - s.late) / s.of) * 100) : ""]; }), ...PER100.map(([, get]) => r1(per100(p.a, get))), ...MAIN_TX.map(t => p.tx[t] ?? 0)] as Cell[]),
+      [], ["환자 실인원", d.crowd.total], ["한 명당 치료(일)", avg(d.crowd.visits, d.crowd.total)], ["새 환자", d.crowd.fresh ?? ""], ["여러 치료사가 본 환자", d.crowd.shared], ...d.crowd.spread.map(s => [`${s.label} 치료`, s.n] as Cell[]),
+      [], ["견주기", "날 수", "1인 1일 치료 환자", "미실시율(%)", "환자 100명당 추가처방", "환자 100명당 사건"],
+      ...([["바쁜 날", d.load?.busy], ["한가한 날", d.load?.calm], ["휴가·반차 있는 평일", d.off?.off], ["없는 평일", d.off?.full]] as const).flatMap(([l, x]) => (x ? [[l, x.days, r1(x.perDay), r1(x.miss), r1(x.extra), r1(x.inc)] as Cell[]] : [])),
+      [], ["주별 흐름", "치료 환자", "1인 1일 치료 환자", "미실시율(%)"], ...d.weeks.map(w => [w.from, w.treated, r1(w.perDay), r1(w.miss)] as Cell[]),
+      [], ["수가 구성", "금액(원)"], ...d.fees.map(([l, v]) => [l, Math.round(v)] as Cell[]), [], ["금액의 80%를 차지하는 항목", "금액(원)", "누적(%)"], ...d.core.map(c => [c.label, Math.round(c.money), r1(c.upto)] as Cell[]),
+      [], ["장비 사용", "사용(번)", "환자(명)", "쓴 날", "겹침(번)"], ...d.equip.map(x => [x.e.name, x.count, x.names.size, x.days.size, x.clash] as Cell[]),
+    ], [26, ...Array.from({ length: 20 }, () => 14)]);
+  }
 
   const voices = data ? members.flatMap(m => voiceEntries(data.reports.filter(x => x.member_id === m.id), [m]).map(v => [v.date, m.part, m.name, v.kind === "사건" ? "환자사건" : v.kind, v.title, v.body ?? ""] as Cell[])) : [];
   addSheet(wb, "칭찬·불만·사건", [["날짜", "치료실", "이름", "구분", "제목", "내용"], ...voices.sort((x, y) => String(x[0]).localeCompare(String(y[0])))], [12, 12, 10, 10, 30, 60]);

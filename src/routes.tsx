@@ -18,6 +18,7 @@ const AnalysisLayout = lazy(() => import("./pages/analysis/Layout"));
 const Team = lazy(() => import("./pages/analysis/Team"));
 const Part = lazy(() => import("./pages/analysis/Part"));
 const Person = lazy(() => import("./pages/analysis/Person"));
+const More = lazy(() => import("./pages/analysis/More"));
 const wait = (el: ReactNode) => <Suspense fallback={<p className="p-8 text-[#5B7180]">불러오는 중…</p>}>{el}</Suspense>;
 
 // Every page of the app is listed here, and only here. main.tsx builds the router from this
@@ -42,6 +43,7 @@ export const routes: RouteObject[] = [
           { index: true, element: wait(<Team />) },
           { path: "part", element: wait(<Part />) },
           { path: "person", element: wait(<Person />) },
+          { path: "more", element: wait(<More />) },
         ],
       },
       { path: "/admin/excel", element: wait(<Excel />), handle: { owner: true } },

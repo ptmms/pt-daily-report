@@ -36,7 +36,7 @@ const short = (d: string) => `${Number(d.slice(0, 4))}.${Number(d.slice(5, 7))}.
 /** 휴가 일정. 모두가 전체를 보고 자기 것을 넣고 고치고 지운다. 관리자는 모두의 것을 다룬다. */
 export default function LeavePage() {
   const { me, admin, leader, today, config } = useSession();
-  const blank = { from: null as From | null, kind: "leave" as Kind, memberId: me?.id ?? 0, ranges: [] as DateRange[], text: "", shared: false, bday: { cal: "solar", month: Number(today.slice(5, 7)), day: Number(today.slice(8)), yearly: true, year: Number(today.slice(0, 4)) } as BirthDate };
+  const blank = { from: null as From | null, kind: "leave" as Kind, memberId: me?.id ?? 0, ranges: [] as DateRange[], text: "", shared: false, bday: { cal: "solar", month: Number(today.slice(5, 7)), day: Number(today.slice(8)), yearly: true, year: Number(today.slice(0, 4)), hidden: false } as BirthDate };
   const [form, setForm] = useDraft("leave", blank);
   const [duty, setDuty] = useState<DutyData | null>(null);
   const [making, setMaking] = useState(false);
@@ -100,7 +100,7 @@ export default function LeavePage() {
   const picked = (l: Row, day?: string) => form.from?.type === l.type && form.from.id === l.id && (!day || form.from.day === day);
   /** day 를 주면 여러 날 휴가에서 그날만 고른다. */
   const edit = (l: Row, day?: string) => {
-    setForm({ from: { type: l.type, id: l.id, day }, kind: l.kind, memberId: noteOf(l) ? form.memberId : l.member_id, ranges: [day ? { start: day, end: day } : { start: l.start_date, end: l.end_date }], text: l.text, shared: !!l.shared, bday: l.bday ? { cal: l.bday.cal, month: l.bday.month, day: l.bday.day, yearly: !!l.bday.yearly, year: l.bday.year } : blank.bday });
+    setForm({ from: { type: l.type, id: l.id, day }, kind: l.kind, memberId: noteOf(l) ? form.memberId : l.member_id, ranges: [day ? { start: day, end: day } : { start: l.start_date, end: l.end_date }], text: l.text, shared: !!l.shared, bday: l.bday ? { cal: l.bday.cal, month: l.bday.month, day: l.bday.day, yearly: !!l.bday.yearly, year: l.bday.year, hidden: !!l.bday.hidden } : blank.bday });
     setMsg(day ? { ok: `${short(day)} 하루만 골랐어요. 고치거나 지우면 이날만 바뀌어요.` } : {});
   };
   // 이름을 누르면 전체, 한 번 더 누르면 누른 날만, 또 누르면 다시 전체를 고른다.
@@ -113,7 +113,7 @@ export default function LeavePage() {
   const one = form.ranges.length < 2 ? form.ranges[0] ?? { start: "", end: "" } : null;
   const setOne = (r: DateRange) => setForm({ ...form, ranges: r.start || r.end ? [r] : [] });
   // 생일: 양력이나 음력의 월일을 적고, 달력에서 날짜를 누르면 그 날의 양력·음력 월일이 들어간다.
-  const bday = form.bday ?? blank.bday, bdate = birthdayIn(bday, bday.year);
+  const bday = { ...blank.bday, ...form.bday }, mineBirth = !form.from || (births.find(b => b.id === form.from!.id)?.member_id ?? me?.id) === me?.id, bdate = birthdayIn(bday, bday.year);
   const setBirth = (p: Partial<BirthDate>, more: Partial<typeof blank> = {}) => {
     const b = { ...bday, ...p };
     b.day = Math.min(b.day, monthDays(b.cal, b.month));
@@ -221,6 +221,12 @@ export default function LeavePage() {
               {bday.cal === "lunar" && bdate && <span aria-live="polite" className="text-[14px] font-normal text-[#8C1850]">{bday.year}년은 양력 {short(bdate)}</span>}
             </div>
           </div>
+          <div className="grid gap-1 text-sm font-medium">보이는 범위
+            <div role="radiogroup" aria-label="생일을 볼 사람" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+              {[true, false].map(v => <button key={String(v)} type="button" role="radio" aria-checked={bday.hidden === v} disabled={!mineBirth} title={!mineBirth ? "보이는 범위는 넣은 사람만 바꿀 수 있어요" : v ? "나에게만 보여요. 팀장에게도 보이지 않아요" : "팀원 모두에게 보여요"} onClick={() => setBirth({ hidden: v })}
+                className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-semibold first:border-l-0 disabled:opacity-50 ${bday.hidden === v ? KIND_ON.birthday : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{v ? "나만보기" : "전체보기"}</button>)}
+            </div>
+          </div>
         </> : <label className="grid gap-1 text-sm font-medium">이름
           {admin || isDuty ? (
             <select value={form.memberId} onChange={e => setForm({ ...form, memberId: Number(e.target.value) })} className={`${inputCls} w-40`}>
@@ -261,9 +267,9 @@ export default function LeavePage() {
               const cls = `inline-flex max-w-full items-center gap-1 rounded border ${l.type === "duty" ? "min-w-[67px] justify-center px-[3px] text-[13px]" : "px-1.5 py-0.5 text-[14px]"} leading-tight ${event ? `w-full ${NOTE[event].cls}` : own ? (l.type === "duty" ? "border-[#F08C2E] font-semibold shadow-[inset_0_0_0_1px_#F08C2E]" : "!border-2 border-[#F08C2E] !px-[5px] !py-px font-bold") : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
               // 이름마다 통계와 같은 색. 옅은 바탕에서도 읽히게 글자만 조금 짙게 한다.
               const color = colorOf(l), style = event ? undefined : { color: `color-mix(in srgb, ${color} 82%, black)`, background: `color-mix(in srgb, ${color} 13%, white)`, ...(own ? {} : { borderColor: `color-mix(in srgb, ${color} 45%, white)` }) };
-              const inside = event ? <><b className="shrink-0 text-[12px]">{KIND_LABEL[l.kind]}</b>{event === "memo" && !l.shared && <span className="shrink-0 rounded bg-[#8A6A00] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}<span className="truncate">{l.text}</span>{l.bday?.cal === "lunar" && <span className="shrink-0 text-[11px] font-normal">(음)</span>}</>
+              const inside = event ? <><b className="shrink-0 text-[12px]">{KIND_LABEL[l.kind]}</b>{event === "memo" && !l.shared && <span className="shrink-0 rounded bg-[#8A6A00] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}{!!l.bday?.hidden && <span className="shrink-0 rounded bg-[#B4236B] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}<span className="truncate">{l.text}</span>{l.bday?.cal === "lunar" && <span className="shrink-0 text-[11px] font-normal">(음)</span>}</>
                 : <>{l.type !== "duty" && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} />}{l.type === "duty" ? <span className="whitespace-nowrap tracking-[-0.03em]"><span className="mr-[2px] text-[10px] font-medium opacity-80">근무</span>{l.name}</span> : <span className="min-w-[3em] text-center">{l.name}</span>}{l.type === "half" && <span className="rounded px-1 text-[11px] font-semibold leading-4 text-white" style={{ background: HALF_COLOR[l.kind as Half] }}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
-              const long = l.type === "leave" && l.start_date !== l.end_date, what = l.bday ? `생일 ${l.text} (${birthText(l.bday)}${l.bday.yearly ? ", 매년" : ""})` : event ? `${KIND_LABEL[l.kind]} ${l.text} (${event === "memo" && !l.shared ? "나만 보기" : l.name})` : `${l.name} ${KIND_LABEL[l.kind]}`;
+              const long = l.type === "leave" && l.start_date !== l.end_date, what = l.bday ? `생일 ${l.text} (${birthText(l.bday)}${l.bday.yearly ? ", 매년" : ""}${l.bday.hidden ? ", 나만보기" : ""})` : event ? `${KIND_LABEL[l.kind]} ${l.text} (${event === "memo" && !l.shared ? "나만 보기" : l.name})` : `${l.name} ${KIND_LABEL[l.kind]}`;
               return can
                 ? <button key={l.key} type="button" data-entry={l.bday ? undefined : l.key} title={`${what}\n누르면 고치기${l.bday ? "" : `${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`}`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} style={style} className={`${cls} hover:brightness-95`}>{inside}</button>
                 : <span key={l.key} title={what} style={style} className={cls}>{inside}</span>;
@@ -279,7 +285,7 @@ export default function LeavePage() {
       <div>
         <p className="mt-1 text-[15px] text-[#5B7180]">휴가인 날은 시작 전·마감 보고를 안 내도 평가 점수에 반영하지 않아요. {admin ? "모든 팀원의 휴가를 넣고 고칠 수 있어요." : "내 휴가를 넣고, 고치고, 지울 수 있어요."}</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">오전반차인 날은 시작 전 보고를, 오후반차인 날은 마감 보고를 못 내도 평가 점수에 반영하지 않아요. 반차는 그날 시작 전 보고의 「오전반휴·오후반휴」에 자동으로 켜지고, 휴가는 둘 다 켜져요. 휴가가 있는 날의 반휴는 휴가 메뉴에서만 바꿔요. 소진율에서 반차는 0.5일이고 주말과 공휴일은 세지 않아요.</p>
-        <p className="mt-1 text-[15px] text-[#5B7180]">여러 날 휴가는 이름을 한 번 누르면 전체, 한 번 더 누르면 누른 날만 골라져요. 행사와 생일은 누구나 넣을 수 있고, 넣은 사람과 관리자가 고칠 수 있어요. 음력 생일은 해마다 양력 날짜를 찾아 보여 줘요. 메모도 누구나 쓰고, 「나만 보기」 메모는 쓴 사람에게만 보여요. 「전체보기」 메모는 쓴 사람과 설정에서 권한을 받은 사람이 고칠 수 있어요.</p>
+        <p className="mt-1 text-[15px] text-[#5B7180]">여러 날 휴가는 이름을 한 번 누르면 전체, 한 번 더 누르면 누른 날만 골라져요. 행사와 생일은 누구나 넣을 수 있고, 넣은 사람과 관리자가 고칠 수 있어요. 음력 생일은 해마다 양력 날짜를 찾아 보여 주고, 「나만보기」 생일은 넣은 사람에게만 보여요. 메모도 누구나 쓰고, 「나만 보기」 메모는 쓴 사람에게만 보여요. 「전체보기」 메모는 쓴 사람과 설정에서 권한을 받은 사람이 고칠 수 있어요.</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">토요근무표는 팀장이 작성해요. {duty?.canEdit ? "토요근무 이름을 누르면 고치거나 지우고, 끌면 다른 토요일로 옮겨요. 「토요근무」를 고르고 이름과 토요일을 골라 더 넣을 수 있어요." : "바꿔야 하면 팀장이나 권한을 받은 팀원에게 말해 주세요."}</p>
         <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 위 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
       </div>
@@ -298,7 +304,7 @@ export default function LeavePage() {
                   <span className="h-2 w-2 rounded-full" style={{ background: colorOf(l) }} />
                   <b className="min-w-20" style={{ color: `color-mix(in srgb, ${colorOf(l)} 82%, black)` }}>{note ? `${KIND_LABEL[l.kind]} · ${l.text}` : l.name}</b>
                   <span className="tabular-nums">{short(l.start_date)}{l.end_date !== l.start_date && ` ~ ${short(l.end_date)}`}</span>
-                  <span className="text-sm text-[#5B7180]">{l.bday ? `${birthText(l.bday)}${l.bday.yearly ? " · 매년" : ""}` : l.type === "half" ? `${KIND_LABEL[l.kind]} · 0.5일` : `${datesBetween(l.start_date, l.end_date).length}일`}{note && ` · ${l.type === "memo" && !l.shared ? "나만 보기" : l.name}`}</span>
+                  <span className="text-sm text-[#5B7180]">{l.bday ? `${birthText(l.bday)}${l.bday.yearly ? " · 매년" : ""}` : l.type === "half" ? `${KIND_LABEL[l.kind]} · 0.5일` : `${datesBetween(l.start_date, l.end_date).length}일`}{note && ` · ${(l.type === "memo" && !l.shared) || l.bday?.hidden ? "나만 보기" : l.name}`}</span>
                   {now && <span className="rounded-full bg-[#C2476F] px-2 text-[13px] font-semibold text-white">{note ? "오늘" : l.type === "half" ? "오늘 반차" : "휴가 중"}</span>}
                   {mine && <span className="ml-auto flex gap-1.5">
                     <button type="button" disabled={busy} className={btn} onClick={() => { edit(l); setMonth(l.start_date.slice(0, 7)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>고치기</button>

@@ -43,8 +43,8 @@ export function solarToLunar(date: string): { year: number; month: number; day: 
 }
 
 // --- 생일 ---
-export type BirthDate = { cal: "solar" | "lunar"; month: number; day: number; yearly: boolean; /** 매년적용을 끈 생일은 이 해에만 보인다(음력이면 음력 해) */ year: number };
-export type Birthday = Omit<BirthDate, "yearly"> & { id: number; member_id: number; name: string; /** 넣은 사람 */ by: string; yearly: number };
+export type BirthDate = { cal: "solar" | "lunar"; month: number; day: number; yearly: boolean; /** 매년적용을 끈 생일은 이 해에만 보인다(음력이면 음력 해) */ year: number; /** 나만보기 */ hidden: boolean };
+export type Birthday = Omit<BirthDate, "yearly" | "hidden"> & { id: number; member_id: number; name: string; /** 넣은 사람 */ by: string; yearly: number; hidden: number };
 export const monthDays = (cal: BirthDate["cal"], month: number) => (cal === "lunar" ? 30 : [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0);
 /** year 년의 생일이 양력으로 며칠인가. 2월 29일은 윤년이 아니면 28일로 본다. */
 export function birthdayIn(b: Pick<BirthDate, "cal" | "month" | "day">, year: number): string {

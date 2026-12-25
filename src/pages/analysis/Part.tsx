@@ -4,7 +4,9 @@ import Chart from "../../components/Chart";
 import { PARTS, PART_COLOR } from "../../domain";
 import { KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { partInsights } from "../../lib/insights";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank, RankList } from "./ui";
+import { ActivityCard, Card, FeeRanks, YearCompare, Insights, KpiCard, MissedRank, RankList } from "./ui";
+import Tip from "../../components/Tip";
+import { HELP, KPI_HELP } from "../../lib/help";
 import { useAnalysis } from "./Layout";
 
 const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
@@ -63,7 +65,7 @@ export default function Part() {
                 <th className="px-3 py-2 text-left font-medium">치료실</th>
                 <th className="px-3 py-2 text-right font-medium">인원</th>
                 <th className="px-3 py-2 text-right font-medium">보고한 날</th>
-                {KPIS.map(k => <th key={k.key} className="px-3 py-2 text-right font-medium" title={k.hint}>{k.label}</th>)}
+                {KPIS.map(k => <th key={k.key} className="px-3 py-2 text-right font-medium" ><Tip text={KPI_HELP[k.key]}>{k.label}</Tip></th>)}
               </tr>
             </thead>
             <tbody>
@@ -90,7 +92,7 @@ export default function Part() {
       {chosen && (
         <section className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-[#EAF2F5] p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="mr-2 text-[18px] font-bold">치료실 자세히</h2>
+            <h2 className="mr-2 text-[18px] font-bold"><Tip text={HELP["치료실 자세히"]}>치료실 자세히</Tip></h2>
             {r.parts.map(g => (
               <button key={g.part} onClick={() => setSel(g.part)} aria-pressed={g.part === chosen.part}
                 className={`rounded-full border px-3.5 py-1 text-[15px] font-medium ${g.part === chosen.part ? "border-transparent text-white" : "border-[#C9D6DE] bg-white text-[#3B5566]"}`}
@@ -102,13 +104,13 @@ export default function Part() {
           </div>
           {yearly && prev && <YearCompare a={chosen.a} p={chosen.p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <Card title={`${chosen.part} 짚어 볼 점`}><Insights items={ins} /></Card>
+            <Card title={`${chosen.part} 짚어 볼 점`} help={HELP["짚어 볼 점"]}><Insights items={ins} /></Card>
             <Card title="팀원별" sub="한 사람당 하루 환자 많은 순">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-[15px]">
                   <thead className="bg-[#F5F8FA] text-sm text-[#5B7180]"><tr>
                     <th className="px-3 py-2 text-left font-medium">이름</th>
-                    {["perDay", "treated", "missRate", "fee", "score", "endRate"].map(k => <th key={k} className="px-3 py-2 text-right font-medium">{KPI[k].label}</th>)}
+                    {["perDay", "treated", "missRate", "fee", "score", "endRate"].map(k => <th key={k} className="px-3 py-2 text-right font-medium"><Tip text={KPI_HELP[k]}>{KPI[k].label}</Tip></th>)}
                   </tr></thead>
                   <tbody>
                     {[...chosen.people].sort((x, y) => KPI.perDay.get(y.a) - KPI.perDay.get(x.a)).map(({ m, a }) => (
@@ -124,9 +126,7 @@ export default function Part() {
           </div>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 lg:grid-cols-3">
             <MissedRank a={chosen.a} />
-            <FeeRank title="추가처방 치료항목" count={chosen.a.rx} who={chosen.a.who.rx} fees={chosen.a.rxFee} note={stayNote(cfg)} />
-            <FeeRank title="토요외래 치료항목" count={chosen.a.sat} who={chosen.a.who.sat} fees={chosen.a.satFee} />
-            <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} who={chosen.a.who.lunch} fees={chosen.a.lunchFee} />
+            <FeeRanks a={chosen.a} cfg={cfg} />
             <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
           </div>
           <ActivityCard key={chosen.part} members={chosen.list} />

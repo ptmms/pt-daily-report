@@ -8,6 +8,8 @@ import { type Config, addDays, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type M
 import { dayIndex, useRange } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
+import Tip from "../../components/Tip";
+import { itemHelp } from "../../lib/help";
 import { useSession } from "../../lib/session";
 
 type Unit = "all" | "part" | "person";
@@ -86,6 +88,7 @@ export default function Stats() {
   const allItems = item === ALL_ITEMS;
   const chosen = allItems ? { key: ALL_ITEMS, label: "전체 항목", unit: "" } : EXTRA_STATS.find(i => i.key === item) ?? view?.items.find(i => i.key === item) ?? view?.items[0];
   const rate = !!chosen && isRate(chosen.key);
+  const about = chosen ? itemHelp(chosen.key, chosen.label) : "";
   const dims = chosen ? DIMS[chosen.key] ?? [] : [];
   const dim = dims.find(d => d.key === dimSel) ?? dims[0];
 
@@ -169,18 +172,18 @@ export default function Stats() {
 
   return (
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
-      <h1 className="text-[26px] font-bold tracking-[-0.02em]">통계 및 분석</h1>
+      <h1 className="text-[26px] font-bold tracking-[-0.02em]"><Tip text="보고 항목을 골라 전체, 파트별, 개인별로 합계와 평균을 비교해요. 제목이나 항목 이름에 마우스를 대면 설명이 나와요.">통계 및 분석</Tip></h1>
       <div className="mt-1 flex flex-wrap items-center gap-3">
         {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 
       <div className="mt-5 grid gap-4 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] lg:grid-cols-[auto_auto_1fr]">
         <div className="grid gap-2">
-          <span className="text-sm font-medium text-[#5B7180]">기간</span>
+          <span className="text-sm font-medium text-[#5B7180]"><Tip text="당일부터 년간까지 버튼으로 고르거나 「기간별」에서 날짜를 직접 정해요.">기간</Tip></span>
           <PeriodPicker p={span} />
         </div>
         <div className="grid content-start gap-2">
-          <span className="text-sm font-medium text-[#5B7180]">단위</span>
+          <span className="text-sm font-medium text-[#5B7180]"><Tip text="전체는 치료실끼리, 파트별은 고른 치료실의 팀원끼리, 개인별은 팀원끼리 비교해요.">단위</Tip></span>
           <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
             {([["all", "전체"], ["part", "파트별"], ["person", "개인별"]] as const).map(([k, l]) => <button key={k} onClick={() => setUnit(k)} className={seg(unit === k)}>{l}</button>)}
           </div>
@@ -195,7 +198,7 @@ export default function Stats() {
           )}
         </div>
         <div className="grid content-start gap-2">
-          <span className="text-sm font-medium text-[#5B7180]">그래프 항목</span>
+          <span className="text-sm font-medium text-[#5B7180]"><Tip text="그래프에 그릴 항목이에요. 아래 표의 줄을 눌러도 바뀌어요. 합계는 기간 전체, 평균은 보고가 있는 날 한 사람의 하루 값이에요.">그래프 항목</Tip></span>
           <div className="flex flex-wrap gap-2">
             <select aria-label="그래프 항목" value={item} onChange={e => setItem(e.target.value)} className={`${inputCls} max-w-xs`}>
               <option value={ALL_ITEMS}>전체 항목</option>
@@ -222,18 +225,18 @@ export default function Stats() {
         <>
           <div className="mt-5 grid gap-4 lg:grid-cols-3">
             <figure className={`rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] ${allItems ? "lg:col-span-3" : ""}`}>
-              <figcaption className="mb-3 font-semibold">{chosen.label} {mode === "sum" ? "합계" : "평균"}</figcaption>
+              <figcaption className="mb-3 font-semibold"><Tip text={`${about}\n${mode === "sum" ? "기간 동안 더한 값이에요." : "보고가 있는 날 한 사람의 하루 평균이에요."}`}>{chosen.label} {mode === "sum" ? "합계" : "평균"}</Tip></figcaption>
               <Chart config={charts.bar} label={`${chosen.label} 막대 그래프`} height={allItems ? 360 : 280} />
             </figure>
             <figure className={`rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] ${allItems ? "lg:col-span-3" : "lg:col-span-2"}`}>
-              <figcaption className="mb-3 font-semibold">{chosen.label} 날짜별 추이</figcaption>
+              <figcaption className="mb-3 font-semibold"><Tip text={`${about}\n날마다 더한 값을 선으로 이었어요. 아래 이름을 누르면 숨기거나 보여요.`}>{chosen.label} 날짜별 추이</Tip></figcaption>
               <Chart config={charts.line} label={`${chosen.label} 꺾은선 그래프`} height={allItems ? 340 : 280} />
             </figure>
           </div>
           {dim && parts && (
             <section aria-label="내용별 통계" className="mt-4 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
               <div className="mb-3 flex flex-wrap items-center gap-3">
-                <h2 className="font-semibold">{chosen.label} 내용별</h2>
+                <h2 className="font-semibold"><Tip text={`${about}\n보고에서 고른 내용(${dim.label})마다 몇 건인지 나누었어요.`}>{chosen.label} 내용별</Tip></h2>
                 {dims.length > 1 && (
                   <div role="radiogroup" aria-label="나눔 기준" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
                     {dims.map(d => <button key={d.key} role="radio" aria-checked={d.key === dim.key} onClick={() => setDimSel(d.key)} className={seg(d.key === dim.key)}>{d.label}</button>)}
@@ -248,10 +251,10 @@ export default function Stats() {
                     <table className="w-full text-[15px]">
                       <thead className="bg-[#F5F8FA] text-sm text-[#5B7180]">
                         <tr>
-                          <th className="px-3 py-2 text-left font-medium">{dim.label}</th>
+                          <th className="px-3 py-2 text-left font-medium"><Tip text="보고에서 고른 내용이에요. 직접 적은 「기타」는 적은 글마다 따로 세요.">{dim.label}</Tip></th>
                           {view.groups.length > 1 && view.groups.map(g => <th key={g.label} className="px-2 py-2 text-right font-medium" style={{ color: g.color }}>{g.label}</th>)}
-                          <th className="px-3 py-2 text-right font-semibold text-[#10263A]">합계</th>
-                          <th className="px-3 py-2 text-right font-medium">비율</th>
+                          <th className="px-3 py-2 text-right font-semibold text-[#10263A]"><Tip text="비교하는 치료실이나 팀원을 모두 더한 수예요.">합계</Tip></th>
+                          <th className="px-3 py-2 text-right font-medium"><Tip text="전체 합계에서 이 내용이 차지하는 비율이에요.">비율</Tip></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -278,7 +281,7 @@ export default function Stats() {
           )}
           <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_2fr]">
             <figure className="rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
-              <figcaption className="mb-3 font-semibold">{chosen.label} 비중</figcaption>
+              <figcaption className="mb-3 font-semibold"><Tip text={`${about}\n${allItems ? "항목마다" : "비교하는 치료실이나 팀원마다"} 차지하는 비중이에요.`}>{chosen.label} 비중</Tip></figcaption>
               {rate ? <p className="grid h-[280px] place-items-center px-6 text-center text-[15px] text-[#7C93A2] [word-break:keep-all]">비율 항목은 서로 더할 수 없어서 비중 그래프를 그리지 않아요.</p>
                 : <Chart config={charts.doughnut} label={`${chosen.label} 도넛 그래프`} />}
             </figure>
@@ -286,7 +289,7 @@ export default function Stats() {
               <table className="w-full min-w-[560px] text-[15px]">
                 <thead className="bg-[#F5F8FA] text-sm text-[#5B7180]">
                   <tr>
-                    <th className="px-4 py-2.5 text-left font-medium">항목</th>
+                    <th className="px-4 py-2.5 text-left font-medium"><Tip text="줄을 누르면 위의 그래프가 그 항목으로 바뀌어요. 항목 이름에 마우스를 대면 설명이 나와요.">항목</Tip></th>
                     {view.groups.map(g => <th key={g.label} className="px-3 py-2.5 text-right font-medium" style={{ color: g.color }}>{g.label}</th>)}
                     {view.groups.length > 1 && <th className="px-4 py-2.5 text-right font-semibold text-[#10263A]">{view.total.label}</th>}
                   </tr>
@@ -296,7 +299,7 @@ export default function Stats() {
                     <Fragment key={i.key}>
                     {n === view.items.length && <tr className="border-t-2 border-[#C9D6DE] bg-[#F5F8FA]"><th colSpan={view.groups.length + 2} className="px-4 py-1.5 text-left text-sm font-semibold text-[#5B7180]">더보기 · 보고 내용으로 계산한 통계</th></tr>}
                     <tr onClick={() => setItem(i.key)} className={`cursor-pointer border-t border-[#E6ECF0] ${i.key === chosen.key ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
-                      <th scope="row" className="px-4 py-2 text-left font-medium">{i.label}{"note" in i && typeof i.note === "string" && i.note ? <span className="ml-1.5 text-[13px] font-normal text-[#7C93A2]">{i.note}</span> : null}</th>
+                      <th scope="row" className="px-4 py-2 text-left font-medium"><Tip text={itemHelp(i.key, i.label)}>{i.label}</Tip>{"note" in i && typeof i.note === "string" && i.note ? <span className="ml-1.5 text-[13px] font-normal text-[#7C93A2]">{i.note}</span> : null}</th>
                       {[...view.groups, ...(view.groups.length > 1 ? [view.total] : [])].map(g => {
                         const c = view.cell(g, i.key);
                         return <td key={g.label} className="px-3 py-2 text-right tabular-nums">{fmt(mode === "sum" ? c.sum : c.avg, i.key)}</td>;

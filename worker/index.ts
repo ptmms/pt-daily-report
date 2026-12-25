@@ -282,7 +282,7 @@ app.get("/leaves", async c => {
     // 「나만 보기」 메모는 쓴 사람에게만 보낸다. 팀장에게도 보내지 않는다.
     c.env.DB.prepare(`SELECT e.id, e.member_id, e.start_date, e.end_date, e.text, e.shared, COALESCE(m.name, '') name FROM leave_memos e LEFT JOIN members m ON m.id = e.member_id
       WHERE e.start_date <= ? AND e.end_date >= ? AND (e.shared = 1 OR e.member_id = ?) ORDER BY e.start_date, e.id`).bind(to, from, me),
-    c.env.DB.prepare("SELECT b.id, b.member_id, b.name, b.cal, b.month, b.day, b.yearly, b.year, COALESCE(m.name, '') by FROM team_birthdays b LEFT JOIN members m ON m.id = b.member_id ORDER BY b.id"),
+    c.env.DB.prepare("SELECT b.id, b.member_id, b.name, b.cal, b.month, b.day, b.yearly, b.year, COALESCE(m.name, '') by, p.birthday_id IS NOT NULL hidden FROM team_birthdays b LEFT JOIN members m ON m.id = b.member_id LEFT JOIN private_birthdays p ON p.birthday_id = b.id WHERE p.birthday_id IS NULL OR b.member_id = ? ORDER BY b.id").bind(me),
   ]);
   // 휴가 메뉴를 못 보는 사람에게는 일일 보고에 쓰는 자기 것만 준다.
   if (!c.get("views").includes("leave")) {
@@ -307,8 +307,9 @@ app.on(["POST", "DELETE"], "/leaves/*", async (c, next) => (c.get("views").inclu
 
 // 생일. 행사처럼 누구나 넣고, 넣은 사람과 관리자가 고치고 지운다. 달력에 놓는 날(음력 환산)은 화면이 셈한다.
 async function oldBirthday(c: Context<Env>, id: number): Promise<Response | null> {
-  const r = await c.env.DB.prepare("SELECT member_id FROM team_birthdays WHERE id = ?").bind(id).first<{ member_id: number }>();
-  if (!r) return bad(c, "이미 지워진 생일이에요. 새로고침해 주세요", 404);
+  const r = await c.env.DB.prepare("SELECT b.member_id, p.birthday_id hidden FROM team_birthdays b LEFT JOIN private_birthdays p ON p.birthday_id = b.id WHERE b.id = ?").bind(id).first<{ member_id: number; hidden: number | null }>();
+  // 남의 「나만보기」 생일은 있다는 것도 알리지 않는다.
+  if (!r || (r.hidden !== null && r.member_id !== c.get("me").id)) return bad(c, "이미 지워진 생일이에요. 새로고침해 주세요", 404);
   return c.get("admin") || r.member_id === c.get("me").id ? null : bad(c, "내가 넣은 생일만 고치고 지울 수 있어요", 403);
 }
 app.post("/leaves/birthdays", async c => {
@@ -319,14 +320,18 @@ app.post("/leaves/birthdays", async c => {
   if (id) {
     const no = await oldBirthday(c, id);
     if (no) return no;
-    await c.env.DB.prepare("UPDATE team_birthdays SET name = ?, cal = ?, month = ?, day = ?, yearly = ?, year = ?, edited_by = ?, updated_at = ? WHERE id = ?").bind(...v, id).run();
-  } else await c.env.DB.prepare("INSERT INTO team_birthdays (name, cal, month, day, yearly, year, edited_by, updated_at, member_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...v, me.id).run();
+    // 보이는 범위는 넣은 사람만 바꾼다.
+    const own = "SELECT id FROM team_birthdays WHERE id = ? AND member_id = ?";
+    await c.env.DB.batch([c.env.DB.prepare("UPDATE team_birthdays SET name = ?, cal = ?, month = ?, day = ?, yearly = ?, year = ?, edited_by = ?, updated_at = ? WHERE id = ?").bind(...v, id),
+      c.env.DB.prepare(b.hidden ? `INSERT OR IGNORE INTO private_birthdays (birthday_id) ${own}` : `DELETE FROM private_birthdays WHERE birthday_id IN (${own})`).bind(id, me.id)]);
+  } else await c.env.DB.batch([c.env.DB.prepare("INSERT INTO team_birthdays (name, cal, month, day, yearly, year, edited_by, updated_at, member_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...v, me.id),
+    ...(b.hidden ? [c.env.DB.prepare("INSERT INTO private_birthdays (birthday_id) VALUES (last_insert_rowid())")] : [])]);
   return c.json({ ok: true }, 201);
 });
 app.delete("/leaves/birthdays/:id", async c => {
   const id = Number(c.req.param("id")), no = await oldBirthday(c, id);
   if (no) return no;
-  await c.env.DB.prepare("DELETE FROM team_birthdays WHERE id = ?").bind(id).run();
+  await c.env.DB.batch([c.env.DB.prepare("DELETE FROM team_birthdays WHERE id = ?").bind(id), c.env.DB.prepare("DELETE FROM private_birthdays WHERE birthday_id = ?").bind(id)]);
   return c.json({ ok: true });
 });
 

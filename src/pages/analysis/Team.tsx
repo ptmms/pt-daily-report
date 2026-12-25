@@ -4,7 +4,9 @@ import Chart from "../../components/Chart";
 import { MAIN_TX, PARTS, PART_COLOR } from "../../domain";
 import { DOW, HOURS, KPI, KPIS, aggregate, fmtU, top } from "../../lib/analysis";
 import { teamInsights } from "../../lib/insights";
-import { ActivityCard, Card, FeeRank, YearCompare, stayNote, Insights, KpiCard, MissedRank, RankList } from "./ui";
+import { ActivityCard, Card, FeeRanks, YearCompare, Insights, KpiCard, MissedRank, RankList } from "./ui";
+import Tip from "../../components/Tip";
+import { KPI_HELP } from "../../lib/help";
 import { useAnalysis } from "./Layout";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
@@ -91,9 +93,7 @@ export default function Team() {
       </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <MissedRank a={a} />
-        <FeeRank title="추가처방 치료항목" count={a.rx} who={a.who.rx} fees={a.rxFee} note={stayNote(cfg)} />
-        <FeeRank title="토요외래 치료항목" count={a.sat} who={a.who.sat} fees={a.satFee} />
-        <FeeRank title="점심시간 치료항목" count={a.lunch} who={a.who.lunch} fees={a.lunchFee} />
+        <FeeRanks a={a} cfg={cfg} />
       </div>
       <ActivityCard members={members} />
       <Card title="전체 지표" sub={`${was}과 비교`}>
@@ -103,10 +103,10 @@ export default function Team() {
             <tbody>
               {KPIS.map(k => (
                 <tr key={k.key} className="border-t border-[#E6ECF0]">
-                  <th scope="row" className="px-3 py-1.5 text-left font-medium">{k.label}</th>
+                  <th scope="row" className="px-3 py-1.5 text-left font-medium"><Tip text={KPI_HELP[k.key]}>{k.label}</Tip></th>
                   <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{fmtU(k.get(a), k.unit)}</td>
                   <td className="px-3 py-1.5 text-right tabular-nums text-[#5B7180]">{p?.pd ? fmtU(k.get(p), k.unit) : "-"}</td>
-                  <td className="px-3 py-1.5 text-[14px] text-[#7C93A2]">{k.hint ?? (k.perDay ? "보고가 있는 날 한 사람당" : "")}</td>
+                  <td className="px-3 py-1.5 text-[14px] text-[#7C93A2]">{KPI_HELP[k.key]}</td>
                 </tr>
               ))}
             </tbody>

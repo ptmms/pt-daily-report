@@ -277,3 +277,8 @@ CREATE TABLE IF NOT EXISTS team_birthdays (
   edited_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+
+-- 「나만보기」로 넣은 생일. 여기에 있는 생일은 넣은 사람에게만 보인다(팀장에게도 보내지 않는다).
+CREATE TABLE IF NOT EXISTS private_birthdays (
+  birthday_id INTEGER PRIMARY KEY
+);

@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type Member, ITEM_KEYS, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, won } from "../domain";
+import { type Config, type DayInput, type EndReport, type Member, ITEM_KEYS, PATIENT_TYPES, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, won } from "../domain";
 import { breakdown, itemName, pick } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -9,20 +9,29 @@ export const datesOf = (from: string, to: string) => { const out: string[] = [];
 const hasData = (d: DayInput) => !!(d.start || d.end || d.attendance != null);
 const bump = (m: Map<string, number>, src: Map<string, number>) => { for (const [k, v] of src) m.set(k, (m.get(k) ?? 0) + v); };
 
-export type Agg = {
+/** 치료항목 세 목록(추가처방·토요외래·점심시간)의 건수, 인원, 금액 */
+export type RxLists = {
+  rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>;
+  /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 입원환자 평균 치료일수, 외래는 1일 금액 × 일수다. */
+  rxFee: Map<string, number>; satFee: Map<string, number>; lunchFee: Map<string, number>;
+  /** 목록의 항목마다 겹치지 않게 센 환자(이름) */
+  who: Record<"reasons" | "rx" | "sat" | "lunch", Map<string, Set<string>>>;
+};
+export type RxType = "외래" | "입원";
+const rxLists = (): RxLists => ({ rx: new Map(), sat: new Map(), lunch: new Map(), rxFee: new Map(), satFee: new Map(), lunchFee: new Map(), who: { reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map() } });
+/** 외래·입원으로 나눌 때의 구분. 토요외래는 구분을 적지 않으므로 모두 외래로 본다. */
+const only = (e: EndReport, t: RxType): EndReport => ({ ...e, missed: [], extra: e.extra.filter(r => r.type === t), saturday: e.saturday.filter(r => (r.type || "외래") === t), lunch: e.lunch.filter(r => r.type === t) });
+
+export type Agg = RxLists & {
   b: Base; m: Base; fee: number; score: number; pd: number; started: number; ended: number;
   hours: Map<string, number>; dow: { sum: number; days: number }[];
   byDate: Map<string, { treated: number; fee: number; pd: number }>;
-  reasons: Map<string, number>; rx: Map<string, number>; sat: Map<string, number>; lunch: Map<string, number>; incidents: Map<string, number>; /** 기타 활동 긍정·부정 건수 */ activities: Map<string, number>; /** 근태확인에 반영한 기타 활동 점수 */ activityPoints: number;
-  /** 목록의 항목마다 겹치지 않게 센 환자(이름) */
-  who: Record<"reasons" | "rx" | "sat" | "lunch", Map<string, Set<string>>>;
-  /** 치료항목별 금액. 추가처방의 입원은 1일 금액 × 입원환자 평균 치료일수, 외래는 1일 금액 × 일수다. */
-  rxFee: Map<string, number>; satFee: Map<string, number>; lunchFee: Map<string, number>;
+  reasons: Map<string, number>; /** 치료항목 목록을 외래와 입원으로 나눈 것 */ byType: Record<RxType, RxLists>; incidents: Map<string, number>; /** 기타 활동 긍정·부정 건수 */ activities: Map<string, number>; /** 근태확인에 반영한 기타 활동 점수 */ activityPoints: number;
   points: Base;
 };
 
 /** 하루 한 사람의 치료항목 금액을 항목 이름(순위 목록과 같은 이름)별로 더한다. */
-function itemFees(day: DayInput, cfg: Config, a: Agg) {
+function itemFees(day: DayInput, cfg: Config, a: RxLists) {
   if (!day.end) return;
   const e = normalizeEnd(day.end), stay = stayOf(cfg);
   const add = (m: Map<string, number>, group: string, it: string, etc: string, times: number) => { const v = priceOf(cfg, group, it, etc) * times; if (v) { const k = itemName(it, etc, group); m.set(k, (m.get(k) ?? 0) + v); } };
@@ -32,7 +41,7 @@ function itemFees(day: DayInput, cfg: Config, a: Agg) {
 }
 
 /** 항목마다 어떤 환자가 있었는지. 같은 환자는 기간 안에서 한 명으로 센다. 항목 이름은 breakdown 과 같다. */
-function itemPeople(day: DayInput, cfg: Config, a: Agg) {
+function itemPeople(day: DayInput, cfg: Config, a: RxLists) {
   if (!day.end) return;
   const e = normalizeEnd(day.end), add = (m: Map<string, Set<string>>, k: string, name: string) => { const s = m.get(k); if (s) s.add(name); else m.set(k, new Set([name])); };
   for (const r of e.missed) if (r.name.trim()) add(a.who.reasons, r.reason ? pick(r.reason, r.etc) : "사유 없음", nameKey(r.name));
@@ -42,12 +51,17 @@ function itemPeople(day: DayInput, cfg: Config, a: Agg) {
   for (const r of e.lunch) items(a.who.lunch, r, lunchGroup(r, cfg));
 }
 
+const TYPES = PATIENT_TYPES as readonly RxType[];
+function addLists(a: RxLists, day: DayInput, cfg: Config) {
+  bump(a.rx, breakdown(day, cfg, "extra", "items")); bump(a.sat, breakdown(day, cfg, "saturday", "items")); bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
+  itemFees(day, cfg, a);
+}
+
 /** 사람 여러 명, 날짜 여러 날의 보고를 한 번에 더한다. pd 는 보고가 있는 사람-일 수. */
 export function aggregate(idx: Index, members: Member[], dates: string[], cfg: Config): Agg {
   const a: Agg = {
     b: {}, m: {}, fee: 0, score: 0, pd: 0, started: 0, ended: 0, hours: new Map(), dow: Array.from({ length: 7 }, () => ({ sum: 0, days: 0 })),
-    byDate: new Map(), reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map(), incidents: new Map(), activities: new Map(), activityPoints: 0, rxFee: new Map(), satFee: new Map(), lunchFee: new Map(), points: {},
-    who: { reasons: new Map(), rx: new Map(), sat: new Map(), lunch: new Map() },
+    ...rxLists(), byType: { 외래: rxLists(), 입원: rxLists() }, byDate: new Map(), reasons: new Map(), incidents: new Map(), activities: new Map(), activityPoints: 0, points: {},
   };
   const w = cfg.weights;
   for (const d of dates) {
@@ -74,10 +88,11 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
         }
       }
       bump(a.reasons, breakdown(day, cfg, "missed", "reason"));
-      bump(a.rx, breakdown(day, cfg, "extra", "items"));
-      bump(a.sat, breakdown(day, cfg, "saturday", "items"));
-      bump(a.lunch, breakdown(day, cfg, "lunch", "items"));
-      itemFees(day, cfg, a); itemPeople(day, cfg, a);
+      addLists(a, day, cfg); itemPeople(day, cfg, a);
+      if (day.end) {
+        const e = normalizeEnd(day.end);
+        if (e.extra.length || e.saturday.length || e.lunch.length) for (const t of TYPES) { const part = { end: only(e, t) }; addLists(a.byType[t], part, cfg); itemPeople(part, cfg, a.byType[t]); }
+      }
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
       bump(a.activities, breakdown(day, cfg, "activity", "kind")); a.activityPoints += day.activity ?? 0;
       // 점수 구성
