@@ -1,8 +1,8 @@
 // 전체스케줄 화면과 엑셀이 같이 쓰는 계산.
-import { type Config, type EquipUse, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, halfOff, makeSlots, normalizeStart, offHalves } from "../domain";
+import { type Config, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, halfOff, makeSlots, normalizeStart, offHalves } from "../domain";
 
 export type Report = { member_id: number; data: StartReport; submitted_at: string; updated_at: string; edited_by: string };
-export type DayData = { members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 아직 보고를 안 낸 사람이 고른 장비 */ drafts: { member_id: number; uses: EquipUse[] }[]; reports: Report[]; leaves: Leave[]; halves: HalfLeave[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
+export type DayData = { members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: Leave[]; halves: HalfLeave[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
 
 /** 이 치료사의 그날 시작 전 보고. 아직 없으면 휴가·반차만 켠 빈 보고. */
 export function dayStart(d: DayData, memberId: number, date: string): { report?: Report; start: StartReport } {

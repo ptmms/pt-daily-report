@@ -396,13 +396,6 @@ export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
     const from = toMin(time);
     return p.equip && p.name.trim() && !p.missed && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: from + s.interval, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}) }] : [];
   }));
-/** 아직 내지 않은 보고의 장비 목록에서 쓸 수 있는 줄만 남긴다. */
-export const cleanUses = (v: unknown): EquipUse[] => arr(v).slice(0, 100).flatMap((x): EquipUse[] => {
-  const time = String(x?.time ?? ""), name = str(x?.name).trim().slice(0, 40), equip = str(x?.equip).slice(0, 40);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !name || !equip) return [];
-  const from = toMin(time);
-  return [{ time, i: 0, from, to: from + (Number(x?.to) - from === 20 ? 20 : 30), name, equip, ...(x?.type === "외래" || x?.type === "입원" ? { type: x.type } : {}) }];
-});
 /** 같은 시간에 그 장비를 쓰는 환자들 */
 export const sameTime = <T extends { equip: string; from: number; to: number }>(l: T[], equip: string, from: number, to: number) => l.filter(u => u.equip === equip && u.from < to && from < u.to);
 
@@ -411,6 +404,46 @@ export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
   return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, ...p }) => p)])) };
 };
+
+/**
+ * 두 곳에서 따로 고친 시작 전 보고를 합친다. base 는 둘 다 고치기 전, theirs 는 먼저 저장된 것(전체스케줄 등), mine 은 내가 적던 것이다.
+ * 같은 환자를 서로 다르게 고쳐 어느 쪽인지 알 수 없으면 null 이다.
+ */
+export function mergeStart(...all: [base: StartReport, theirs: StartReport, mine: StartReport]): StartReport | null {
+  const [base, theirs, mine] = all.map(normalizeStart);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (same(base, theirs)) return mine;
+  if (same(base, mine) || same(mine, theirs)) return theirs;
+  if (theirs.interval !== mine.interval) return null;
+  const pick = <T,>(b: T, t: T, m: T) => (same(b, m) ? t : m);
+  const slots: StartReport["slots"] = {}, keyed = (s: StartReport, time: string) => {
+    const seen = new Map<string, number>();
+    return (s.slots[time] ?? []).filter(p => p.name.trim()).map(p => { const n = nameKey(p.name), i = seen.get(n) ?? 0; seen.set(n, i + 1); return { k: `${n}|${i}`, p }; });
+  };
+  for (const time of [...new Set([base, theirs, mine].flatMap(s => Object.keys(s.slots)))].sort()) {
+    const b = new Map(keyed(base, time).map(x => [x.k, x.p])), t = keyed(theirs, time), m = new Map(keyed(mine, time).map(x => [x.k, x.p])), list: Patient[] = [];
+    for (const { k, p } of t) {
+      const was = b.get(k), now = m.get(k);
+      if (!now) { if (!was) list.push(p); else if (!same(was, p)) return null; continue; }
+      if (!was || same(p, now)) { list.push(now); continue; }
+      // 한 환자에서 서로 다른 칸을 고쳤으면(장비와 치료처럼) 둘 다 살린다.
+      const out = { ...now } as Record<string, unknown>, bw = was as Record<string, unknown>, tw = p as Record<string, unknown>, nw = now as Record<string, unknown>;
+      for (const f of new Set([...Object.keys(bw), ...Object.keys(tw), ...Object.keys(nw)])) {
+        if (!same(bw[f], tw[f]) && !same(bw[f], nw[f]) && !same(tw[f], nw[f])) return null;
+        const v = pick(bw[f], tw[f], nw[f]);
+        if (v === undefined) delete out[f]; else out[f] = v;
+      }
+      list.push(out as Patient);
+    }
+    for (const [k, p] of m) if (!t.some(x => x.k === k)) { const was = b.get(k); if (!was) list.push(p); else if (!same(was, p)) return null; }
+    slots[time] = list;
+  }
+  // 같은 환자를 서로 다른 시간으로 옮겼으면 두 번 나오게 된다.
+  const count = (s: StartReport["slots"]) => { const n = new Map<string, number>(); for (const p of Object.values(s).flat()) if (p.name.trim()) n.set(nameKey(p.name), (n.get(nameKey(p.name)) ?? 0) + 1); return n; };
+  const nb = count(base.slots), nt = count(theirs.slots), nm = count(mine.slots);
+  for (const [k, n] of count(slots)) if (n > (nb.get(k) ?? 0) + Math.max(0, (nt.get(k) ?? 0) - (nb.get(k) ?? 0)) + Math.max(0, (nm.get(k) ?? 0) - (nb.get(k) ?? 0))) return null;
+  return { interval: mine.interval, halfAm: pick(base.halfAm, theirs.halfAm, mine.halfAm), halfPm: pick(base.halfPm, theirs.halfPm, mine.halfPm), lunchOn: pick(base.lunchOn, theirs.lunchOn, mine.lunchOn), slots };
+}
 
 /** 이름을 맞춰 볼 때 쓰는 값. 띄어쓰기 차이는 같은 사람으로 본다. */
 export const nameKey = (s: string) => s.replace(/\s+/g, "");

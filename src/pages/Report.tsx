@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
-import InstructionBox from "../components/InstructionBox";
+import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { ApiError, api } from "../lib/api";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
@@ -27,6 +27,12 @@ type StartDraft = StartReport & { off?: Off };
  */
 const fitOff = (s: StartReport, off: Off, was?: Off): StartReport =>
   off.am || off.pm ? { ...s, halfAm: off.am, halfPm: off.pm } : { ...s, halfAm: s.halfAm && !was?.am, halfPm: s.halfPm && !was?.pm };
+/** 내가 고치기 시작한 내용: 서버에 있던 것과 그때(at). 그 사이 전체스케줄에서 바뀐 것과 합칠 때 쓴다. at 이 비었으면 서버에 아직 없던 때다. */
+type Sync = { at: string; data: StartReport };
+/** 서버에 있는 내 시작 전 보고. row 가 없으면 아직 내지 않고 적어 둔 것이다. */
+type Remote = Sync & { row?: Row };
+const syncKey = (id: number, d: string) => `pt.draft.${id}.${d}.sync`;
+const ROW = (r: Row): Remote => ({ at: r.updated_at, data: normalizeStart(r.data), row: r });
 const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch { /* 저장소가 막힌 브라우저 */ } };
 
 export default function Report() {
@@ -39,7 +45,7 @@ export default function Report() {
   const [leave, setLeave] = useState(false);
   const [half, setHalf] = useState<Half | undefined>();
   // 다른 곳(전체스케줄, 휴가)에서 내 시작 전 보고가 바뀌었는데 고치던 내용이 있어 덮지 않고 기다리는 것
-  const [fresh, setFresh] = useState<Row | null>(null);
+  const [fresh, setFresh] = useState<Remote | null>(null);
   const [saved, setSaved] = useState<Partial<Record<Kind, Row>>>({});
   const [start, setStart] = useState<StartReport>(emptyStart());
   const [end, setEnd] = useState<EndReport>(emptyEnd());
@@ -47,7 +53,8 @@ export default function Report() {
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState<"" | "end" | "type" | "lack">("");
+  const [asking, setAsking] = useState<"" | "end" | "type" | "lack" | "reply">("");
+  const [waiting, setWaiting] = useState<Instruction[]>([]);
   const [loaded, setLoaded] = useState(false);
   const editable = date >= today || admin, ahead = date > today;
 
@@ -67,6 +74,19 @@ export default function Report() {
     return () => { live = false; };
   }, [me]);
   const off = useRef<Off>({ am: false, pm: false });
+  // 지금 화면의 내용이 서버의 어느 것에서 시작했는가. 고치기 시작할 때 이 브라우저에도 적어 둔다.
+  const sync = useRef<Sync>({ at: "", data: emptyStart() }), kept = useRef<string | null>(null), sentSig = useRef("");
+  const sigOf = (s: StartReport) => JSON.stringify(equipUses(s, config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type]));
+  const setSync = (s: Sync, dirtyNow: boolean) => {
+    sync.current = s;
+    if (dirtyNow) { writeDraft(syncKey(me!.id, date), s); kept.current = s.at; } else { writeDraft(syncKey(me!.id, date), null); kept.current = null; }
+  };
+  const readServer = async (): Promise<Remote | null> => {
+    const s = (await api<{ reports: Row[] }>(`/api/reports?date=${date}`)).reports.find(x => x.kind === "start");
+    if (s) return ROW(s);
+    const d = (await api<{ draft: { data: StartReport; updated_at: string } | null }>(`/api/equip/${date}/draft`)).draft;
+    return d && { at: d.updated_at, data: normalizeStart(d.data) };
+  };
   /** 그날 내 휴가와 반차를 읽어 화면에 알리고, 쉬는 시간을 돌려준다. */
   async function readOff(id: number): Promise<{ off: Off; show: () => void }> {
     const r = await api<{ leaves: Leave[]; halves: HalfLeave[] }>(`/api/leaves?from=${date}&to=${date}`);
@@ -84,7 +104,7 @@ export default function Report() {
     let live = true;
     setLoaded(false); setMsg({}); setNote(""); setFresh(null); setLeave(false); setHalf(undefined);
     (async () => {
-      const [r, o] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`), readOff(me.id).catch(() => null)]);
+      const [r, o, w] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`), readOff(me.id).catch(() => null), api<{ draft: { data: StartReport; updated_at: string } | null }>(`/api/equip/${date}/draft`).catch(() => ({ draft: null }))]);
       if (!live) return;
       o?.show();
       off.current = o?.off ?? { am: false, pm: false };
@@ -95,11 +115,24 @@ export default function Report() {
       setSaved(map);
       const dsRaw = readDraft<StartDraft>(draftKey(me.id, date, "start"));
       // 창을 닫을 때 저절로 저장된 것과 같은 내용이면 고치던 것으로 보지 않는다.
-      const dsAll = dsRaw ? normalizeStart(dsRaw) : null, ds = dsAll && map.start && JSON.stringify(dsAll) === JSON.stringify(normalizeStart(map.start.data)) ? null : dsAll;
+      const dsAll = dsRaw ? normalizeStart(dsRaw) : null; let ds = dsAll && map.start && JSON.stringify(dsAll) === JSON.stringify(normalizeStart(map.start.data)) ? null : dsAll;
+      // 적던 것이 있는데 그 사이 전체스케줄 등에서 바뀌었으면 합친다. 합칠 수 없으면 알리고 고르게 한다.
+      const remote: Remote | null = map.start ? ROW(map.start) : w.draft && { at: w.draft.updated_at, data: normalizeStart(w.draft.data) };
+      const was = readDraft<Sync>(syncKey(me.id, date));
+      let clash = false, joined = false;
+      if (ds && remote && was?.at !== remote.at) {
+        const m = was ? mergeStart(was.data, remote.data, ds) : JSON.stringify(ds) === JSON.stringify(remote.data) ? ds : null;
+        if (m) { joined = true; ds = m; writeDraft(draftKey(me.id, date, "start"), { ...m, off: off.current }); } else clash = true;
+      }
       const deRaw = readDraft<EndReport>(draftKey(me.id, date, "end"));
       const de = deRaw ? normalizeEnd(deRaw) : null;
       const e = de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd());
-      const begun = ds ? withOff(ds, dsRaw?.off) : map.start ? normalizeStart(map.start.data) : null;
+      const begun = ds ? withOff(ds, dsRaw?.off) : map.start ? normalizeStart(map.start.data) : remote ? withOff(remote.data) : null;
+      sync.current = clash ? was ?? { at: "", data: emptyStart() } : remote ?? (ds && was) ?? { at: "", data: emptyStart() };
+      sentSig.current = remote && !map.start ? sigOf(remote.data) : ""; kept.current = null;
+      if (ds) setSync(sync.current, true); else writeDraft(syncKey(me.id, date), null);
+      if (clash) setFresh(remote);
+      if (joined || (!ds && remote && !map.start)) setNote("전체스케줄의 장비사용에서 바뀐 내용을 반영했어요.");
       // 아직 안 낸 마감 보고에는 시작 전 보고의 미실시 체크를 채워 둔다.
       setEnd(begun && !map.end && date <= today ? { ...e, missed: syncMissed(e.missed, missedOf(begun, config.lunch)) } : e);
       if (begun) setStart(begun);
@@ -107,25 +140,43 @@ export default function Report() {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
         if (!live) return;
         if (last.report && date >= today) {
-          setStart(withOff(carryStart(last.report.data)));
+          sync.current = { at: "", data: withOff(carryStart(last.report.data)) };
+          setStart(sync.current.data);
           setNote(`내가 마지막에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
-        } else setStart(withOff(emptyStart()));
+        } else { sync.current = { at: "", data: withOff(emptyStart()) }; setStart(sync.current.data); }
       }
-      setDirty({ start: !!ds, end: !!de });
+      setDirty({ start: !!ds || (!!remote && !map.start), end: !!de });
       setLoaded(true);
     })().catch(e => live && setMsg({ error: (e as Error).message }));
     return () => { live = false; };
   }, [date, me, today]);
 
   // 전체스케줄이나 휴가에서 바뀐 내용을 20초 안에 가져온다. 고치던 내용이 있으면 덮지 않고 알린다.
-  const now = useRef({ saved: saved.start, start, dirty: dirty.start });
-  now.current = { saved: saved.start, start, dirty: dirty.start };
+  const now = useRef({ saved: saved.start, start, dirty: dirty.start, fresh });
+  now.current = { saved: saved.start, start, dirty: dirty.start, fresh };
+  /** 서버의 내 시작 전 보고를 화면에 맞춘다. 고치던 것이 없으면 그대로 받고, 있으면 합친다. 합칠 수 없으면 false. */
+  function join(r: Remote | null): boolean {
+    if (!r || r.at === sync.current.at || (r.row && now.current.saved && r.at < now.current.saved.updated_at)) return true;
+    const mine = now.current.start;
+    if (!now.current.dirty) { take(r); return true; }
+    const m = mergeStart(sync.current.data, r.data, mine);
+    if (!m) { setFresh(r); return false; }
+    const changed = JSON.stringify(m) !== JSON.stringify(normalizeStart(mine));
+    if (r.row) setSaved(x => ({ ...x, start: r.row }));
+    sentSig.current = r.row ? "" : sigOf(r.data);
+    setSync({ at: r.at, data: r.data }, true);
+    if (changed) {
+      now.current.start = m; setStart(m); writeDraft(draftKey(me!.id, date, "start"), { ...m, off: off.current }); fillMissed(m);
+      setNote("전체스케줄에서 바뀐 내용을 적던 보고에 합쳤어요.");
+    }
+    return true;
+  }
   useEffect(() => {
     if (!me || !loaded) return;
     let live = true;
     const check = async () => {
       if (document.hidden) return;
-      const [r, o] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null), readOff(me.id).catch(() => null)]);
+      const [r, o] = await Promise.all([readServer().catch(() => null), readOff(me.id).catch(() => null)]);
       if (!live) return;
       const was = off.current, { saved: old, dirty } = now.current;
       let cur = now.current.start;
@@ -139,22 +190,25 @@ export default function Report() {
           if (dirty) writeDraft(draftKey(me.id, date, "start"), { ...cur, off: o.off });
         }
       }
-      const s = r?.reports.find(x => x.kind === "start");
-      if (!s || s.updated_at <= (old?.updated_at ?? "")) return;
-      if (!dirty) { take(s); return; }
-      // 반휴 표시만 바뀐 것이면 고치던 내용과 부딪치지 않는다.
-      const plain = (d: unknown) => JSON.stringify({ ...normalizeStart(d), halfAm: false, halfPm: false });
-      if (old && plain(old.data) === plain(s.data)) setSaved(x => ({ ...x, start: s })); else setFresh(s);
+      if (o) now.current.start = cur;
+      if (!now.current.fresh && !sending.current) joinNow.current(r);
     };
     const t = setInterval(check, 20_000);
     document.addEventListener("visibilitychange", check); window.addEventListener("focus", check);
     return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
   }, [me, date, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
-  function take(s: Row) {
-    setSaved(x => ({ ...x, start: s })); setStart(normalizeStart(s.data)); setDirty(d => ({ ...d, start: false })); setFresh(null);
-    writeDraft(draftKey(me!.id, date, "start"), null);
-    if (!saved.end) fillMissed(normalizeStart(s.data));
-    setNote(s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
+  // 20초마다 부르는 곳에서도 지금 화면의 마감 보고를 보게 한다.
+  const joinNow = useRef(join);
+  joinNow.current = join;
+  /** 서버의 것으로 바꾼다. 아직 안 낸 보고(row 없음)면 고친 내용으로 남겨 둔다. */
+  function take(r: Remote) {
+    const s = r.row;
+    if (s) setSaved(x => ({ ...x, start: s }));
+    now.current.start = r.data; setStart(r.data); setDirty(d => ({ ...d, start: !s })); setFresh(null);
+    writeDraft(draftKey(me!.id, date, "start"), s ? null : { ...r.data, off: off.current });
+    sentSig.current = s ? "" : sigOf(r.data); setSync({ at: r.at, data: r.data }, !s);
+    if (!saved.end) fillMissed(r.data);
+    setNote(!s ? "전체스케줄의 장비사용에서 바뀐 내용을 반영했어요." : s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
   }
 
   // 미실시 환자의 사유와 외래·입원을, 다른 팀원이 먼저 적어 둔 것이 있으면 빈 칸에만 채운다. 이름마다 한 번만 묻는다.
@@ -185,12 +239,11 @@ export default function Report() {
   const gearNow = useMemo(() => equipUses(start, config.lunch), [start, config.lunch]);
   const gearSig = useMemo(() => JSON.stringify(gearNow.map(u => [u.from, u.to, u.name, u.equip, u.type])), [gearNow]);
   const savedSig = useMemo(() => saved.start && JSON.stringify(equipUses(normalizeStart(saved.start.data), config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type])), [saved.start, config.lunch]);
-  const sentSig = useRef(""), pending = useRef<(() => void) | null>(null), day = useRef(date);
+  const pending = useRef<(() => void) | null>(null), day = useRef(date), sending = useRef(false);
   day.current = date;
   // 화면을 떠나거나 날짜를 바꿀 때 기다리던 것이 있으면 바로 보낸다(아래 효과보다 먼저 두어야 먼저 불린다).
   useEffect(() => {
     const flush = () => { pending.current?.(); };
-    sentSig.current = "";
     window.addEventListener("pagehide", flush);
     return () => { window.removeEventListener("pagehide", flush); flush(); };
   }, [date]);
@@ -199,13 +252,18 @@ export default function Report() {
     const base = saved.start?.updated_at;
     if (base ? gearSig === savedSig : gearSig === sentSig.current) return;
     const send = async () => {
-      window.clearTimeout(timer); pending.current = null;
+      window.clearTimeout(timer); pending.current = null; sending.current = true;
       try {
-        if (base === undefined) { sentSig.current = gearSig; await api(`/api/equip/${date}`, { method: "PUT", keepalive: true, json: { uses: gearNow } }); }
+        if (base === undefined) {
+          sentSig.current = gearSig;
+          const r = await api<{ updated_at: string }>(`/api/equip/${date}`, { method: "PUT", keepalive: true, json: { data: start, base: sync.current.at } });
+          if (day.current === date) setSync({ at: r.updated_at, data: r.updated_at ? normalizeStart(start) : sync.current.data }, true); else writeDraft(syncKey(me.id, date), { at: r.updated_at, data: start });
+        }
         else {
           const r = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", keepalive: true, json: { data: start, base } });
           if (day.current === date) {
             setSaved(s => ({ ...s, start: r.report }));
+            setSync(ROW(r.report), now.current.start !== start);
             // 보내는 사이 더 고친 것이 없으면 다 저장된 것이다.
             if (now.current.start === start) { setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me.id, date, "start"), null); setMsg({ ok: "장비사용이 바뀌어 시작 전 보고를 바로 저장했어요" }); }
           }
@@ -215,10 +273,10 @@ export default function Report() {
         if (base === undefined) sentSig.current = "";
         if (day.current !== date) return;
         if (e instanceof ApiError && e.status === 409) {
-          const s = (await api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null))?.reports.find(x => x.kind === "start");
-          if (s && day.current === date) setFresh(s);
+          const r = await readServer().catch(() => null);
+          if (day.current === date) joinNow.current(r);
         } else setMsg({ error: `장비사용에 바로 넣지 못했어요. ${(e as Error).message}` });
-      }
+      } finally { sending.current = false; }
     };
     const timer = window.setTimeout(send, 600);
     pending.current = send;
@@ -234,7 +292,7 @@ export default function Report() {
 
   if (!me) return null;
 
-  function update<T>(k: Kind, set: (v: T) => void) { return (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me!.id, date, k), k === "start" ? { ...v, off: off.current } : v); setMsg({}); }; }
+  function update<T>(k: Kind, set: (v: T) => void) { return (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me!.id, date, k), k === "start" ? { ...v, off: off.current } : v); if (k === "start" && kept.current !== sync.current.at) setSync(sync.current, true); setMsg({}); }; }
 
   /** 시작 전 보고의 미실시 체크를 마감 보고의 미실시 환자에 옮긴다. 바뀐 것이 없으면 그대로 둔다. */
   function fillMissed(s: StartReport) {
@@ -265,20 +323,23 @@ export default function Report() {
       if (tab === "start") {
         // 화면을 켜 둔 사이 휴가나 반차가 바뀌었을 수 있어, 보내기 직전에 한 번 더 맞춘다. 서버도 휴가대로 맞춘다.
         const o = await readOff(me!.id).catch(() => null);
-        data = o ? fitOff(start, o.off, off.current) : start;
+        // 전체스케줄에서 방금 바뀐 것이 있으면 덮어쓰지 않고 합쳐서 낸다. 합칠 수 없으면 알리고 멈춘다(알림을 보고 다시 누르면 지금 화면대로 낸다).
+        if (!fresh) { const r = await readServer().catch(() => null); if (!join(r)) { setMsg({ error: "고치는 사이에 전체스케줄에서 내 스케줄이 바뀌었어요. 위의 알림을 확인해 주세요" }); window.scrollTo({ top: 0, behavior: "smooth" }); return; } }
+        const mine = now.current.start;
+        data = o ? fitOff(mine, o.off, off.current) : mine;
         if (o) { o.show(); off.current = o.off; }
       }
       const r = await api<{ report: Row }>(`/api/reports/${date}/${tab}`, { method: "PUT", json: { data } });
       setSaved(s => ({ ...s, [tab]: r.report }));
       setDirty(d => ({ ...d, [tab]: false }));
-      if (tab === "start") { setFresh(null); setStart(normalizeStart(r.report.data)); }
+      if (tab === "start") { setFresh(null); setStart(normalizeStart(r.report.data)); setSync(ROW(r.report), false); sentSig.current = ""; }
       writeDraft(draftKey(me!.id, date, tab), null);
       if (tab === "end" && dirty.start && saved.start && !fresh) {
         // 시작 전 보고에서 미실시 체크만 바꿨으면 같이 저장한다. 다른 것도 고쳤으면 그대로 두고 직접 내게 한다.
         const plain = (d: unknown) => JSON.stringify(carryStart(d));
         if (plain(start) === plain(saved.start.data)) {
-          const s = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", json: { data: start } }).catch(() => null);
-          if (s) { setSaved(x => ({ ...x, start: s.report })); setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me!.id, date, "start"), null); }
+          const s = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", json: { data: start, base: saved.start.updated_at } }).catch(() => null);
+          if (s) { setSync(ROW(s.report), false); setSaved(x => ({ ...x, start: s.report })); setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me!.id, date, "start"), null); }
         }
       }
       setMsg({ ok: saved[tab] ? "수정한 내용을 다시 보냈어요" : "보고를 제출했어요" });
@@ -290,7 +351,15 @@ export default function Report() {
   const lack = asking === "lack" || tab === "end" ? missingItems(end, config) : [];
   /** 덜 적은 곳으로 간다. 고르지 않으면 첫 번째로. */
   const goLack = (m: Missing | undefined = lack[0]) => { setAsking(""); if (m) requestAnimationFrame(() => goMissing(m)); };
-  const press = () => {
+  /** 제출: 회신하지 않은 지시사항이 있으면 먼저 알린다. 확인하지 못했으면(연결 끊김) 막지 않는다. */
+  const press = async () => {
+    setBusy(true);
+    const r = await api<{ instructions: Instruction[] }>(`/api/instructions?date=${date}`).catch(() => null), left = r?.instructions.filter(i => !i.reply) ?? [];
+    setBusy(false);
+    if (left.length) { setWaiting(left); setAsking("reply"); window.dispatchEvent(new Event("pt:instructions")); } else next();
+  };
+  const goReply = () => { setAsking(""); requestAnimationFrame(() => { const t = document.querySelector<HTMLTextAreaElement>(`[data-reply="${waiting[0]?.id}"]`); t?.scrollIntoView({ block: "center", behavior: "smooth" }); t?.focus({ preventScroll: true }); }); };
+  const next = () => {
     if (tab === "end") setAsking(lack.length ? "lack" : "end");
     else if (schedulePatients(start, config.lunch).some(p => !p.type)) setAsking("type");
     else submit();
@@ -360,20 +429,21 @@ export default function Report() {
           </div>
         </div>
       )}
-      {asking && <ConfirmSend kind={asking} lack={lack} onGo={goLack} onClose={() => (asking === "lack" ? goLack() : setAsking(""))} onSend={() => { setAsking(""); submit(); }}
-        names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
+      {asking && <ConfirmSend key={asking} kind={asking} lack={lack} onGo={goLack} onClose={() => (asking === "lack" ? goLack() : asking === "reply" ? goReply() : setAsking(""))} onSend={() => { setAsking(""); if (asking === "reply") next(); else submit(); }}
+        notes={asking === "reply" ? waiting.map(i => i.text) : []} names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
     </main>
   );
 }
 
 const ASK = {
+  reply: { tone: "#D93025", title: "팀장 지시사항이 있습니다. 회신해주세요.", yes: "회신하러 가기", no: "회신 없이 제출" },
   end: { tone: "#4B4FA6", title: "누락된 항목이 있나 다시 한번 확인하세요.", yes: "보고함", no: "다시 확인하기" },
   lack: { tone: "#C0392B", title: "작성이 부족합니다. 확인해 주세요.", yes: "마저 작성하기", no: "무시하기" },
   type: { tone: "#E08A1E", title: "외래,입원이 선택안된 환자가 있습니다. 이대로 진행하겠습니까 ?", yes: "확인", no: "취소" },
 };
 /** 보고를 내기 전에 한 번 더 묻는다: 마감 보고는 늘(end), 덜 적은 곳이 있으면 그 목록(lack), 시작 전 보고는 외래·입원을 안 고른 환자가 있을 때(type). 내는 단추가 골라져 있어 Enter 만 치면 제출된다. */
-function ConfirmSend({ kind, names, lack, onGo, onSend, onClose }: { onGo: (m: Missing) => void; kind: keyof typeof ASK; names: string[]; lack: Missing[]; onSend: () => void; onClose: () => void }) {
-  const a = ASK[kind], isLack = kind === "lack";
+function ConfirmSend({ kind, names, notes, lack, onGo, onSend, onClose }: { onGo: (m: Missing) => void; kind: keyof typeof ASK; names: string[]; /** 회신하지 않은 지시사항 */ notes: string[]; lack: Missing[]; onSend: () => void; onClose: () => void }) {
+  const a = ASK[kind], isLack = kind === "lack", go = isLack || kind === "reply";
   const ref = useRef<HTMLDialogElement>(null), send = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.showModal(); send.current?.focus(); }, []);
   return (
@@ -386,9 +456,10 @@ function ConfirmSend({ kind, names, lack, onGo, onSend, onClose }: { onGo: (m: M
         </div>}
         <h2 id="confirm-send" className="text-[18px] font-bold leading-relaxed [word-break:keep-all]">{a.title}</h2>
         {names.length > 0 && <p className="mt-2 max-h-32 overflow-y-auto text-[15px] leading-relaxed text-[#4C6373]">{names.join(", ")}</p>}
+        {notes.length > 0 && <><ul className="mt-2 grid max-h-44 gap-1.5 overflow-y-auto">{notes.map((t, i) => <li key={i} className="whitespace-pre-wrap rounded-md bg-[#FFF3F1] px-3 py-2 text-[15px] font-semibold leading-snug text-[#C5221F] [word-break:keep-all]">{t}</li>)}</ul><p className="mt-2 text-[14px] leading-relaxed text-[#5B7180] [word-break:keep-all]">회신을 적은 뒤 「회신 보내기」를 눌러야 팀장에게 가요.</p></>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={isLack ? onSend : onClose} className="rounded-md border border-[#C9D6DE] px-4 py-2.5 text-[15px] hover:border-[#10263A]">{a.no}</button>
-          <button ref={send} type="button" onClick={isLack ? onClose : onSend} style={{ background: kind === "type" ? "#A85F00" : a.tone }} className="rounded-md px-7 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:brightness-90 focus:outline-3 focus:outline-[#B9BBE8]">{a.yes}</button>
+          <button type="button" onClick={go ? onSend : onClose} className="rounded-md border border-[#C9D6DE] px-4 py-2.5 text-[15px] hover:border-[#10263A]">{a.no}</button>
+          <button ref={send} type="button" onClick={go ? onClose : onSend} style={{ background: kind === "type" ? "#A85F00" : a.tone }} className="rounded-md px-7 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:brightness-90 focus:outline-3 focus:outline-[#B9BBE8]">{a.yes}</button>
         </div>
       </div>
     </dialog>

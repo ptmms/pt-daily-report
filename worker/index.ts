@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUses, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -180,6 +180,7 @@ app.use("/reports", auth, reportAccess);
 app.use("/leaves/*", auth);
 app.use("/leaves", auth);
 app.use("/schedule", auth);
+app.use("/schedule/*", auth);
 app.use("/equip/*", auth, reportAccess);
 app.use("/instructions", auth, reportAccess);
 app.use("/instructions/*", auth, reportAccess);
@@ -643,9 +644,12 @@ app.get("/reports/last-start", async c => {
   // 이 날(date)을 뺀, 본인이 가장 마지막에 낸 스케줄. 환자가 한 명도 없는 것(휴가 날 등)은 건너뛴다.
   const date = c.req.query("date");
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const { results } = await c.env.DB.prepare("SELECT work_date, data FROM own_starts WHERE member_id = ? AND work_date <> ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(c.get("me").id, date).all();
-  return c.json({ report: results.map(parseRow).find(r => Object.values(normalizeStart(r.data).slots).some(l => l.some(p => p.name.trim()))) ?? null });
+  return c.json({ report: await lastStart(c.env.DB, c.get("me").id, date) });
 });
+async function lastStart(db: D1Database, id: number, date: string) {
+  const { results } = await db.prepare("SELECT work_date, data FROM own_starts WHERE member_id = ? AND work_date <> ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(id, date).all();
+  return results.map(parseRow).find(r => Object.values(normalizeStart(r.data).slots).some(l => l.some(p => p.name.trim()))) ?? null;
+}
 
 /** 같은 환자의 미실시를 다른 팀원이 먼저 적어 둔 것. 그날 것이 먼저이고, 없으면 30일 안의 가장 최근 것. */
 app.get("/reports/missed-hint", async c => {
@@ -735,7 +739,12 @@ app.put("/reports/:date/:kind", async c => {
 });
 
 // --- 장비사용 --------------------------------------------------------------------------------
-// 그날 장비를 쓰는 환자들. 낸 시작 전 보고에서 읽고, 아직 안 낸 사람은 고르는 대로 적어 둔 목록(equip_drafts)에서 읽는다.
+// 그날 장비를 쓰는 환자들. 낸 시작 전 보고에서 읽고, 아직 안 낸 사람은 적던 보고(equip_drafts)에서 읽는다.
+// equip_drafts 는 장비를 고른, 아직 내지 않은 시작 전 보고다. 본인의 일일 보고와 전체스케줄의 장비사용이 같이 고치고, 낸 것으로 치지 않는다.
+/** 장비 목록만 적어 두던 예전 값(배열)은 쓰지 않는다. */
+const readDraft = (s: string): StartReport | null => { try { const d = JSON.parse(s); return d && typeof d === "object" && !Array.isArray(d) ? normalizeStart(d) : null; } catch { return null; } };
+const putDraft = (db: D1Database, date: string, id: number, json: string, t: string) =>
+  db.prepare("INSERT INTO equip_drafts (work_date, member_id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(work_date, member_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").bind(date, id, json, t);
 app.get("/equip/:date", async c => {
   const { date } = c.req.param();
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
@@ -746,22 +755,34 @@ app.get("/equip/:date", async c => {
   const sent = new Set(r.results.map(x => x.id)), read = (s: string): unknown => { try { return JSON.parse(s); } catch { return null; } };
   return c.json({ uses: [
     ...r.results.flatMap(x => equipUses(normalizeStart(read(x.data)), cfg.lunch).map(u => ({ ...u, member: x.id, staff: x.name }))),
-    ...d.results.filter(x => !sent.has(x.id)).flatMap(x => cleanUses(read(x.data)).map(u => ({ ...u, member: x.id, staff: x.name }))),
+    ...d.results.filter(x => !sent.has(x.id)).flatMap(x => { const s = readDraft(x.data); return s ? equipUses(s, cfg.lunch).map(u => ({ ...u, member: x.id, staff: x.name })) : []; }),
   ] });
 });
-/** 아직 내지 않은 내 시작 전 보고의 장비 목록. 보고를 낸 것으로 치지 않는다. */
+app.get("/equip/:date/draft", async c => {
+  const { date } = c.req.param();
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  const r = await c.env.DB.prepare("SELECT data, updated_at FROM equip_drafts WHERE work_date = ? AND member_id = ?").bind(date, c.get("me").id).first<{ data: string; updated_at: string }>(), data = r && readDraft(r.data);
+  return c.json({ draft: data ? { data, updated_at: r.updated_at } : null });
+});
+/** 장비를 고른, 아직 내지 않은 내 시작 전 보고. 보고를 낸 것으로 치지 않는다. base 는 화면이 읽었던 updated_at 이다. */
 app.put("/equip/:date", async c => {
   const { date } = c.req.param(), db = c.env.DB, id = c.get("me").id;
   if (!realDate(date) || date > addDays(todayKst(), 366)) return bad(c, "날짜를 골라 주세요");
   if (!c.get("admin") && date < todayKst()) return bad(c, "지난 날짜 보고서는 팀장만 고칠 수 있어요", 403);
-  const uses = cleanUses((await body(c)).uses);
+  const b = await body(c), start = normalizeStart(b.data), json = JSON.stringify(start), t = now();
+  if (json.length > 100_000) return bad(c, "내용이 너무 길어요");
+  const [r, d] = await db.batch<{ data: string; updated_at: string }>([
+    db.prepare("SELECT '' data, updated_at FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'start'").bind(date, id),
+    db.prepare("SELECT data, updated_at FROM equip_drafts WHERE work_date = ? AND member_id = ?").bind(date, id),
+  ]);
+  const old = d.results[0], have = old && readDraft(old.data) ? old.updated_at : "";
+  if (r.results.length || have !== String(b.base ?? "")) return bad(c, "그 사이 다른 화면에서 보고가 바뀌었어요", 409);
+  const keep = !!have || Object.values(start.slots).some(l => l.some(p => p.equip));
   await db.batch([
     db.prepare("DELETE FROM equip_drafts WHERE work_date < ?").bind(addDays(todayKst(), -30)),
-    uses.length
-      ? db.prepare("INSERT INTO equip_drafts (work_date, member_id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(work_date, member_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").bind(date, id, JSON.stringify(uses), now())
-      : dropUses(db, date, id),
+    ...(keep ? [putDraft(db, date, id, json, t)] : []),
   ]);
-  return c.json({ ok: true });
+  return c.json({ updated_at: keep ? t : "" });
 });
 
 app.get("/instructions", async c => {
@@ -791,13 +812,28 @@ app.get("/schedule", async c => {
     db.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
     db.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day = ?").bind(date),
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
-    db.prepare("SELECT member_id, data FROM equip_drafts WHERE work_date = ?").bind(date),
+    db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
   ]);
   // 설정에서 「전체스케줄에도 적용」을 켰으면 현황판에서 뺀 사람은 여기서도 뺀다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
   const everyone = m.results as { id: number }[], hidden = (x: { id: number }) => cfg.boardOnSchedule && cfg.boardHidden.includes(x.id);
   const members = everyone.filter(x => !hidden(x)), sent = new Set((r.results as { member_id: number }[]).map(x => x.member_id));
-  const drafts = (q.results as { member_id: number; data: string }[]).filter(x => !sent.has(x.member_id)).map(x => { let l: unknown = []; try { l = JSON.parse(x.data); } catch { /* 깨진 값은 없는 것으로 본다 */ } return { member_id: x.member_id, uses: cleanUses(l) }; });
-  return c.json({ members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all: await canEditAll(c) });
+  const all = await canEditAll(c), me = c.get("me").id;
+  // 아직 안 낸 보고는 고칠 수 있는 사람에게만 통째로 주고, 나머지에게는 장비를 쓰는 환자만 준다.
+  const drafts = (q.results as { member_id: number; data: string; updated_at: string }[]).filter(x => !sent.has(x.member_id)).flatMap(x => {
+    const s = readDraft(x.data);
+    if (!s) return [];
+    return [{ member_id: x.member_id, updated_at: x.updated_at, data: all || x.member_id === me ? s : { ...s, slots: Object.fromEntries(Object.entries(s.slots as StartReport["slots"]).map(([t, list]) => [t, list.filter(p => p.equip)])) } }];
+  });
+  return c.json({ members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+});
+/** 아직 시작 전 보고를 내지도 적지도 않은 사람의 처음 내용(마지막에 낸 스케줄). 장비사용의 빈 칸에 넣을 때, 일일 보고를 열었을 때와 같은 내용에서 시작한다. */
+app.get("/schedule/bases", async c => {
+  const date = c.req.query("date"), db = c.env.DB, me = c.get("me").id;
+  if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
+  if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
+  const all = await canEditAll(c);
+  const { results } = await db.prepare(`SELECT id FROM members m WHERE active = 1 ${all ? "" : "AND id = ?2"} AND NOT EXISTS (SELECT 1 FROM reports WHERE work_date = ?1 AND member_id = m.id AND kind = 'start')`).bind(...(all ? [date] : [date, me])).all<{ id: number }>();
+  return c.json({ bases: await Promise.all(results.map(async x => { const r = await lastStart(db, x.id, date); return { member_id: x.id, data: r && date >= todayKst() ? carryStart(r.data) : null }; })) });
 });
 /**
  * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건, 엑셀을 올리면 하루치 여러 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
@@ -807,7 +843,7 @@ app.put("/schedule", async c => {
   const b = await body(c), date = b.date, me = c.get("me"), db = c.env.DB, t = now();
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!realDate(date)) return bad(c, "날짜를 골라 주세요");
-  const list = (Array.isArray(b.changes) ? b.changes : []).map((x: Record<string, unknown>) => ({ id: Number(x?.memberId), base: String(x?.base ?? ""), json: JSON.stringify(normalizeStart(x?.data)) }));
+  const list = (Array.isArray(b.changes) ? b.changes : []).map((x: Record<string, unknown>) => ({ id: Number(x?.memberId), base: String(x?.base ?? ""), /** 아직 안 낸 보고를 장비사용에서 고친 것 */ draft: x?.draft === true, json: JSON.stringify(normalizeStart(x?.data)) }));
   if (!list.length || list.length > 100 || new Set(list.map(x => x.id)).size !== list.length || list.some(x => x.json.length > 100_000)) return bad(c, "잘못된 요청이에요");
   // 관리자와 설정에서 권한을 받은 팀원은 모두의 것을, 나머지는 자기 것만 오늘과 앞날에 고친다.
   if (!(await canEditAll(c))) {
@@ -817,14 +853,15 @@ app.put("/schedule", async c => {
   }
   if (date > addDays(todayKst(), 366)) return bad(c, "1년 뒤까지만 미리 넣을 수 있어요");
   const marks = list.map(() => "?").join(", "), ids = list.map(x => x.id);
-  const [m, r] = await db.batch<{ id: number; at: string }>([
+  const [m, r, q] = await db.batch<{ id: number; at: string; data?: string }>([
     db.prepare(`SELECT id, '' at FROM members WHERE active = 1 AND id IN (${marks})`).bind(...ids),
     db.prepare(`SELECT member_id id, updated_at at FROM reports WHERE work_date = ? AND kind = 'start' AND member_id IN (${marks})`).bind(date, ...ids),
+    db.prepare(`SELECT member_id id, updated_at at, data FROM equip_drafts WHERE work_date = ? AND member_id IN (${marks})`).bind(date, ...ids),
   ]);
   if (m.results.length !== list.length) return bad(c, "없는 팀원이에요", 404);
-  const at = new Map(r.results.map(x => [x.id, x.at]));
-  if (list.some(x => (at.get(x.id) ?? "") !== x.base)) return bad(c, "그 사이 다른 곳에서 스케줄이 바뀌었어요. 새 내용을 불러왔으니 다시 해 주세요", 409);
-  await db.batch(list.flatMap(x => [db.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, 'start', ?, ?, ?, ?)
+  const at = new Map(r.results.map(x => [x.id, x.at])), drafts = new Map(q.results.filter(x => readDraft(x.data ?? "")).map(x => [x.id, x.at]));
+  if (list.some(x => (x.draft ? at.has(x.id) || (drafts.get(x.id) ?? "") !== x.base : (at.get(x.id) ?? "") !== x.base))) return bad(c, "그 사이 다른 곳에서 스케줄이 바뀌었어요. 새 내용을 불러왔으니 다시 해 주세요", 409);
+  await db.batch(list.flatMap(x => x.draft ? [putDraft(db, date, x.id, x.json, t)] : [db.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, 'start', ?, ?, ?, ?)
     ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
     .bind(date, x.id, x.json, t, t, x.id === me.id ? "" : me.name), syncOff(db, "work_date = ? AND member_id = ?", date, x.id), dropUses(db, date, x.id), copyStart(db, date, x.id, x.json, x.id === me.id)]));
   return c.json({ ok: true });

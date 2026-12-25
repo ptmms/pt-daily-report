@@ -21,7 +21,8 @@ export default function InstructionBox({ date, canReply }: { date: string; canRe
     load();
     // 팀장이 새로 보낸 지시사항이 있으면 화면이 열려 있는 동안 1분마다 확인해 보여 준다.
     const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
-    return () => { live = false; clearInterval(t); };
+    window.addEventListener("pt:instructions", load);
+    return () => { live = false; clearInterval(t); window.removeEventListener("pt:instructions", load); };
   }, [date]);
 
   async function save(it: Instruction) {
@@ -67,7 +68,7 @@ export default function InstructionBox({ date, canReply }: { date: string; canRe
                   </p>
                 </div>
                 <div className="flex items-start gap-1.5">
-                  <textarea rows={1} value={draft} disabled={!canReply} aria-label="회신" placeholder="회신 내용을 적어 주세요"
+                  <textarea rows={1} data-reply={it.id} value={draft} disabled={!canReply} aria-label="회신" placeholder="회신 내용을 적어 주세요"
                     onChange={e => setDrafts(d => ({ ...d, [it.id]: e.target.value }))}
                     className="min-w-0 flex-1 resize-y rounded-md border border-[#C9D6DE] bg-[#F7FBFC] px-2 py-1 text-[14px] text-[#10263A] outline-none focus:border-[#0E6B78] focus:bg-white" />
                   {canReply && (
