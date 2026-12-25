@@ -7,6 +7,7 @@ import { HOURS, KPI, KPIS, aggregate, fmtU } from "../../lib/analysis";
 import { KPI_HELP } from "../../lib/help";
 import { compareTo, partInsights, personInsights, pointRows, teamInsights, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
+import { useCap } from "../../lib/xl/cap";
 import { useAnalysis } from "./Layout";
 import { COMPARE_ITEMS } from "./Person";
 import { ActivityCard, Card, FeeRanks, Insights, KpiCard, MissedRank, VoiceList, YearCompare } from "./ui";
@@ -16,7 +17,7 @@ const RANKED = ["perDay", "feePerDay", "score", "missRate"];
 
 /** 개인별 분석의 「팀원전체」와 치료실 전체(part). 한 사람 화면에 나오는 것을 모두 합쳐서, 또 사람마다 나란히 보여 준다. 지표를 누르면 그 순서로 줄 세우고, 이름을 누르면 그 사람 화면으로 간다. */
 export default function Everyone({ part, onPick }: { part: string; onPick: (id: number) => void }) {
-  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis(), { today } = useSession();
+  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis(), { today } = useSession(), cap = useCap();
   const [by, setBy] = useState("");
   const g = useMemo(() => {
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -130,7 +131,7 @@ export default function Everyone({ part, onPick }: { part: string; onPick: (id: 
       <Card title="팀원별 한눈에 보기" sub="이름을 누르면 펼쳐져요">
         <div className="grid items-start gap-2 md:grid-cols-2">
           {g.says.map(({ m, a: x, items }) => (
-            <details key={m.id} className="rounded-md border border-[#DCE5EA] px-3 py-2 open:bg-[#FAFCFD]">
+            <details key={m.id} open={cap || undefined} className="rounded-md border border-[#DCE5EA] px-3 py-2 open:bg-[#FAFCFD]">
               <summary className="cursor-pointer text-[15px]"><span className="mr-2 inline-block size-2.5 rounded-full" style={{ background: PART_COLOR[m.part] }} /><b>{m.name}</b><span className="ml-2 text-[14px] text-[#5B7180]">하루 {num(KPI.perDay.get(x))}명 · 미실시율 {num(KPI.missRate.get(x))}% · {num(KPI.score.get(x))}점</span></summary>
               <div className="mt-2"><Insights items={items} /></div>
             </details>

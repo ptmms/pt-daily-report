@@ -1,6 +1,7 @@
 // 분석 화면의 모든 내용을 엑셀 한 파일로. 앞쪽 시트는 계산 결과, 「상세내역」은 고쳐서 다시 올릴 수 있는 원본이다.
 import { MAIN_TX, type Member, PARTS, itemLabel, ITEM_KEYS } from "../domain";
 import { voiceEntries } from "../components/VoicePopup";
+import type { Sheet } from "./xl/book";
 import type { Ctx } from "../pages/analysis/Layout";
 import { stayNote } from "../pages/analysis/ui";
 import { type Agg, DOW, HOURS, KPI, KPIS, aggregate, delta } from "./analysis";
@@ -20,7 +21,8 @@ const ranks = (who: Cell[], a: Agg): Cell[][] => RANKS.flatMap(([l, get, money, 
 const kpiHead = KPIS.map(k => `${k.label}(${k.unit})`);
 const kpis = (a: Agg): Cell[] => KPIS.map(k => r1(k.get(a)));
 
-export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
+/** screens 는 화면을 그대로 옮긴 시트들이다. 맨 앞에 두고, 셈하기 좋은 표는 그 뒤에 둔다. */
+export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string, screens: Sheet[]) {
   const { cfg, members, cur, prev, data, was } = ctx;
   const agg = (list: Member[]) => aggregate(cur.idx, list, cur.dates, cfg);
   const old = (list: Member[]) => (prev ? aggregate(prev.idx, list, prev.dates, cfg) : null);
@@ -30,9 +32,11 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
     .map(g => { const list = g.people.map(x => x.m); return { ...g, list, a: agg(list), p: old(list) }; });
   const active = each.filter(x => x.a.pd), cmp = compareTo(active, team), weekdays = weekdaysOf(cur.dates, today);
   const wb = newBook();
+  wb.push(...screens);
 
   addSheet(wb, "안내", [
     ["물리치료팀 분석"], ["기간", `${cur.from} ~ ${cur.to}`], [was === "지난 기간" ? "비교 기간" : `비교 기간(${was})`, prev ? `${prev.from} ~ ${prev.to}` : ""], [],
+    ["시트 보는 방법"], ["앞쪽", "녹색 이름표의 시트는 분석 화면을 그래프까지 그대로 옮긴 것이에요."], ["뒤쪽", "회색 이름표의 시트는 숫자를 셈하거나 거르기 좋게 정리한 표예요."], [],
     ["고쳐서 다시 올리는 방법"],
     ["1", "「상세내역」 시트의 내용을 고치거나 줄을 더해 저장해요."],
     ["2", "분석 화면의 「엑셀 올리기」로 이 파일을 고르면 바뀔 내용을 먼저 보여 줘요. 확인을 누르면 반영되고 분석이 다시 계산돼요."],
@@ -99,7 +103,7 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
 
   if (data) {
     const d = deep({ cur, prev, list: members, team: members, cfg, data, today }), avg = (n: number, of: number) => (of ? r1(n / of) : "");
-    addSheet(wb, "분석 더보기", [
+    addSheet(wb, "분석 더보기 표", [
       ["더 찾아본 내용"], ...says(deepInsights(d)),
       [], ["요일·시간 붐빔표", "하루 평균 스케줄 환자(명)"], ["요일", ...HEAT_HOURS.map(h => `${h}시`)], ...[1, 2, 3, 4, 5, 6, 0].map(i => [DOW[i], ...HEAT_HOURS.map(h => avg(d.heat.get(`${i}|${h}`) ?? 0, d.dowDays[i]))] as Cell[]),
       [], ["미실시율(%)"], ["시간", ...HEAT_HOURS.map(h => `${h}시`)], ["비율", ...HEAT_HOURS.map(h => (d.missHour.get(h) ? r1(pct(d.missHour.get(h)!)) : ""))], ["요일", ...DOW], ["비율", ...d.missDow.map(r => (r.of ? r1(pct(r)) : ""))],
@@ -124,4 +128,4 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
   return wb;
 }
 
-export const downloadAnalysis = (ctx: Omit<Ctx, "act">, today: string) => download(analysisWorkbook(ctx, today), `물리치료팀_분석_${ctx.cur.from}_${ctx.cur.to}.xlsx`);
+export const downloadAnalysis = (ctx: Omit<Ctx, "act">, today: string, screens: Sheet[]) => download(analysisWorkbook(ctx, today, screens), `물리치료팀_분석_${ctx.cur.from}_${ctx.cur.to}.xlsx`);

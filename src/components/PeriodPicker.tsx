@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { type Period, SPAN_PERIODS, addDays, dateKo, periodRange, shiftSpan, spanOf } from "../domain";
 import { useSession } from "../lib/session";
+import { useCap } from "../lib/xl/cap";
 import { inputCls } from "./fields";
 
 const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78]";
@@ -33,10 +34,11 @@ export function usePeriod(first: Period = "month", days = 30, date = "") {
 export type PeriodState = ReturnType<typeof usePeriod>;
 
 export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, small, side }: { /** 같은 줄 끝에 놓을 단추 */ side?: ReactNode; p: PeriodState; periods?: [Period, string][]; onPeriod?: () => void; small?: boolean }) {
-  const { period, base, custom } = p, ok = (v: string) => /^20\d\d-/.test(v), today = useSession().today;
+  const { period, base, custom } = p, ok = (v: string) => /^20\d\d-/.test(v), today = useSession().today, cap = useCap();
+  if (cap) return <p className="text-[15px] font-semibold text-[#10263A]">{dateKo(p.from)}{p.from !== p.to && ` ~ ${dateKo(p.to)}`}</p>;
   return (
     <div className="inline-grid min-w-0 max-w-full justify-items-start gap-1.5">
-    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+    <div data-xl="skip" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       <div role="radiogroup" aria-label="조회 기간" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE] [&>button]:whitespace-nowrap">
         {periods.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={period === k} onClick={() => { p.choose(k); onPeriod?.(); }}
           className={`border-l border-[#C9D6DE] first:border-l-0 ${small ? "px-3 py-1.5 text-[14px]" : "px-3.5 py-2 text-[15px]"} ${period === k ? "bg-[#10263A] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}

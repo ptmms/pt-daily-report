@@ -12,6 +12,12 @@ export type RangeData = {
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
 const memo = new Map<string, RangeData>();
 
+/** 기간의 자료를 한 번 읽는다. 빠진 칸은 처음 값으로 채운다. */
+export async function fetchRange(from: string, to: string): Promise<RangeData> {
+  const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
+  return { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], halves: r.halves ?? [], config: mergeConfig(r.config) };
+}
+
 /**
  * 기간의 보고서를 불러온다. poll 초마다 「바뀐 게 있는지」만 짧게 묻고, 바뀌었을 때만 전체를 다시 읽는다.
  * 새로 읽는 동안에도 보던 내용은 그대로 둔다.
@@ -34,8 +40,7 @@ export function useRange(from: string, to: string, poll = 0) {
     setBusy(true);
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
-        const d = { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], halves: r.halves ?? [], config: mergeConfig(r.config) };
+        const d = await fetchRange(from, to);
         memo.set(`${from}|${to}`, d);
         if (latest.current === `${from}|${to}`) { setData(d); setShownKey(`${from}|${to}`); setError(""); }
         break;

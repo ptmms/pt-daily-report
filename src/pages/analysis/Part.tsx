@@ -7,13 +7,14 @@ import { partInsights } from "../../lib/insights";
 import { ActivityCard, Card, FeeRanks, YearCompare, Insights, KpiCard, MissedRank, RankList } from "./ui";
 import Tip from "../../components/Tip";
 import { HELP, KPI_HELP } from "../../lib/help";
+import { useCap } from "../../lib/xl/cap";
 import { useAnalysis } from "./Layout";
 
 const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
 const CARDS = ["treated", "perDay", "missRate", "feePerDay", "score", "endRate"];
 
 export default function Part() {
-  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis(), cap = useCap();
   const [sel, setSel] = useState("");
   const r = useMemo(() => {
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -51,8 +52,9 @@ export default function Part() {
     return { team, parts, charts: { perDay, radar, trend, fee } };
   }, [cfg, members, cur, prev]);
 
-  const chosen = r.parts.find(g => g.part === sel) ?? r.parts[0];
-  const ins = useMemo(() => (chosen ? partInsights(chosen, r.team) : []), [chosen, r.team]);
+  const one = r.parts.find(g => g.part === sel) ?? r.parts[0];
+  // 엑셀에는 모든 치료실을 차례로 넣는다.
+  const detail = useMemo(() => (cap ? r.parts : one ? [one] : []).map(g => ({ chosen: g, ins: partInsights(g, r.team) })), [cap, one, r]);
 
   if (!r.team.pd) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에는 보고가 없어요. 기간을 바꿔 보세요.</p>;
   return (
@@ -71,7 +73,7 @@ export default function Part() {
             <tbody>
               {[...r.parts.map(g => ({ key: g.part, color: PART_COLOR[g.part], n: g.list.length, a: g.a })), { key: "팀 전체", color: "#10263A", n: members.length, a: r.team }].map(row => (
                 <tr key={row.key} onClick={() => row.key !== "팀 전체" && setSel(row.key)}
-                  className={`border-t border-[#E6ECF0] ${row.key === "팀 전체" ? "border-t-2 border-t-[#10263A] font-semibold" : `cursor-pointer ${chosen?.part === row.key ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}`}>
+                  className={`border-t border-[#E6ECF0] ${row.key === "팀 전체" ? "border-t-2 border-t-[#10263A] font-semibold" : `cursor-pointer ${!cap && one?.part === row.key ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}`}>
                   <th scope="row" className="px-3 py-2 text-left"><span className="mr-2 inline-block size-2.5 rounded-full" style={{ background: row.color }} />{row.key}</th>
                   <td className="px-3 py-2 text-right tabular-nums">{row.n}명</td>
                   <td className="px-3 py-2 text-right tabular-nums">{row.a.pd}</td>
@@ -89,8 +91,8 @@ export default function Part() {
       </div>
       <Card title="날짜별 1인 치료 환자" sub="그날 보고한 사람 기준"><Chart config={r.charts.trend} label="치료실별 날짜별 추이" /></Card>
 
-      {chosen && (
-        <section className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-[#EAF2F5] p-4">
+      {detail.map(({ chosen, ins }) => (
+        <section key={cap ? chosen.part : "one"} className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-[#EAF2F5] p-4">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="mr-2 text-[18px] font-bold"><Tip text={HELP["치료실 자세히"]}>치료실 자세히</Tip></h2>
             {r.parts.map(g => (
@@ -127,11 +129,11 @@ export default function Part() {
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 lg:grid-cols-3">
             <MissedRank a={chosen.a} />
             <FeeRanks a={chosen.a} cfg={cfg} />
-            <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
+            <Card title="환자사건"><RankList rows={top(chosen.a.incidents, cap ? 99 : 5)} empty="환자사건이 없어요." /></Card>
           </div>
           <ActivityCard key={chosen.part} members={chosen.list} />
         </section>
-      )}
+      ))}
     </div>
   );
 }

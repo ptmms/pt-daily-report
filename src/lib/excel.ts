@@ -1,6 +1,7 @@
 // 엑셀(.xlsx) 내려받기·올리기. 올리기는 「상세내역」 시트를 읽어 보고서를 다시 만든다.
 // 열은 머리글 이름으로 찾으므로, 예전 8칸 양식 파일도 그대로 올라간다.
 import * as XLSX from "xlsx";
+import { type Book, type Cell, tableSheet } from "./xl/book";
 import {
   type Config, type EndReport, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
@@ -8,7 +9,8 @@ import {
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
 
 export const DETAIL_HEAD = ["날짜", "이름", "항목", "환자명", "구분", "세부", "내용", "값", "외래/입원", "선택항목", "환자경험"];
-export type Cell = string | number;
+export type { Cell };
+export { download } from "./xl/book";
 const WIDTHS = [12, 8, 12, 10, 10, 16, 30, 8, 10, 24, 10];
 
 const L = {
@@ -60,9 +62,8 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
 const metricHead = (cfg: Config) => [...ITEM_KEYS.map(k => ITEM_LABEL[k]), ...cfg.items.map(i => i.label)];
 const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map(k => m[k] ?? 0), ...cfg.items.map(i => m[`custom:${i.id}`] ?? 0)];
 
-export const newBook = () => XLSX.utils.book_new();
-export const sheet = (rows: Cell[][], widths: number[]) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map(w => ({ wch: w })); return ws; };
-export const addSheet = (wb: XLSX.WorkBook, name: string, rows: Cell[][], widths: number[]) => XLSX.utils.book_append_sheet(wb, sheet(rows, widths), name);
+export const newBook = (): Book => [];
+export const addSheet = (wb: Book, name: string, rows: Cell[][], widths: number[]) => { wb.push(tableSheet(name, rows, widths)); };
 
 /** 올릴 때 읽는 「상세내역」 시트의 줄. */
 export function detailSheet(d: RangeData, from: string, to: string): Cell[][] {
@@ -103,10 +104,10 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   }
   summary.push([], ["치료 구분", "치료항목", "풀네임", "코드", "금액(원)"], ...cfg.fees.map(f => [f.group, f.name, f.full, f.code, f.price]));
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, sheet(daily, [12, 10, 8, ...daily[0].slice(3).map(() => 12)]), "일일집계");
-  XLSX.utils.book_append_sheet(wb, sheet(detail, WIDTHS), "상세내역");
-  XLSX.utils.book_append_sheet(wb, sheet(summary, [10, 8, 10, ...summary[0].slice(3).map(() => 12)]), "수가및점수통계");
+  const wb = newBook();
+  addSheet(wb, "일일집계", daily, [12, 12, 10, ...daily[0].slice(3).map(() => 12)]);
+  addSheet(wb, "상세내역", detail, WIDTHS);
+  addSheet(wb, "수가및점수통계", summary, [12, 14, 24, ...summary[0].slice(3).map(() => 13)]);
   return wb;
 }
 
@@ -129,11 +130,9 @@ export function templateWorkbook(cfg: Config) {
     ["2026-12-01", "이영민", L.activity, "", "긍정", "", "신입 치료사 교육을 도움", "", "", "", ""],
     ["2026-12-01", "이영민", L.attendance, "", "", "", "", 5, "", "", ""],
   ];
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([DETAIL_HEAD, ...ex]);
-  ws["!cols"] = WIDTHS.map(w => ({ wch: w }));
-  XLSX.utils.book_append_sheet(wb, ws, "상세내역");
-  const guide = XLSX.utils.aoa_to_sheet([
+  const wb = newBook();
+  addSheet(wb, "상세내역", [DETAIL_HEAD, ...ex], WIDTHS);
+  addSheet(wb, "작성법", [
     ["항목", "쓰는 칸"],
     [L.startFlag, "값=오전반휴 / 오후반휴 / 점심시간 활성화"],
     [L.schedule, `구분=시간(08:30), 세부=30분 텀 또는 20분 텀, 내용=환자명, 외래/입원, 선택항목=${MAIN_TX.join(",")} 중 쉼표로`],
@@ -145,13 +144,9 @@ export function templateWorkbook(cfg: Config) {
     [L.consult, "환자명, 외래/입원, 선택항목=상담내용 쉼표로(기타면 내용에 적기), 환자경험=O"],
     [L.activity, "구분=긍정/부정, 내용=사유. 점수는 팀장이 현황판에서 수락해야 반영돼요"], [L.attendance, "값=근태 점수(기타 활동 점수는 빼고)"], ["추가 항목", "항목=설정에서 만든 이름, 값 또는 내용"],
     [], ["주의", "올리면 파일에 있는 날짜·이름의 보고는 파일 내용으로 바뀌어요."],
-  ]);
-  guide["!cols"] = [{ wch: 12 }, { wch: 90 }];
-  XLSX.utils.book_append_sheet(wb, guide, "작성법");
+  ], [16, 100]);
   return wb;
 }
-
-export const download = (wb: XLSX.WorkBook, name: string) => XLSX.writeFile(wb, name, { compression: true });
 
 export type ImportResult = {
   reports: { date: string; memberId: number; kind: "start" | "end"; data: unknown }[];

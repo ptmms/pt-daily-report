@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
-import { NavLink, Outlet, useOutletContext } from "react-router";
+import { createContext, useContext, useMemo, useState } from "react";
+import { NavLink, Outlet } from "react-router";
 import ExcelTools from "../../components/ExcelTools";
 import PeriodPicker, { type PeriodState, usePeriod } from "../../components/PeriodPicker";
 import type { Config, Member } from "../../domain";
 import { type RangeData, dayIndex, reportingMembers, useRange } from "../../lib/adminData";
 import { datesOf } from "../../lib/analysis";
+import { useScreens } from "../../components/Screens";
 import Tip from "../../components/Tip";
 import { prevRange } from "../../lib/period";
 import { useSession } from "../../lib/session";
@@ -18,7 +19,8 @@ export type Ctx = {
   act: { span: PeriodState; data: RangeData | null; error: string; reload: () => void };
   prev: { idx: ReturnType<typeof dayIndex>; dates: string[]; from: string; to: string } | null;
 };
-export const useAnalysis = () => useOutletContext<Ctx>();
+const Shared = createContext<Ctx | null>(null);
+export const useAnalysis = () => useContext(Shared)!;
 
 const tab = ({ isActive }: { isActive: boolean }) =>
   `-mb-px shrink-0 whitespace-nowrap border-b-[3px] px-4 py-2.5 text-[16px] font-semibold ${isActive ? "border-[#0E6B78] text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`;
@@ -43,12 +45,13 @@ export default function AnalysisLayout() {
     };
   }, [cur.data, cur.error, prev.data, from, to, pf, pt, yearly, today]);
 
-  // 세 가지 분석을 모두 담은 엑셀. 비교 기간까지 다 읽은 뒤에만 만든다.
+  const { draw, holder } = useScreens();
+  // 모든 분석 화면과 그래프, 계산한 표를 담은 엑셀. 비교 기간까지 다 읽은 뒤에만 만든다.
   const ready = !!ctx?.prev && cur.data?.version !== undefined && !cur.stale && !prev.stale;
   const make = async () => {
     if (!ctx) return;
-    const x = await import("../../lib/excelAnalysis");
-    x.downloadAnalysis(ctx, today);
+    const [x, s] = await Promise.all([import("../../lib/excelAnalysis"), import("./sheets")]);
+    x.downloadAnalysis(ctx, today, await draw(s.analysisScreens(ctx)));
   };
 
   return (
@@ -68,7 +71,7 @@ export default function AnalysisLayout() {
       </nav>
       {can("excel") && ctx && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} make={make} disabled={!ready} onImported={() => { cur.reload(); prev.reload(); act.reload(); }} /></div>}
       {cur.error && !cur.data && <p className="mt-4 text-[#A42A22]">{cur.error}</p>}
-      {!ctx ? <div className="mt-5 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : <div className="mt-5"><Outlet context={{ ...ctx, act: { span: actSpan, data: act.data, error: act.error, reload: () => { act.reload(); cur.reload(); } } } satisfies Ctx} /></div>}
+      {!ctx ? <div className="mt-5 h-[480px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : <Shared.Provider value={{ ...ctx, act: { span: actSpan, data: act.data, error: act.error, reload: () => { act.reload(); cur.reload(); } } }}><div className="mt-5"><Outlet /></div>{holder}</Shared.Provider>}
     </main>
   );
 }

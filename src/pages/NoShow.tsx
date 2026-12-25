@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PART_COLOR, dateKo, num } from "../domain";
 import PeriodPicker, { usePeriod } from "../components/PeriodPicker";
 import { SendKakao, SendSms, SmsHistory, SmsSetting } from "../components/SmsPanel";
@@ -52,6 +52,7 @@ export default function NoShow() {
   const [yearly, setYearly] = useState(false);
   const [old, setOld] = useState<{ key: string; data: NoShowData } | null>(null);
   const [panel, setPanel] = useState<"" | "sms" | "log">("");
+  const page = useRef<HTMLElement>(null);
 
   const load = useCallback((a: string, b: string) => api<NoShowData>(`/api/noshow?from=${a}&to=${b}`), []);
   useEffect(() => {
@@ -116,7 +117,7 @@ export default function NoShow() {
   });
 
   return (
-    <main className="mx-auto max-w-[1320px] px-4 pb-16 pt-6 sm:px-6">
+    <main ref={page} className="mx-auto max-w-[1320px] px-4 pb-16 pt-6 sm:px-6">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -141,21 +142,21 @@ export default function NoShow() {
       {yearly && data && old && old.key === oldKey && <Suspense fallback={<div className="mt-3 h-72 animate-pulse rounded-lg bg-white" />}><NoShowYear stats={stats} now={kind ? data.list.filter(x => x.type === kind) : data.list} was={kind ? old.data.list.filter(x => x.type === kind) : old.data.list} dates={[from, to]} wasDates={[pf, pt]} unfinished={to > today} /></Suspense>}
 
       <section className="mt-3 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+        <div data-xl="skip" className="flex flex-wrap items-center gap-2 px-4 py-2.5">
           <span className="text-[14px] text-[#5B7180]">{chosen.length ? `환자 ${chosen.length}명을 골랐어요` : "보낼 환자를 표에서 골라 주세요"}</span>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <button type="button" disabled={!chosen.length} title={chosen.length ? undefined : "환자를 고르고 눌러 주세요"} onClick={() => setSending("kakao")} className="h-9 rounded-md bg-[#FEE500] px-3.5 text-[14px] font-semibold text-[#191600] hover:brightness-95 disabled:opacity-50">카카오톡으로 보내기</button>
             <button type="button" disabled={!chosen.length || !data?.smsReady} title={!data?.smsReady ? "팀장이 「자동 문자 설정」에서 문자 연결을 먼저 해야 해요" : chosen.length ? undefined : "환자를 고르고 눌러 주세요"} onClick={() => setSending("sms")} className="h-9 rounded-md bg-[#0E6B78] px-3.5 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-45">문자 보내기</button>
-            <button type="button" disabled={busy || !data} onClick={() => run(async () => { (await excel()).downloadNoShow(shown, from, to); return "엑셀 파일을 내려받았어요"; })} className={btn}>엑셀 다운로드</button>
+            <button type="button" disabled={busy || !data} onClick={() => run(async () => { const [x, { copyScreen }] = await Promise.all([excel(), import("../lib/xl/frame")]); x.downloadNoShow(shown, from, to, page.current ? await copyScreen(page.current, "부도율관리 화면") : undefined); return "엑셀 파일을 내려받았어요"; })} className={btn}>엑셀 다운로드</button>
             <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-[#0E6B78]`}>엑셀 업로드<input type="file" accept=".xlsx" disabled={busy} className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
             <button type="button" aria-expanded={panel === "log"} onClick={() => setPanel(p => (p === "log" ? "" : "log"))} className={`${btn} ${panel === "log" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>보낸 문자</button>
             <button type="button" aria-expanded={panel === "sms"} onClick={() => setPanel(p => (p === "sms" ? "" : "sms"))} className={`${btn} ${panel === "sms" ? "border-[#0E6B78] bg-[#E3F0F2]" : ""}`}>자동 문자 설정</button>
           </div>
         </div>
-        {(msg.ok || msg.error) && <p role="status" className={`px-4 pb-2 text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok}</p>}
-        {panel && data && <div className="border-t border-[#E3EAEE] p-4">{panel === "sms" ? <SmsSetting limit={data.limit} onChanged={reload} /> : <SmsHistory tick={tick} />}</div>}
+        {(msg.ok || msg.error) && <p data-xl="skip" role="status" className={`px-4 pb-2 text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok}</p>}
+        {panel && data && <div data-xl="skip" className="border-t border-[#E3EAEE] p-4">{panel === "sms" ? <SmsSetting limit={data.limit} onChanged={reload} /> : <SmsHistory tick={tick} />}</div>}
         {plan && (
-          <div aria-label="올릴 내용 확인" className="mx-4 mb-3 rounded-md border border-[#C9D6DE] bg-[#FAFCFD] p-3 text-[14px]">
+          <div data-xl="skip" aria-label="올릴 내용 확인" className="mx-4 mb-3 rounded-md border border-[#C9D6DE] bg-[#FAFCFD] p-3 text-[14px]">
             <p className="font-semibold">{plan.patients.length + plan.records.length ? `환자 정보 ${plan.patients.length}명, 새 부도기록 ${plan.records.length}건을 저장해요` : "새로 저장할 내용이 없어요"}{plan.same > 0 && <span className="ml-2 font-normal text-[#5B7180]">이미 있는 기록 {plan.same}건은 넘겨요</span>}</p>
             {plan.patients.length > 0 && <p className="mt-1 max-h-24 overflow-y-auto text-[#3B5566]">{plan.patients.slice(0, 100).map(p => `${p.name} ${p.phone && phoneText(p.phone)}${p.watch ? ` ${WATCH_LABEL[p.watch]}` : ""}`).join(", ")}</p>}
             {plan.records.length > 0 && <p className="mt-1 max-h-24 overflow-y-auto text-[#3B5566]">{plan.records.slice(0, 100).map(x => `${x.date} ${x.name}${x.reason && `(${x.reason})`}`).join(", ")}{plan.records.length > 100 && " 등"}</p>}

@@ -77,6 +77,7 @@ export default function ExcelTools({ from, to, canUpload, onImported, large, mak
           </label>
         )}
         <button onClick={template} disabled={!!busy} className={cls}>빈 양식</button>
+        {busy === "down" && make && <span role="status" className="text-[14px] text-[#5B7180]">화면과 그래프를 엑셀로 옮기는 중이에요. 긴 기간은 20초쯤 걸려요</span>}
         {msg.ok && <span className="text-[14px] text-[#0B6B4F]">{msg.ok}</span>}
         {msg.error && <span role="alert" className="text-[14px] text-[#A42A22]">{msg.error}</span>}
       </div>

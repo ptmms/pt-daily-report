@@ -3,12 +3,14 @@ import * as XLSX from "xlsx";
 import { addDays, nameKey, todayKst } from "../domain";
 import { type Booked, type Limit, type NoShow, type NoShowPatient, type NoShowRow, WATCH_LABEL, type Watch, kindsText, mobile, phoneText } from "../noshow";
 import { addSheet, cellDate, download, newBook } from "./excel";
+import type { Sheet } from "./xl/book";
 
 const PATIENTS = "부도환자", RECORDS = "부도기록";
 export type NoShowData = { list: NoShow[]; booked: Booked; patients: NoShowPatient[]; limit: Limit; canLimit: boolean; smsReady: boolean; /** 등록해 둔 알림톡 템플릿. 없으면 null */ kakao: string | null };
 
-export function downloadNoShow(rows: NoShowRow[], from: string, to: string) {
-  const wb = newBook();
+/** screen: 보고 있는 화면을 옮긴 시트. 맨 앞에 두고, 올릴 때는 읽지 않는다. */
+export function downloadNoShow(rows: NoShowRow[], from: string, to: string, screen?: Sheet) {
+  const wb = screen ? [screen] : newBook();
   addSheet(wb, PATIENTS, [["환자 이름", "입원/외래", "부도횟수", "스케줄 횟수", "부도율(%)", "치료실", "담당치료사", "부도사유", "주시환자", "주시 설정", "전화번호", "마지막 부도"],
     ...rows.map(r => [r.name, kindsText(r), r.count, r.booked, Math.round(r.rate * 10) / 10, r.parts.join(", "), r.staff.join(", "), r.reasons.map(([k, n]) => `${k} ${n}`).join(", "), r.watch ? "O" : "", WATCH_LABEL[r.mode], r.phone && phoneText(r.phone), r.last])],
   [14, 16, 10, 12, 10, 16, 18, 34, 10, 12, 16, 13]);

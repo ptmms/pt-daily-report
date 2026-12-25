@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import EndReportForm from "../../components/EndReportForm";
 import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
@@ -36,6 +37,7 @@ export default function Dashboard() {
   const [picked, setPicked] = useState<number[]>([]);
   const [more, setMore] = useState(false);
   const [countError, setCountError] = useState("");
+  const page = useRef<HTMLElement>(null);
   // 지시사항은 하루 단위: 일별이면 그날, 기간이면 오늘로 보낸다.
   const sendDate = single ? from : today;
   // 휴가 표시: 일별이면 그날, 기간이면 오늘(기간 안에 있을 때)을 기준으로 한다.
@@ -93,6 +95,14 @@ export default function Dashboard() {
   const gate = useActivityGate(toAccept, open?.key === "activity", reload);
   const show = (next: typeof open) => (next?.key === "activity" ? setOpen(next) : gate.close(() => setOpen(next)));
   const cols = (view?.ordered.length ?? 0) + 4;
+  // 엑셀: 보고 있는 현황판(더보기 통계까지 펴서)과, 올릴 때 읽는 자료 시트
+  const make = async () => {
+    if (!data || !page.current) return;
+    const [x, { copyScreen }] = await Promise.all([import("../../lib/excel"), import("../../lib/xl/frame")]);
+    flushSync(() => setMore(true));
+    try { x.download([await copyScreen(page.current, "현황판"), ...x.buildWorkbook(data, from, to)], `물리치료팀_업무보고_${from}_${to}.xlsx`); }
+    finally { setMore(more); }
+  };
   // 평균 = 합계 ÷ 적용인원. 줄마다 정한 수, 맨 위에 정한 수, 표에 나온 사람 수 순서로 쓴다.
   const people = (key: string) => view?.config.boardCounts[key] ?? view?.config.boardCounts["*"] ?? Math.max(1, view?.ordered.length ?? 1);
   async function saveCount(key: string, raw: string) {
@@ -112,13 +122,13 @@ export default function Dashboard() {
   const muted = <span className="text-[#C2CFD7]">0</span>;
 
   return (
-    <main className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
+    <main ref={page} className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
       {gate.dialog}
-      {busy && data && <span className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
+      {busy && data && <span data-xl="skip" className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <h1 className="text-[22px] font-bold tracking-[-0.02em]">통합 현황판</h1>
         <PeriodPicker p={span} small onPeriod={() => show(null)} />
-        {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
+        {can("excel") && <div data-xl="skip" className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} make={make} disabled={!view || stale} /></div>}
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">
@@ -132,7 +142,7 @@ export default function Dashboard() {
         {view && data && <VoicePopup reports={data.reports} members={data.members} />}
         {pending.length > 0 && <button type="button" onClick={() => setOpen({ key: "activity", memberId: pending[0].id })} className="rounded-md bg-[#FFE3A3] px-3 py-0.5 font-semibold text-[#5E4500] hover:brightness-95">기타 활동 수락 전: {pending.map(m => m.name).join(", ")}</button>}
         {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
-        <span className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
+        <span data-xl="skip" className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
       </div>
       {countError && <p role="alert" className="mt-2 text-[#A42A22]">{countError}</p>}
       {error && !data && <p className="mt-4 text-[#A42A22]">{error}</p>}
@@ -169,7 +179,7 @@ export default function Dashboard() {
                   return (
                     <th key={m.id} className={`border-l border-[#E6ECF0] px-3 py-1.5 text-right align-bottom ${off ? "bg-[#FCE8EF]" : ""}`} style={{ boxShadow: `inset 0 3px 0 ${PART_COLOR[m.part]}` }}>
                       {admin ? (
-                        <button type="button" aria-pressed={picked.includes(m.id)} onClick={() => togglePick(m.id)} title="눌러서 지시사항 받을 사람으로 고르기"
+                        <button type="button" data-xl="keep" aria-pressed={picked.includes(m.id)} onClick={() => togglePick(m.id)} title="눌러서 지시사항 받을 사람으로 고르기"
                           className={`-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 text-[15px] font-semibold underline decoration-dotted underline-offset-4 ${picked.includes(m.id) ? "bg-[#FCE7A8] text-[#5E4500]" : "hover:bg-[#FFF4D0]"}`}>
                           {picked.includes(m.id) && <span aria-hidden>✓</span>}{offMark}{halfMark}{m.name}
                         </button>
@@ -285,7 +295,7 @@ export default function Dashboard() {
               })}
             </tfoot>
           </table>
-          <button type="button" aria-expanded={more} onClick={() => setMore(v => !v)}
+          <button type="button" data-xl="skip" aria-expanded={more} onClick={() => setMore(v => !v)}
             className="sticky left-0 block w-full max-w-[calc(100vw-2rem)] border-t border-[#E6ECF0] px-4 py-2.5 text-center text-[15px] font-semibold text-[#0E6B78] hover:bg-[#EEF6F7]">
             {more ? "접기 ▲" : `더보기 ▼ 계산한 통계 ${EXTRA_STATS.length}개`}
           </button>
@@ -317,7 +327,7 @@ function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onS
       <div className="mb-2 flex items-center gap-3">
         <h3 className="text-[16px] font-semibold"><span style={{ color: PART_COLOR[member.part] }}>{member.name}</span> · {label}</h3>
         {!single && <span className="text-[14px] text-[#5B7180]">값이 있는 날 {shown.length}일</span>}
-        <button onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
+        <button data-xl="skip" onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
       </div>
       {!shown.length && <p className="text-[15px] text-[#5B7180]">이 기간에는 적힌 내용이 없어요.</p>}
       <div className="grid gap-2">
@@ -390,7 +400,7 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
       </fieldset>
       {itemKey === "activity" && <ActivityDecision key={`${day.mark?.state}|${day.mark?.points}`} end={day.end} mark={day.mark} memberId={member.id} date={date} leader={leader} unsaved={dirty} onSaved={onSaved} />}
       {canEdit && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div data-xl="skip" className="mt-2 flex flex-wrap items-center gap-2">
           <span aria-live="polite" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? (dirty ? "고친 내용이 있어요" : "")}</span>
           <span className="ml-auto" />
           {dirty && <button onClick={undo} disabled={busy} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] hover:border-[#0E6B78]">고친 내용 버리기</button>}
@@ -439,7 +449,7 @@ function InstructionPanel({ date, members, picked, setPicked, sent, onSent }: {
   }
 
   return (
-    <section aria-label="팀장 지시사항 보내기" className="mt-3 overflow-hidden rounded-lg border border-[#E8C86A] bg-[#FFF8E1]">
+    <section data-xl="skip" aria-label="팀장 지시사항 보내기" className="mt-3 overflow-hidden rounded-lg border border-[#E8C86A] bg-[#FFF8E1]">
       <div className="flex flex-wrap items-center gap-2 bg-[#FCE7A8] px-3 py-1.5">
         <h2 className="text-[15px] font-bold text-[#5E4500]">팀장 지시사항 · {dateKo(date)}</h2>
         <button type="button" aria-pressed={all} onClick={() => setPicked(all ? [] : members.map(m => m.id))}

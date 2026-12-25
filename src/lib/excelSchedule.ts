@@ -3,13 +3,15 @@ import * as XLSX from "xlsx";
 import { type Config, MAIN_TX, PARTS, type Patient, type StartReport, addDays, makeSlots, schedulePatients, slotPatients } from "../domain";
 import { type Cell, addSheet, cellDate, download, newBook } from "./excel";
 import { type DayData, dayStart, placed } from "./schedule";
+import type { Sheet } from "./xl/book";
 
 const SHEET = "스케줄";
 const HEAD = ["날짜", "치료실", "치료사", "시간", "환자명", "외래/입원", "치료", "간격(분)"];
 const text = (p: Patient) => `${p.name}${p.type ? `(${p.type})` : ""}${p.tx.length ? ` ${p.tx.join("·")}` : ""}`;
 
-export function downloadSchedule(d: DayData, date: string, cfg: Config) {
-  const wb = newBook(), rows: Cell[][] = [HEAD];
+/** screen: 보고 있는 화면을 옮긴 시트. 맨 앞에 두고, 올릴 때는 읽지 않는다. */
+export function downloadSchedule(d: DayData, date: string, cfg: Config, screen?: Sheet) {
+  const wb = screen ? [screen] : newBook(), rows: Cell[][] = [HEAD];
   const list = [...PARTS, "관리"].flatMap(p => d.members.filter(m => m.part === p)).map(m => ({ m, ...dayStart(d, m.id, date) })).filter(x => x.m.role !== "leader" || x.report);
   for (const { m, start } of list) for (const p of schedulePatients(start, cfg.lunch)) rows.push([date, m.part, m.name, p.time, p.name, p.type, p.tx.join(","), start.interval]);
   addSheet(wb, SHEET, rows, [12, 12, 10, 8, 14, 10, 20, 9]);

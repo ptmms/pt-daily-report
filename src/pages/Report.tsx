@@ -183,8 +183,8 @@ export default function Report() {
   // 장비를 고르거나 지운 것은 제출을 누르지 않아도 전체스케줄의 장비사용에 바로 나온다.
   // 이미 낸 보고는 그대로 다시 저장하고, 아직 안 낸 보고는 장비 목록만 따로 적어 둔다(낸 것으로 치지 않는다).
   const gearNow = useMemo(() => equipUses(start, config.lunch), [start, config.lunch]);
-  const gearSig = useMemo(() => JSON.stringify(gearNow.map(u => [u.from, u.to, u.name, u.equip])), [gearNow]);
-  const savedSig = useMemo(() => saved.start && JSON.stringify(equipUses(normalizeStart(saved.start.data), config.lunch).map(u => [u.from, u.to, u.name, u.equip])), [saved.start, config.lunch]);
+  const gearSig = useMemo(() => JSON.stringify(gearNow.map(u => [u.from, u.to, u.name, u.equip, u.type])), [gearNow]);
+  const savedSig = useMemo(() => saved.start && JSON.stringify(equipUses(normalizeStart(saved.start.data), config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type])), [saved.start, config.lunch]);
   const sentSig = useRef(""), pending = useRef<(() => void) | null>(null), day = useRef(date);
   day.current = date;
   // 화면을 떠나거나 날짜를 바꿀 때 기다리던 것이 있으면 바로 보낸다(아래 효과보다 먼저 두어야 먼저 불린다).

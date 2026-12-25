@@ -10,7 +10,7 @@ const btn = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] f
 const TONE = { 추가: "text-[#0B6B4F]", 수정: "text-[#A86A00]", 삭제: "text-[#A42A22]" } as const;
 
 /** 전체스케줄 엑셀 내려받기·올리기. 올리면 달라지는 것을 먼저 보여 주고, 확인해야 저장한다. */
-export default function ScheduleExcel({ date, canUpload, onSaved }: { date: string; canUpload: boolean; onSaved: () => void }) {
+export default function ScheduleExcel({ date, screen, canUpload, onSaved }: { date: string; /** 엑셀 첫 시트에 옮길 화면 */ screen: () => HTMLElement | null; canUpload: boolean; onSaved: () => void }) {
   const { me, today, config, can } = useSession();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -20,7 +20,7 @@ export default function ScheduleExcel({ date, canUpload, onSaved }: { date: stri
     setBusy(what); setMsg({});
     try { await fn(); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(""); }
   };
-  const down = () => run("down", async () => { const [x, d] = await Promise.all([excel(), read(date)]); x.downloadSchedule(d, date, config); setMsg({ ok: "엑셀 파일을 내려받았어요" }); });
+  const down = () => run("down", async () => { const el = screen(), [x, d, { copyScreen }] = await Promise.all([excel(), read(date), import("../lib/xl/frame")]); x.downloadSchedule(d, date, config, el ? await copyScreen(el, "전체스케줄 화면") : undefined); setMsg({ ok: "엑셀 파일을 내려받았어요" }); });
   const pick = (file?: File) => { if (file) run("read", async () => {
     setPlan(null);
     const x = await excel(), who = { all: (await read(date)).all, canReport: can("report"), me: me!.id, today };
@@ -36,7 +36,7 @@ export default function ScheduleExcel({ date, canUpload, onSaved }: { date: stri
     finally { setPlan(null); onSaved(); }
   });
   return (<>
-    <div className="ml-auto flex flex-wrap items-center gap-1.5">
+    <div data-xl="skip" className="ml-auto flex flex-wrap items-center gap-1.5">
       {(msg.ok || msg.error) && <span role="status" className={`text-[14px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok}</span>}
       <button type="button" onClick={down} disabled={!!busy} className={`${btn} border-[#0E6B78] text-[#0B5862]`}>{busy === "down" ? "만드는 중…" : "엑셀 다운로드"}</button>
       {canUpload && <label className={`${btn} inline-flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-[#0E6B78]`}>
@@ -45,7 +45,7 @@ export default function ScheduleExcel({ date, canUpload, onSaved }: { date: stri
       </label>}
     </div>
     {plan && (
-      <section aria-label="올릴 내용 확인" className="w-full rounded-md border border-[#C9D6DE] bg-white p-3 text-[14px]">
+      <section data-xl="skip" aria-label="올릴 내용 확인" className="w-full rounded-md border border-[#C9D6DE] bg-white p-3 text-[14px]">
         <p className="font-semibold">{plan.changes.length ? `지금 스케줄과 다른 ${plan.changes.length}건을 바꿔요 (${(["추가", "수정", "삭제"] as const).map(k => `${k} ${plan.changes.filter(c => c.kind === k).length}건`).join(", ")})` : "바꿀 내용이 없어요"}</p>
         <p className="mt-0.5 text-[#5B7180]">파일에 이름이 있는 치료사의 하루가 파일 내용으로 바뀌어요. 아래를 확인한 뒤 눌러 주세요.</p>
         {plan.changes.length > 0 && (

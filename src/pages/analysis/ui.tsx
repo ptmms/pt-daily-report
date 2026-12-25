@@ -8,6 +8,7 @@ import { HELP, KPI_HELP } from "../../lib/help";
 import SortRank from "../../components/SortRank";
 import { useSession } from "../../lib/session";
 import PeriodPicker from "../../components/PeriodPicker";
+import { useCap } from "../../lib/xl/cap";
 import { useAnalysis } from "./Layout";
 import { voiceEntries } from "../../components/VoicePopup";
 import { activityEntries } from "../../lib/insights";
@@ -81,12 +82,23 @@ const RX_VIEWS = ["전체", "입원", "외래"] as const;
 const rxOf = (x: RxLists, kind: keyof typeof RX_TITLE) => ({ count: x[kind], who: x.who[kind], fees: x[`${kind}Fee`] });
 
 /** 치료항목과 금액. 전체·입원·외래로 나누어 본다. 합계는 목록에 다 안 나온 항목까지 더한 것이다. */
-export function FeeRank({ a, kind, note }: { a: Agg; kind: keyof typeof RX_TITLE; note?: string }) {
-  const [view, setView] = useState<(typeof RX_VIEWS)[number]>("전체"), title = RX_TITLE[kind];
+export function FeeRank(p: { a: Agg; kind: keyof typeof RX_TITLE; note?: string }) {
+  // 엑셀에는 단추로 바꿔 보는 세 가지를 모두 차례로 넣는다.
+  return useCap() ? <Card title={RX_TITLE[p.kind]} sub="금액·건수·인원"><div className="grid gap-4">{RX_VIEWS.map(v => <FeeView key={v} {...p} only={v} />)}</div></Card> : <FeeView {...p} />;
+}
+function FeeView({ a, kind, note, only }: { a: Agg; kind: keyof typeof RX_TITLE; note?: string; only?: (typeof RX_VIEWS)[number] }) {
+  const [view, setView] = useState<(typeof RX_VIEWS)[number]>(only ?? "전체"), title = RX_TITLE[kind];
   const { count, fees, rows, rest } = useMemo(() => {
     const x = rxOf(view === "전체" ? a : a.byType[view], kind), all = sumOf(a[kind]);
     return { ...x, rows: rankRows(x.count, x.who, x.fees), rest: all - sumOf(a.byType.입원[kind]) - sumOf(a.byType.외래[kind]) };
   }, [a, kind, view]);
+  if (only) return (
+    <div>
+      <p className="mb-1 flex justify-between gap-2 rounded-md bg-[#FFF8E8] px-2.5 py-1.5 text-[14px]"><b className="text-[#10263A]">{only}</b>{count.size > 0 && <span className="font-semibold text-[#8A5A00]">금액 합계 {won(sumOf(fees))}</span>}</p>
+      <SortRank label={title} rows={rows} empty={only === "전체" ? undefined : `${only}로 적은 내용이 없어요.`} />
+      {only === "전체" && note && count.size > 0 && <p className="mt-2 text-[13px] leading-snug text-[#7C93A2] [word-break:keep-all]">{note}</p>}
+    </div>
+  );
   return (
     <Card title={title} sub="금액·건수·인원">
       <div role="radiogroup" aria-label={`${title} 입원·외래`} className="mb-2 grid grid-cols-3 overflow-hidden rounded-md border border-[#C9D6DE] text-[14px]">
@@ -101,7 +113,7 @@ export function FeeRank({ a, kind, note }: { a: Agg; kind: keyof typeof RX_TITLE
 }
 /** 마감 보고의 기타 활동. 긍정과 부정으로 나누어 치료사 이름과 건수를 보이고, 이름을 누르면 그 사람의 내용이 펼쳐진다. 기간은 이 칸에서 따로 고른다. */
 export function ActivityCard({ members }: { members: Member[] }) {
-  const { act: { span, data, error, reload } } = useAnalysis(), { leader } = useSession();
+  const { act: { span, data, error, reload } } = useAnalysis(), { leader } = useSession(), cap = useCap();
   const [open, setOpen] = useState<Record<string, number>>({}), [busy, setBusy] = useState(""), [failed, setFailed] = useState("");
   const { sides, points, total, pending } = useMemo(() => {
     const list = activityEntries(data, members);
@@ -136,7 +148,8 @@ export function ActivityCard({ members }: { members: Member[] }) {
                   {who.map(x => <button key={x.m.id} type="button" aria-expanded={pick === x} onClick={() => toggle(kind, x.m.id)}
                     className={`rounded-md border px-3 py-1 text-[15px] ${pick === x ? "border-transparent font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#10263A]"}`} style={pick === x ? { background: color } : undefined}>{x.m.name} <span className="tabular-nums">{x.rows.length}</span></button>)}
                 </div>}
-                {pick && <ul className="mt-2 grid max-h-72 gap-1.5 overflow-y-auto">
+                {cap && who.length > 0 && <ul className="mt-2 grid gap-1.5">{who.flatMap(x => x.rows.map(v => <li key={v.key} className="rounded-md bg-white px-3 py-1.5 text-[15px]"><p className="flex gap-x-2 text-[13px] text-[#6B8392]"><b>{x.m.name}</b><span>{dateKo(v.date)}</span><span className="ml-auto">{v.state}</span></p><p>{v.reason || "사유 없음"}</p></li>))}</ul>}
+                {!cap && pick && <ul className="mt-2 grid max-h-72 gap-1.5 overflow-y-auto">
                   {pick.rows.map(v => (
                     <li key={v.key} className="rounded-md bg-white px-3 py-1.5 text-[15px]">
                       <p className="flex flex-wrap gap-x-2 text-[13px] text-[#6B8392]"><span>{dateKo(v.date)}</span><span className="ml-auto">{v.state}</span></p>
@@ -158,7 +171,7 @@ export function ActivityCard({ members }: { members: Member[] }) {
 export const FeeRanks = ({ a, cfg }: { a: Agg; cfg: Config }) => <><FeeRank a={a} kind="rx" note={stayNote(cfg)} /><FeeRank a={a} kind="sat" /><FeeRank a={a} kind="lunch" /></>;
 /** 칭찬·불만·환자사건의 내용. 여러 사람이면 이름을 함께 적는다. */
 export function VoiceList({ members }: { members: Member[] }) {
-  const { data } = useAnalysis(), [all, setAll] = useState(false);
+  const { data } = useAnalysis(), cap = useCap(), [more, setAll] = useState(false), all = more || cap;
   const voices = useMemo(() => { const ids = new Set(members.map(m => m.id)); return data ? voiceEntries(data.reports.filter(x => ids.has(x.member_id)), members) : []; }, [data, members]);
   return (
     <Card title="칭찬·불만·환자사건" sub={`${voices.length}건`}>
@@ -172,7 +185,7 @@ export function VoiceList({ members }: { members: Member[] }) {
           ))}
         </ul>
       )}
-      {voices.length > 12 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-2 w-full rounded-md border border-[#C9D6DE] py-1.5 text-[15px] font-medium text-[#0B5862] hover:border-[#0E6B78]">{all ? "접기 ▲" : `${voices.length - 12}건 더 보기 ▼`}</button>}
+      {!cap && voices.length > 12 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-2 w-full rounded-md border border-[#C9D6DE] py-1.5 text-[15px] font-medium text-[#0B5862] hover:border-[#0E6B78]">{all ? "접기 ▲" : `${voices.length - 12}건 더 보기 ▼`}</button>}
     </Card>
   );
 }

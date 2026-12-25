@@ -18,10 +18,10 @@ const RANKED = ["perDay", "feePerDay", "score", "missRate"];
 const ALL = "all";
 export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
 
-export default function Person() {
+export default function Person({ first = "" }: { /** 처음에 고를 사람(엑셀에 옮길 때) */ first?: string }) {
   const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const { today } = useSession();
-  const [sel, setSel] = useState("");
+  const [sel, setSel] = useState(first);
   const me = members.find(m => String(m.id) === sel) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
 
   const everyone = sel === ALL || PARTS.some(p => p === sel);
