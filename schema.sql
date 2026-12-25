@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS leaves (
 );
 CREATE INDEX IF NOT EXISTS leaves_member ON leaves (member_id, start_date);
 
--- 개인 설정(추가처방 치료실 고정, 묶음 1~4). value 는 JSON.
+-- 개인 설정(묶음 1~5, 메뉴 순서와 색 등). value 는 JSON.
 CREATE TABLE IF NOT EXISTS member_prefs (
   member_id INTEGER PRIMARY KEY,
   value TEXT NOT NULL,
@@ -261,5 +261,19 @@ CREATE TABLE IF NOT EXISTS activity_marks (
 CREATE TABLE IF NOT EXISTS seen_access (
   member_id INTEGER PRIMARY KEY,
   value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- 휴가 달력의 생일. cal 은 solar(양력) / lunar(음력), month·day 는 그 달력의 월일. yearly 가 1이면 해마다, 0이면 year 한 해만 보인다. member_id 는 넣은 사람.
+CREATE TABLE IF NOT EXISTS team_birthdays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  cal TEXT NOT NULL DEFAULT 'solar',
+  month INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  yearly INTEGER NOT NULL DEFAULT 1,
+  year INTEGER NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );

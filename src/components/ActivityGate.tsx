@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 import { num } from "../domain";
-import { api } from "../lib/api";
+import { api, token } from "../lib/api";
 import { useSession } from "../lib/session";
 
 /** 수락을 기다리는 하루치 기타 활동. points 는 제안 점수, basis 는 보고 있던 내용. */
@@ -61,12 +61,12 @@ export function useActivityGate(pending: PendingActivity[], open: boolean, onSav
 }
 
 /**
- * 팀장이 나갈 때(로그아웃, 창의 X) 수락 전인 기타 활동을 묻는다.
+ * 팀장이 로그인했을 때와 나갈 때(로그아웃, 창의 X) 수락 전인 기타 활동을 묻는다.
  * 브라우저는 X 를 누른 순간에 우리 창을 띄우지 못하게 하므로, 먼저 브라우저의 확인창으로 멈춘다. 「취소」를 누르면 적용·미적용 창이 뜬다.
  */
 export function useLeaveGuard(logout: () => void): { leave: () => void; dialog: ReactNode } {
   const { leader } = useSession();
-  const [ask, setAsk] = useState<{ items: PendingActivity[]; how: "logout" | "close" } | null>(null), [bye, setBye] = useState("");
+  const [ask, setAsk] = useState<{ items: PendingActivity[]; how: "login" | "logout" | "close" } | null>(null), [bye, setBye] = useState("");
   // count: 지금 수락 전인 건수, passed: 이미 답한 건수(그대로면 다시 묻지 않는다), reload: 새로고침은 막지 않는다
   const now = useRef({ count: 0, passed: 0, reload: 0 });
   useEffect(() => {
@@ -82,6 +82,15 @@ export function useLeaveGuard(logout: () => void): { leave: () => void; dialog: 
       setTimeout(() => { loadPending().then(items => { if (!live) return; s.count = items.length; if (items.length) setAsk({ items, how: "close" }); }).catch(() => {}); }, 50);
     };
     check();
+    // 로그인하고 처음 한 번은 바로 묻는다. 같은 창에서 새로고침하면 다시 묻지 않는다.
+    const mark = "pt.asked", me = token.get();
+    let asked = false;
+    try { asked = sessionStorage.getItem(mark) === me; } catch { /* 막힌 저장소 */ }
+    if (!asked) loadPending().then(items => {
+      if (!live) return;
+      try { sessionStorage.setItem(mark, me); } catch { /* 막힌 저장소 */ }
+      if (items.length) setAsk(a => a ?? { items, how: "login" });
+    }).catch(() => {});
     const timer = setInterval(check, 30_000);
     addEventListener(DECIDED, check); addEventListener("keydown", key, true); addEventListener("beforeunload", before); document.addEventListener("visibilitychange", check);
     return () => { live = false; clearInterval(timer); removeEventListener(DECIDED, check); removeEventListener("keydown", key, true); removeEventListener("beforeunload", before); document.removeEventListener("visibilitychange", check); };
@@ -95,6 +104,8 @@ export function useLeaveGuard(logout: () => void): { leave: () => void; dialog: 
     const how = ask!.how, s = now.current;
     s.passed = s.count = applied ? 0 : ask!.items.length; setAsk(null);
     if (how === "logout") { logout(); return; }
+    // 로그인할 때 미룬 것은 닫을 때 다시 묻는다.
+    if (how === "login") { s.passed = 0; if (applied) window.dispatchEvent(new Event("pt:news")); return; }
     // 브라우저가 허락하면 창을 닫고, 아니면 이제 X 를 눌러도 된다고 알린다.
     window.close();
     setTimeout(() => setBye(applied ? "모두 수락했어요. 이제 창을 닫으셔도 돼요." : "수락하지 않고 두었어요. 이제 창을 닫으셔도 돼요."), 300);

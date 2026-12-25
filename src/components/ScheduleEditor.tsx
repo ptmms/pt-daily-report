@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, sameName, schedulePatients, slotPatients } from "../domain";
+import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, sameName, schedulePatients, slotPatients } from "../domain";
 
 import SameName from "./SameName";
 import { boxCls } from "./fields";
@@ -28,7 +28,9 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, askSame }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, equipment, askSame }: {
+  /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
+  equipment?: Equip[];
   /** 같은 이름을 또 적으면 동명이인인지 묻는다(일일 보고에서만) */
   askSame?: boolean;
   /** CCR 옆에 미실시 체크 칸을 둔다(일일 보고에서만) */
@@ -145,7 +147,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   const off = (part: SlotPart) => (part === "am" && value.halfAm) || (part === "pm" && value.halfPm) || (part === "lunch" && !value.lunchOn);
 
   const head = (
-    <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#F5F8FA] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
+    <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#10263A]/[0.045] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
       <span className="w-[3.6rem] shrink-0">시간</span>
       <span className="min-w-0 flex-1">환자명</span>
       <span className={`${checkGrid} text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
@@ -153,13 +155,15 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         <Bar hide />
         {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
       </span>
+      {equipment && <span className="-my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#D9F0DF] text-[11.5px] font-semibold tracking-[-0.03em] text-[#1F6B43]" title="체크하면 전체스케줄의 장비사용에 환자 이름이 들어가요">장비</span>}
       {withMissed && <span className="relative -my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#FAD7E3] text-[11.5px] font-semibold tracking-[-0.03em] text-[#8A1F44]" title="체크하면 업무 마감 보고의 미실시 환자에 바로 들어가요">미실시</span>}
       <span className="w-5 shrink-0" />
     </div>
   );
-  /** 미실시 칸 전체에 까는 옅은 분홍 띠. 칸의 자리(오른쪽 여백 8 + × 20 + 사이 6)에 맞춘다. */
-  const strip = withMissed && <span aria-hidden className="pointer-events-none absolute inset-y-0 right-[34px] w-10 bg-[#FDEDF3]" />;
-  const wide = withMissed ? "relative min-w-[32.5rem]" : "min-w-[30rem]";
+  /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + × 20 + 사이 6, 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
+  const right = 34 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
+  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{equipment && band(34 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(34, 40, "#FDEDF3")}</>;
+  const wide = `relative isolate ${withMissed ? (equipment ? "min-w-[34rem]" : "min-w-[32.5rem]") : "min-w-[30rem]"}`;
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
@@ -197,6 +201,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                   </Fragment>
                 ))}
               </span>
+              {equipment && <EquipCell patient={p} equipment={equipment} known={config.equipment} disabled={disabled} at={s.time} onPick={equip => setPatient(s.time, i, { equip })} />}
               {withMissed && (
                 <label className="relative grid w-10 shrink-0 cursor-pointer place-items-center self-stretch">
                   <input type="checkbox" className={typeBox} disabled={disabled || !p.name.trim()} checked={!!p.missed} aria-label={`${s.time} ${p.name || "환자"} 미실시`}
@@ -293,5 +298,32 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         </div>
       )}
     </div>
+  );
+}
+
+/** 장비 칸. 쓸 장비가 하나면 체크만 하고, 여럿이면 체크할 때 고른다. 고른 장비의 이름이 아래에 작게 보인다. */
+function EquipCell({ patient: p, equipment, known, disabled, at, onPick }: { patient: Patient; equipment: Equip[]; known: Equip[]; disabled: boolean; at: string; onPick: (id: string | undefined) => void }) {
+  const [open, setOpen] = useState<{ left: number; top: number } | null>(null), box = useRef<HTMLSpanElement>(null);
+  const now = known.find(e => e.id === p.equip), none = !equipment.length;
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(null); }, esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(null); }, off = () => setOpen(null);
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", esc); window.addEventListener("scroll", off, true); window.addEventListener("resize", off);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", esc); window.removeEventListener("scroll", off, true); window.removeEventListener("resize", off); };
+  }, [open]);
+  const ask = () => { const r = box.current!.getBoundingClientRect(); setOpen({ left: Math.max(8, Math.min(r.left - 20, window.innerWidth - 128)), top: Math.min(r.bottom + 2, window.innerHeight - equipment.length * 36 - 16) }); };
+  return (
+    <span ref={box} className="relative grid w-10 shrink-0 place-items-center self-stretch">
+      <input type="checkbox" className={txBox} checked={!!now} disabled={disabled || !p.name.trim() || (none && !now)} aria-label={`${at} ${p.name || "환자"} 장비${now ? ` ${now.name}` : ""}`}
+        title={none ? "설정에서 장비를 쓸 사람으로 지정되면 체크할 수 있어요" : now ? `${now.name} · 전체스케줄의 장비사용에 보여요` : "체크하면 전체스케줄의 장비사용에 환자 이름이 들어가요"}
+        onChange={() => { if (now) onPick(undefined); else if (equipment.length === 1) onPick(equipment[0].id); else ask(); }} />
+      {now && <button type="button" disabled={disabled || equipment.length < 2} onClick={ask} title={equipment.length > 1 ? "눌러서 다른 장비로 바꾸기" : now.name} className="-mt-px w-10 truncate text-center text-[10px] font-semibold leading-[11px] text-[#1F6B43] enabled:hover:underline">{now.name}</button>}
+      {open && (
+        <span role="menu" aria-label="장비 고르기" style={open} className="fixed z-50 grid w-[7.5rem] gap-0.5 rounded-lg border border-[#A9D3B6] bg-white p-1 shadow-[0_10px_28px_rgb(16_38_58/0.22)]">
+          {equipment.map((e, i) => <button key={e.id} type="button" role="menuitemradio" aria-checked={e.id === p.equip} autoFocus={i === 0} onClick={() => { onPick(e.id); setOpen(null); }}
+            className={`truncate rounded px-3 py-1.5 text-left text-[14px] font-medium ${e.id === p.equip ? "bg-[#D9F0DF] font-semibold" : "hover:bg-[#EFFAF1] focus:bg-[#EFFAF1]"} outline-none`}>{e.name}</button>)}
+        </span>
+      )}
+    </span>
   );
 }

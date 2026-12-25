@@ -94,7 +94,9 @@ export async function planSchedule(file: File, cfg: Config, today: string, read:
         else if (bad.length) wrong.push(`${l.no}행: 치료 「${bad.join(", ")}」을 알 수 없어요`);
         else {
           if (slot.part === "lunch") next.lunchOn = true;
-          (next.slots[time] ??= []).push(placed(next, time, { name: l.name, type, tx: MAIN_TX.filter(x => tx.includes(x)) }, cfg.lunch));
+          // 파일에 없는 장비 표시는 같은 이름의 환자에게 있던 것을 이어 준다.
+          const equip = Object.values(old.slots).flat().find(p => p.name.trim() === l.name && p.equip)?.equip;
+          (next.slots[time] ??= []).push(placed(next, time, { name: l.name, type, tx: MAIN_TX.filter(x => tx.includes(x)), ...(equip ? { equip } : {}) }, cfg.lunch));
         }
       }
       // 한 줄이라도 못 읽으면 그 환자가 빠진 채 저장되지 않게, 그 치료사의 하루를 통째로 건너뛴다.

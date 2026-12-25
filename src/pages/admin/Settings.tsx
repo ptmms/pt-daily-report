@@ -9,6 +9,7 @@ import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import { useSession } from "../../lib/session";
+import EquipTable from "../../components/EquipTable";
 import type { DischargeStat, StayStat } from "../../stay";
 
 type Delegation = { id: number; member_id: number; name: string; start_date: string; end_date: string | null; created_at: string; revoked_at: string | null };
@@ -362,6 +363,11 @@ export default function Settings() {
             </tbody>
           </table>
         </div>
+      </Fold>
+
+      <Fold id="equipment" title="장비사용 (TTS)" {...fold}>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">시작 전 보고에서 「장비」에 체크하면 전체스케줄 오른쪽의 「장비사용」에 환자 이름이 들어가요. 장비마다 쓸 사람을 골라 주세요. 한 장비를 여러 명이, 한 사람이 여러 장비를 쓸 수 있어요. 여러 장비를 쓰는 사람은 체크할 때 장비를 골라요. 아무도 정하지 않았을 때는 모두가 모든 장비를 쓸 수 있어요.</p>
+        <EquipTable equipment={cfg.equipment} members={members} onChange={equipment => patchCfg({ ...cfg, equipment })} />
       </Fold>
 
       <Fold id="lists" title="마감 보고 선택 목록" {...fold}>

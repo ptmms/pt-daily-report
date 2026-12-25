@@ -3,7 +3,7 @@ import ScheduleExcel from "../components/ScheduleExcel";
 import { inputCls } from "../components/fields";
 import {
   HALF_LABEL, MAIN_TX, type Member, PARTS, PART_COLOR, PATIENT_TYPES, type Patient, type StartReport,
-  addDays, blankPatient, dateKo, halfOf, halfOff, makeSlots, onLeave, schedulePatients, timeKo,
+  addDays, blankPatient, dateKo, equipOf, fitEquip, halfOf, halfOff, makeSlots, onLeave, schedulePatients, timeKo,
 } from "../domain";
 import { ApiError, api } from "../lib/api";
 import { type DayData, type Report, canEditSchedule, dayStart, placed } from "../lib/schedule";
@@ -20,6 +20,8 @@ const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${Stri
 const line = (m: number) => (Math.min(m, LAST) - FIRST) / STEP + 2;
 /** 치료사 한 명의 가장 좁은 너비(rem). 여덟아홉 명이 일일 보고와 같은 너비에 스크롤 없이 들어간다. */
 const COL = 7.25;
+/** 장비 한 칸의 가장 좁은 너비(rem). 「홍길동/양」이 들어간다. */
+const GEAR = 4.75;
 const nav = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px] hover:border-[#0E6B78]";
 /** 휴가와 반차 칸. 둘을 같은 색으로 칠한다. */
 const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
@@ -75,6 +77,21 @@ export default function Schedule() {
     return !s || (s.part === "lunch" && !c.start.lunchOn);
   };
 
+  // 장비사용: 장비마다 어느 시간에 누구의 환자가 쓰는가. 치료실을 골라 보아도 장비는 팀 전체를 보인다.
+  const gear = useMemo(() => {
+    type Use = { p: Patient; c: Col; time: string; i: number; from: number; to: number; clash: boolean };
+    const out = new Map<string, Use[]>(config.equipment.map(e => [e.id, []]));
+    for (const c of cols) for (const s of c.slots) {
+      if (s.part === "lunch" && !c.start.lunchOn) continue;
+      (c.start.slots[s.time] ?? []).forEach((p, i) => {
+        // 미실시 환자와 반휴로 쉬는 시간에 남은 환자는 장비를 쓰지 않는다.
+        if (p.equip && p.name.trim() && !p.missed && (p.inOff || !halfOff(c.start, s.part))) out.get(p.equip)?.push({ p, c, time: s.time, i, from: min(s.time), to: min(s.time) + c.start.interval, clash: false });
+      });
+    }
+    for (const l of out.values()) { l.sort((a, b) => a.from - b.from); for (const a of l) a.clash = l.some(b => b !== a && a.from < b.to && b.from < a.to); }
+    return out;
+  }, [cols, config.equipment]);
+
   /** from 에서 빼고(없으면 새로), to 에 patient 를 넣는다(없으면 지우기). 한 사람이나 두 사람의 보고를 한 번에 저장한다. */
   async function put(from: Spot | null, to: Spot | null, patient: Patient, ok: string) {
     const now = latest.current;
@@ -88,7 +105,7 @@ export default function Schedule() {
     }
     if (to && !(from && to.member === from.member && to.time === from.time)) {
       const s = get(to.member), list = (s.slots[to.time] ?? []).filter(p => p.name.trim());
-      list.splice(Math.min(to.i, list.length), 0, placed(s, to.time, patient, config.lunch));
+      list.splice(Math.min(to.i, list.length), 0, placed(s, to.time, from && from.member !== to.member ? fitEquip(patient, config, to.member) : patient, config.lunch));
       s.slots[to.time] = list;
     }
     setBusy(true); setMsg({});
@@ -153,13 +170,14 @@ export default function Schedule() {
   }
 
   const groups = [...PARTS, "관리"].map(p => ({ part: p, n: shown.filter(c => c.m.part === p).length })).filter(g => g.n);
+  const gears = config.equipment;
   const lunch = { from: min(config.lunch.from), to: min(config.lunch.to) };
   const sum = (f: (c: Col) => number) => shown.reduce((n, c) => n + f(c), 0);
   const events = data?.date === date ? data.d.events : [];
   const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off);
 
   return (
-    <main className="mx-auto max-w-[1200px] px-4 py-3 sm:px-6">
+    <main className="mx-auto max-w-[1520px] px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">전체스케줄</h1>
         <div className="flex items-center gap-1.5">
@@ -193,10 +211,11 @@ export default function Schedule() {
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />
         : !shown.length ? <p className="mt-2.5 rounded-lg bg-white p-8 text-center text-[#5B7180] shadow-[0_0_0_1px_#DCE5EA]">보여 줄 치료사가 없어요.</p> : (
         <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" style={{ maxHeight: `calc(100dvh - ${events.length ? 15.5 : 12.75}rem)` }}>
-          <div className="grid" style={{ gridTemplateColumns: `3.25rem repeat(${shown.length}, minmax(${COL}rem, 1fr))`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.25 + shown.length * COL}rem` }}>
-            <div style={{ gridColumn: `1 / ${shown.length + 2}`, gridRow: 1, gridTemplateColumns: "subgrid" }} className="sticky top-0 z-20 grid bg-white shadow-[0_2px_4px_rgb(16_38_58/0.12)]">
+          <div className="grid" style={{ gridTemplateColumns: `3.25rem repeat(${shown.length}, minmax(${COL}rem, 1fr)) repeat(${gears.length}, minmax(${GEAR}rem, 0.7fr))`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.25 + shown.length * COL + gears.length * GEAR}rem` }}>
+            <div style={{ gridColumn: `1 / ${shown.length + gears.length + 2}`, gridRow: 1, gridTemplateColumns: "subgrid" }} className="sticky top-0 z-20 grid bg-white shadow-[0_2px_4px_rgb(16_38_58/0.12)]">
               <div className="sticky left-0 z-10 row-span-2 grid place-items-center bg-[#10263A] text-[13px] font-medium text-white">시간</div>
               {groups.map(g => <div key={g.part} style={{ gridColumn: `span ${g.n}`, background: PART_COLOR[g.part] }} className="border-l border-white/40 py-0.5 text-center text-[13px] font-semibold text-white">{g.part}</div>)}
+              {gears.length > 0 && <div style={{ gridColumn: `span ${gears.length}` }} className="border-l-2 border-white bg-[#2F7A4B] py-0.5 text-center text-[13px] font-semibold text-white">장비사용</div>}
               {shown.map(c => (
                 <div key={c.m.id} style={{ boxShadow: `inset 0 -2px 0 ${PART_COLOR[c.m.part]}` }} className={`border-l border-[#DFE7EC] px-2 py-1 text-center ${c.off || c.half ? "bg-[#FFF4DC]" : "bg-[#F7FAFB]"}`}>
                   <p className="truncate text-[15px] font-bold">{c.m.name}{c.off ? <span className="ml-1 text-[12px] font-semibold text-[#7A5200]">휴가</span> : c.half && <span className="ml-1 text-[12px] font-semibold text-[#7A5200]">{HALF_LABEL[c.half]}</span>}</p>
@@ -207,10 +226,22 @@ export default function Schedule() {
                   <p title={c.report?.edited_by ? `${c.report.edited_by}님이 고침` : undefined} className="truncate text-[11px] leading-4 text-[#7C93A2]">{c.report ? <>{timeKo(c.report.updated_at).split(" ").pop()}{c.report.edited_by && " 고침"}</> : c.off ? "쉬는 날" : "아직 안 냄"}</p>
                 </div>
               ))}
+              {gears.map((e, x) => <div key={e.id} title={e.users.length ? `쓰는 사람: ${cols.filter(c => e.users.includes(c.m.id)).map(c => c.m.name).join(", ")}` : undefined} className={`grid content-center border-[#DFE7EC] bg-[#EFFAF1] px-1 py-1 text-center shadow-[inset_0_-2px_0_#2F7A4B] ${x ? "border-l" : "border-l-2"}`}>
+                <p className="truncate text-[14px] font-bold">{e.name}</p><p className="text-[12px] tabular-nums text-[#1F6B43]">{gear.get(e.id)!.length ? `${gear.get(e.id)!.length}명` : "–"}</p>
+              </div>)}
             </div>
             {Array.from({ length: (LAST - FIRST) / 30 }, (_, i) => FIRST + i * 30).map(m => (
               <div key={m} style={{ gridColumn: 1, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`sticky left-0 z-10 border-t border-[#C9D6DE] px-1.5 pt-1 text-center text-[14px] font-semibold tabular-nums ${m >= lunch.from && m < lunch.to ? "bg-[#F1EEE4] text-[#6B5B2E]" : "bg-[#F5F8FA] text-[#3B5566]"}`}>{hm(m)}</div>
             ))}
+            {gears.map((e, x) => Array.from({ length: (LAST - FIRST) / 30 }, (_, i) => FIRST + i * 30).map(m => (
+              <div key={`${e.id}|${m}`} style={{ gridColumn: shown.length + 2 + x, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`grid min-w-0 content-start gap-0.5 border-t border-[#DFE7EC] p-0.5 ${x ? "border-l" : "border-l-2 border-l-[#A9D3B6]"} ${m >= lunch.from && m < lunch.to ? "bg-[#F8F6EF]" : "bg-[#FAFDFB]"}`}>
+                {gear.get(e.id)!.filter(u => u.from >= m && u.from < m + 30).map(u => {
+                  const text = <>{u.from !== m && <span className="mr-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]">{u.time.slice(3)}분</span>}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.time} ${e.name} ${u.p.name} (${u.c.m.name})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}`;
+                  const cls = `block w-full truncate rounded border px-1 text-center text-[13px] font-semibold leading-5 ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : "border-[#A9D3B6] bg-[#E3F5E8] text-[#17512F]"}`, at = { member: u.c.m.id, time: u.time, i: u.i };
+                  return u.c.can ? <button key={`${u.c.m.id}|${u.time}|${u.i}`} type="button" title={title} aria-label={`${title.split("\n")[0]} 고치기`} onClick={() => setEdit({ from: at, to: at, patient: u.p })} className={`${cls} hover:border-[#0E6B78]`}>{text}</button> : <span key={`${u.c.m.id}|${u.time}|${u.i}`} title={title} className={cls}>{text}</span>;
+                })}
+              </div>
+            )))}
             {shown.map((c, x) => c.slots.map(s => {
               const from = min(s.time), key = `${c.m.id}|${s.time}`, shut = closed(c, s.time), open = c.can && !shut;
               // 쉬는 시간(휴가·반차)은 색만 다르고 칸은 열려 있다.
@@ -261,6 +292,7 @@ function PatientDialog({ from, to, patient, cols, closed, busy, error, onSave, o
   const [p, setP] = useState(patient);
   const [spot, setSpot] = useState(to);
   useEffect(() => { ref.current?.showModal(); }, []);
+  const { config } = useSession(), allowed = equipOf(config, spot.member), own = config.equipment.filter(e => e.id === p.equip || allowed.includes(e));
   const col = cols.find(c => c.m.id === spot.member), times = col?.slots.filter(s => !closed(col, s.time)) ?? [], good = times.some(s => s.time === spot.time);
   const resting = !!col && times.some(s => s.time === spot.time && halfOff(col.start, s.part));
   const submit = (e: FormEvent) => { e.preventDefault(); const name = p.name.trim(); if (name && good) onSave({ ...spot, i: spot.member === to.member && spot.time === to.time ? to.i : Number.MAX_SAFE_INTEGER }, { ...p, name }); };
@@ -278,6 +310,7 @@ function PatientDialog({ from, to, patient, cols, closed, busy, error, onSave, o
         </div>
         <div role="group" aria-label="구분" className="flex flex-wrap gap-1.5">{PATIENT_TYPES.map(t => <button key={t} type="button" aria-pressed={p.type === t} onClick={() => setP({ ...p, type: p.type === t ? "" : t })} className={chip(p.type === t)}>{t}</button>)}</div>
         <div role="group" aria-label="치료" className="flex flex-wrap gap-1.5">{MAIN_TX.map(t => <button key={t} type="button" aria-pressed={p.tx.includes(t)} onClick={() => setP({ ...p, tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : MAIN_TX.filter(x => x === t || p.tx.includes(x)) })} className={chip(p.tx.includes(t))}>{t}</button>)}</div>
+        {own.length > 0 && <div role="group" aria-label="장비" className="flex flex-wrap items-center gap-1.5"><span className="text-sm font-medium">장비</span>{own.map(e => <button key={e.id} type="button" aria-pressed={p.equip === e.id} onClick={() => setP(({ equip, ...x }) => (equip === e.id ? x : { ...x, equip: e.id }))} className={`rounded-md border px-3 py-1 text-[14px] font-medium ${p.equip === e.id ? "border-[#2F7A4B] bg-[#2F7A4B] text-white" : "border-[#A9D3B6] bg-[#EFFAF1] text-[#17512F] hover:border-[#2F7A4B]"}`}>{e.name}</button>)}</div>}
         {col && (col.off || resting) && <p className="rounded-md bg-[#FFF4DC] px-3 py-1.5 text-[13px] text-[#7A5200]">{col.m.name}님은 {col.off ? "이날 휴가" : "이 시간에 반차"}예요. 쉬는 표시는 그대로 두고 일정만 넣어요.</p>}
         {col && !col.report && <p className="rounded-md bg-[#FFF7E3] px-3 py-1.5 text-[13px] text-[#6B4A00]">{col.m.name}님은 아직 시작 전 보고를 내지 않았어요. 저장하면 이 내용으로 보고가 만들어져요.</p>}
         {error && <p role="alert" className="text-[14px] text-[#A42A22]">{error}</p>}

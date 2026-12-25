@@ -38,6 +38,9 @@ export const SEVERE_INCIDENTS = ["위해사건", "적신호사건"];
 
 export type CustomItem = { id: string; label: string; type: "ox" | "number" | "list"; weight: number };
 /** 치료항목 수가. group 은 rxGroups 의 치료 구분이고, 비어 있으면 「기타」로 직접 적은 이름처럼 구분 없이 쓰는 항목이다. */
+/** 장비와 그것을 쓸 치료사. 한 장비에 여러 명, 한 사람이 여러 장비를 쓸 수 있다. */
+export type Equip = { id: string; name: string; users: number[] };
+export const EQUIP_MAX = 8;
 export type Fee = { group: string; name: string; full: string; code: string; price: number };
 export type Weights = {
   schedule: number; am830O: number; am830X: number; missed: number;
@@ -78,6 +81,8 @@ export type Config = {
   boardOnSchedule: boolean;
   /** 팀원 id → 마감 보고에서 빈 줄 하나를 미리 열어 둘 항목. 정한 적이 없으면 openRowsOf 의 기본값. */
   openRows: Record<string, OpenRow[]>;
+  /** 전체스케줄 「장비사용」의 장비들(보이는 순서) */
+  equipment: Equip[];
   /** 팀원 id → 직접 고른 이름 색 */
   personColors: Record<string, string>;
   /** 현황판 평균을 나누는 적용인원. "*" 는 모든 줄, 항목 키는 그 줄만. 없으면 표에 나온 사람 수. */
@@ -157,6 +162,7 @@ export const DEFAULT_CONFIG: Config = {
   boardHidden: [],
   boardOnSchedule: false,
   openRows: {},
+  equipment: ["TTS(전)", "TTS1", "TTS2", "TTS3"].map((name, i) => ({ id: `tts${i}`, name, users: [] })),
   personColors: {},
   boardCounts: {},
   stayDays: 0,
@@ -164,6 +170,23 @@ export const DEFAULT_CONFIG: Config = {
   stayRx: 0,
   stayAuto: 0,
 };
+function cleanEquipment(raw: unknown): Equip[] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  return raw.flatMap(x => {
+    const id = String(x?.id ?? "").slice(0, 40), name = String(x?.name ?? "").replace(/,/g, " ").trim().slice(0, 20);
+    if (!id || !name || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, name, users: cleanIds(x?.users) }];
+  }).slice(0, EQUIP_MAX);
+}
+/** 이 치료사가 쓸 수 있는 장비. 아직 아무 장비에도 사람을 정하지 않았으면 모두가 모든 장비를 쓴다. */
+export const equipOf = (cfg: Pick<Config, "equipment">, memberId: number) => (cfg.equipment.some(e => e.users.length) ? cfg.equipment.filter(e => e.users.includes(memberId)) : cfg.equipment);
+/** 다른 치료사에게 옮긴 환자의 장비를 그 치료사가 쓰는 장비로 맞춘다. 쓸 장비가 없으면 뺀다. */
+export function fitEquip({ equip, ...p }: Patient, cfg: Pick<Config, "equipment">, memberId: number): Patient {
+  const own = equipOf(cfg, memberId), to = !equip ? undefined : own.some(e => e.id === equip) ? equip : own[0]?.id;
+  return to ? { ...p, equip: to } : p;
+}
 /** 분석에서 입원환자 추가처방 금액에 곱하는 날수. 고른 방식의 값이 아직 없으면 평균 치료일수(고친 값, 계산한 값), 그것도 없으면 1일. */
 export const stayOf = (cfg: Config) => (cfg.stayMode === "discharge" && cfg.stayRx) || cfg.stayDays || cfg.stayAuto || 1;
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
@@ -256,6 +279,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     boardHidden: cleanIds(c.boardHidden),
     boardOnSchedule: c.boardOnSchedule === true,
     openRows: c.openRows && typeof c.openRows === "object" ? Object.fromEntries(Object.entries(c.openRows).filter(([id, v]) => /^[1-9]\d*$/.test(id) && Array.isArray(v)).map(([id, v]) => [id, OPEN_ROWS.filter(k => v.includes(k))])) : {},
+    equipment: cleanEquipment(c.equipment) ?? DEFAULT_CONFIG.equipment,
     personColors: cleanColors(c.personColors),
     boardCounts: cleanCounts(c.boardCounts),
     stayDays: days1(c.stayDays),
@@ -268,7 +292,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -312,7 +336,7 @@ export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };

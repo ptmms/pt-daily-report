@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, equipOf, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { api } from "../lib/api";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
@@ -31,6 +31,7 @@ const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorag
 
 export default function Report() {
   const { me, today, config, admin } = useSession();
+  const equipment = useMemo(() => equipOf(config, me?.id ?? 0), [config, me?.id]);
   const [date, setDate] = useState(today);
   // 새벽 1시~아침 9시에는 시작 전 보고, 그 밖에는 마감 보고를 먼저 연다. 탭은 언제든 눌러서 바꿀 수 있다.
   const [tab, setTab] = useState<Kind>(() => kindByHour());
@@ -290,7 +291,7 @@ export default function Report() {
 
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
+          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
           : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 

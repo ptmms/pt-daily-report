@@ -9,8 +9,9 @@ export const cleanSaturday = (v: unknown): SaturdaySetting => {
   const r = (v ?? {}) as Record<string, unknown>, n = (x: unknown, d: number) => { const k = Math.floor(Number(x)); return x !== null && x !== "" && k >= 0 && k <= 20 ? k : d; };
   return { phys: n(r.phys, 2), ot: n(r.ot, 1), holiday: r.holiday === true };
 };
-/** 팀장은 한 달에 두 번까지만 근무한다. */
 export const LEADER_MAX = 2;
+/** 팀장의 한 달 근무 횟수. 근무하는 토요일(공휴일을 뺀 것)이 세 번 이하인 달은 1번, 네 번 이상인 달은 2번이다. */
+export const leaderTimes = (saturdays: number) => (saturdays >= 4 ? 2 : 1);
 /** 횟수가 같은데 더 서야 할 때 먼저 서는 순서. 목록에 없는 사람은 후임(명단 아래쪽)부터, 팀장은 맨 나중이다. */
 const EXTRA_FIRST = ["서예준", "지용헌", "김민규", "고유진", "양은숙", "이영민", "최성창"];
 /** 팀장과 이 사람이 함께 서는 것은 한 달에 0.3번(1년에 3~4번)으로 맞춘다. */
@@ -65,11 +66,13 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
     const extraRank = (i: number) => { const m = list[i], r = EXTRA_FIRST.indexOf(m.name); return m.role === "leader" ? 1000 : r >= 0 ? r : 100 - i; };
     const order = list.map((_, i) => i).sort((a, b) => extraRank(a) - extraRank(b)), rank = list.map((_, i) => order.indexOf(i));
     const slots = [...all].reduce((s, d) => s + (by.has(d) && !days.includes(d) ? by.get(d)!.length : k), 0);
-    // 한 해 몫: 고르게 나누고, 남는 횟수는 정해 둔 순서대로 한 번씩 더 선다. 팀장은 달마다 두 번이 상한이다.
-    const months = new Set(all.map(d => d.slice(0, 7))).size, cap = list.map((m, i) => (m.role === "leader" ? Math.min(open[i], months * LEADER_MAX) : open[i]));
-    const share = list.map(() => 0);
-    for (let left = slots; left > 0; left--) {
-      const i = order.filter(j => share[j] < cap[j]).sort((a, b) => (share[a] + 1) / (open[a] || 1) - (share[b] + 1) / (open[b] || 1) || rank[a] - rank[b])[0];
+    // 한 해 몫: 고르게 나누고, 남는 횟수는 정해 둔 순서대로 한 번씩 더 선다. 팀장의 몫은 달마다 정해져 있어(leaderTimes) 먼저 뗀다.
+    const months = new Map<string, number>();
+    for (const d of all) months.set(d.slice(0, 7), (months.get(d.slice(0, 7)) ?? 0) + 1);
+    const cap = list.map((m, i) => (m.role === "leader" ? [...months.values()].reduce((s, c) => s + leaderTimes(c), 0) : open[i]));
+    const share = list.map((m, i) => (m.role === "leader" ? Math.min(cap[i], slots) : 0));
+    for (let left = slots - share.reduce((a, b) => a + b, 0); left > 0; left--) {
+      const i = order.filter(j => list[j].role !== "leader" && share[j] < cap[j]).sort((a, b) => (share[a] + 1) / (open[a] || 1) - (share[b] + 1) / (open[b] || 1) || rank[a] - rank[b])[0];
       if (i === undefined) break;
       share[i]++;
     }
@@ -83,7 +86,7 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
     for (const day of [...days].sort()) {
       const month = day.slice(0, 7), monthly = (i: number) => [...by].filter(([d, l]) => d.startsWith(month) && l.includes(i)).length;
       const off = (i: number, d: string) => leaves.some(l => l.member_id === list[i].id && l.start_date <= d && d <= l.end_date);
-      const ok = list.map((m, i) => !off(i, day) && (m.role !== "leader" || monthly(i) < LEADER_MAX) && day >= joined[i]);
+      const ok = list.map((m, i) => !off(i, day) && (m.role !== "leader" || monthly(i) < leaderTimes(months.get(month) ?? 0)) && day >= joined[i]);
       const near = [addDays(day, -7), addDays(day, 7)], isHard = !!hardSaturday(day), seen = all.filter(d => d <= day);
       const need = list.map((_, i) => share[i] * (seen.filter(d => d >= joined[i]).length / (open[i] || 1)) - count[i]);
       const lowHard = Math.min(...list.map((_, i) => (ok[i] ? hard[i] : Infinity)));
@@ -92,6 +95,13 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
         + (off(i, addDays(day, -1)) || off(i, addDays(day, 2)) ? 260 : 0) + rank[i] * 2 + (count[i] >= share[i] ? 900 : 0));
       // 여러 달을 한꺼번에 짤 때 앞쪽에서는 한 번 더 벌어져도 두어, 연휴와 짝까지 고르게 할 자리를 남긴다. 끝에서는 반드시 1회 안이다.
       const slack = days.length - done++ > Math.ceil((3 * n) / k) ? 1 : 0;
+      // 팀장은 그달 횟수를 꼭 채운다. 달 안에서 고르게 띄운 차례(네 번이면 둘째·넷째, 세 번이면 둘째 토요일)에 서고, 휴가로 밀리면 그다음 토요일에 선다.
+      // 남은 토요일이 남은 횟수만큼뿐이면 차례와 상관없이 넣는다.
+      if (boss >= 0) {
+        const sats = all.filter(d => d.startsWith(month)), times = leaderTimes(sats.length), nth = sats.indexOf(day), owe = times - monthly(boss);
+        const due = Array.from({ length: times }, (_, j) => Math.floor(((j + 0.5) * sats.length) / times)).filter(x => x <= nth).length > monthly(boss);
+        cost1[boss] = due || owe >= sats.filter(d => d >= day && !off(boss, d) && (d === day || !by.has(d))).length ? -50000 : 6000;
+      }
       let best: number[] | null = null, low = Infinity;
       for (const c of choices) {
         if (!c.every(i => ok[i])) continue;
@@ -101,8 +111,8 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
         for (const a of c) for (const b of c) if (b > a) {
           couples++;
           if ((a === boss && b === mate) || (a === mate && b === boss)) {
-            // 그달까지 채워야 할 만큼은 짝짓고, 그보다 많으면 다른 길이 없을 때만 짝짓는다.
-            cost += (pairs.get(pair(a, b)) ?? 0) < Math.round(RARE_PAIR.perMonth * Number(month.slice(5))) ? -700 : 4000;
+            // 그달까지 채워야 할 만큼은 짝짓고, 그보다 많으면 횟수를 한 번 늦춰서라도 피한다(값이 EVEN 보다 커야 한다).
+            cost += (pairs.get(pair(a, b)) ?? 0) < Math.round(RARE_PAIR.perMonth * Number(month.slice(5))) ? -700 : 25000;
             continue;
           }
           // 선임과 후임이 멀수록, 아직 덜 만난 짝일수록 좋다.

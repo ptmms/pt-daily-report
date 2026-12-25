@@ -3,6 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
+import { LUNAR_YEARS, monthDays } from "../src/lunar";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
 
@@ -271,7 +272,7 @@ app.put("/me/journal-width", async c => {
 app.get("/leaves", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const me = c.get("me").id, [l, h, e, n] = await c.env.DB.batch([
+  const me = c.get("me").id, [l, h, e, n, y] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT l.id, l.member_id, l.start_date, l.end_date, l.edited_by, m.name, m.part FROM leaves l JOIN members m ON m.id = l.member_id
       WHERE m.active = 1 AND l.start_date <= ? AND l.end_date >= ? ORDER BY l.start_date, m.sort, l.id`).bind(to, from),
     c.env.DB.prepare(`SELECT h.id, h.member_id, h.day, h.half, m.name, m.part FROM half_leaves h JOIN members m ON m.id = h.member_id
@@ -281,13 +282,14 @@ app.get("/leaves", async c => {
     // 「나만 보기」 메모는 쓴 사람에게만 보낸다. 팀장에게도 보내지 않는다.
     c.env.DB.prepare(`SELECT e.id, e.member_id, e.start_date, e.end_date, e.text, e.shared, COALESCE(m.name, '') name FROM leave_memos e LEFT JOIN members m ON m.id = e.member_id
       WHERE e.start_date <= ? AND e.end_date >= ? AND (e.shared = 1 OR e.member_id = ?) ORDER BY e.start_date, e.id`).bind(to, from, me),
+    c.env.DB.prepare("SELECT b.id, b.member_id, b.name, b.cal, b.month, b.day, b.yearly, b.year, COALESCE(m.name, '') by FROM team_birthdays b LEFT JOIN members m ON m.id = b.member_id ORDER BY b.id"),
   ]);
   // 휴가 메뉴를 못 보는 사람에게는 일일 보고에 쓰는 자기 것만 준다.
   if (!c.get("views").includes("leave")) {
     const mine = (x: unknown) => (x as { member_id: number }).member_id === me;
-    return c.json({ leaves: l.results.filter(mine), halves: h.results.filter(mine), events: [], memos: [], memoEditor: false });
+    return c.json({ leaves: l.results.filter(mine), halves: h.results.filter(mine), events: [], memos: [], birthdays: [], memoEditor: false });
   }
-  return c.json({ leaves: l.results, halves: h.results, events: e.results, memos: n.results, memoEditor: await canEditMemos(c) });
+  return c.json({ leaves: l.results, halves: h.results, events: e.results, memos: n.results, birthdays: y.results, memoEditor: await canEditMemos(c) });
 });
 /** 다른 사람이 쓴 「전체보기」 메모를 고치고 지울 수 있는가 */
 const canEditMemos = async (c: Context<Env>) => c.get("leader") || (await readEditors(c.env.DB, "memo_editors")).includes(c.get("me").id);
@@ -302,6 +304,31 @@ app.get("/leaves/totals", async c => {
   return c.json({ totals: c.get("admin") ? all : id in all ? { [id]: all[id] } : {} });
 });
 app.on(["POST", "DELETE"], "/leaves/*", async (c, next) => (c.get("views").includes("leave") ? next() : bad(c, "휴가 보기 권한이 없어요", 403)));
+
+// 생일. 행사처럼 누구나 넣고, 넣은 사람과 관리자가 고치고 지운다. 달력에 놓는 날(음력 환산)은 화면이 셈한다.
+async function oldBirthday(c: Context<Env>, id: number): Promise<Response | null> {
+  const r = await c.env.DB.prepare("SELECT member_id FROM team_birthdays WHERE id = ?").bind(id).first<{ member_id: number }>();
+  if (!r) return bad(c, "이미 지워진 생일이에요. 새로고침해 주세요", 404);
+  return c.get("admin") || r.member_id === c.get("me").id ? null : bad(c, "내가 넣은 생일만 고치고 지울 수 있어요", 403);
+}
+app.post("/leaves/birthdays", async c => {
+  const b = await body(c), me = c.get("me"), name = clean(b.name, 40), cal = b.cal === "lunar" ? "lunar" : "solar", month = Number(b.month), day = Number(b.day), year = Number(b.year), id = b.id === undefined ? 0 : Number(b.id);
+  if (!name) return bad(c, "누구의 생일인지 이름을 적어 주세요");
+  if (![month, day, year].every(Number.isInteger) || month < 1 || month > 12 || day < 1 || day > monthDays(cal, month) || !LUNAR_YEARS.includes(year)) return bad(c, "생일 날짜를 확인해 주세요");
+  const v = [name, cal, month, day, b.yearly ? 1 : 0, year, me.name, now()];
+  if (id) {
+    const no = await oldBirthday(c, id);
+    if (no) return no;
+    await c.env.DB.prepare("UPDATE team_birthdays SET name = ?, cal = ?, month = ?, day = ?, yearly = ?, year = ?, edited_by = ?, updated_at = ? WHERE id = ?").bind(...v, id).run();
+  } else await c.env.DB.prepare("INSERT INTO team_birthdays (name, cal, month, day, yearly, year, edited_by, updated_at, member_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...v, me.id).run();
+  return c.json({ ok: true }, 201);
+});
+app.delete("/leaves/birthdays/:id", async c => {
+  const id = Number(c.req.param("id")), no = await oldBirthday(c, id);
+  if (no) return no;
+  await c.env.DB.prepare("DELETE FROM team_birthdays WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
 
 const LEAVE_TABLE = { leave: "leaves", half: "half_leaves", event: "team_events", memo: "leave_memos" } as const;
 type LeaveType = keyof typeof LEAVE_TABLE;

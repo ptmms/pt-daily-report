@@ -16,7 +16,7 @@ const ACTIVITY_CHIPS = { 긍정: FEEDBACK_CHIPS.칭찬, 부정: FEEDBACK_CHIPS.�
 /** 통계에 쓰이는 칸의 여백에 적는 안내 */
 const BD = "통계되어 B/D를 구축하고 있는 중입니다.";
 
-const smallBtn = "rounded-md border px-1.5 py-0.5 text-[13px] font-medium whitespace-nowrap";
+const smallBtn = "rounded-md border px-1 py-0.5 text-[13px] font-medium whitespace-nowrap";
 
 /** 추가처방·토요외래·점심시간 치료가 같이 쓰는 칸 */
 type RxPick = { group: string; items: string[]; etc: string };
@@ -61,11 +61,11 @@ function BundleButtons({ row, group, groups, prefs, onPrefs, apply }: {
   };
   const guide = saving ? "저장할 묶음을 누르세요" : note;
   return (<>
-    <span className="inline-flex flex-wrap items-center gap-0.5">
+    <span className="inline-flex flex-wrap items-center gap-0.5 sm:ml-3">
       {prefs.bundles.map((b, i) => (
         <span key={i} className="group relative">
           <button type="button" onClick={() => press(i)} aria-describedby={`${tip}-${i}`}
-            className={`${smallBtn} ${saving ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : b ? "border-[#8FC7A6] bg-[#EAF7EF] text-[#1F6B43] hover:bg-[#CDEFD9]" : "border-dashed border-[#C9D6DE] bg-white text-[#7C93A2] hover:bg-[#EEF3F6]"}`}>묶음{i + 1}</button>
+            className={`${smallBtn} ${saving ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : b ? "border-[#AEBAC2] bg-[#E9EDF0] font-semibold text-[#2F4250] hover:bg-[#DCE2E6]" : "border-dashed border-[#C9D6DE] bg-[#F1F3F5] text-[#7C8D98] hover:bg-[#E9EDF0]"}`}>묶음{i + 1}</button>
           <span role="tooltip" id={`${tip}-${i}`} className="pointer-events-none absolute left-0 top-full z-30 mt-1 hidden w-max max-w-[18rem] rounded-md bg-[#10263A] px-2.5 py-1.5 text-[13px] leading-snug text-white shadow-lg group-hover:block group-has-[:focus-visible]:block">
             {b ? <><b>{b.group}</b> · {choiceText(b.items, b.etc)}</> : "아직 등록한 항목이 없어요"}
           </span>
