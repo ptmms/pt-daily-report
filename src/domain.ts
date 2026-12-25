@@ -388,6 +388,24 @@ export const slotPatients = (s: StartReport, slot: { time: string; part: SlotPar
   slot.part === "lunch" && !s.lunchOn ? [] : (s.slots[slot.time] ?? []).filter(p => p.name.trim() && (p.inOff || !halfOff(s, slot.part)));
 export const schedulePatients = (s: StartReport, lunch: Config["lunch"]) =>
   makeSlots(s.interval, lunch).flatMap(slot => slotPatients(s, slot).map(p => ({ ...p, time: slot.time })));
+/** 장비를 쓰는 환자 한 명. from·to 는 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
+export type EquipUse = { time: string; i: number; from: number; to: number; name: string; equip: string };
+/** 한 사람의 시작 전 보고에서 장비를 쓰는 환자들. 미실시 환자와 반휴로 쉬는 시간에 남은 환자는 장비를 쓰지 않는다. */
+export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
+  makeSlots(s.interval, lunch).flatMap(({ time, part }) => part === "lunch" && !s.lunchOn ? [] : (s.slots[time] ?? []).flatMap((p, i): EquipUse[] => {
+    const from = toMin(time);
+    return p.equip && p.name.trim() && !p.missed && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: from + s.interval, name: p.name.trim(), equip: p.equip }] : [];
+  }));
+/** 아직 내지 않은 보고의 장비 목록에서 쓸 수 있는 줄만 남긴다. */
+export const cleanUses = (v: unknown): EquipUse[] => arr(v).slice(0, 100).flatMap((x): EquipUse[] => {
+  const time = String(x?.time ?? ""), name = str(x?.name).trim().slice(0, 40), equip = str(x?.equip).slice(0, 40);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !name || !equip) return [];
+  const from = toMin(time);
+  return [{ time, i: 0, from, to: from + (Number(x?.to) - from === 20 ? 20 : 30), name, equip }];
+});
+/** 같은 시간에 그 장비를 쓰는 환자들 */
+export const sameTime = <T extends { equip: string; from: number; to: number }>(l: T[], equip: string, from: number, to: number) => l.filter(u => u.equip === equip && u.from < to && from < u.to);
+
 /** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시는 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);

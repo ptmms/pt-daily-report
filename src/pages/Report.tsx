@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, equipOf, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
-import { api } from "../lib/api";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { ApiError, api } from "../lib/api";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
 
@@ -94,7 +94,8 @@ export default function Report() {
       for (const x of r.reports) map[x.kind] = x;
       setSaved(map);
       const dsRaw = readDraft<StartDraft>(draftKey(me.id, date, "start"));
-      const ds = dsRaw ? normalizeStart(dsRaw) : null;
+      // 창을 닫을 때 저절로 저장된 것과 같은 내용이면 고치던 것으로 보지 않는다.
+      const dsAll = dsRaw ? normalizeStart(dsRaw) : null, ds = dsAll && map.start && JSON.stringify(dsAll) === JSON.stringify(normalizeStart(map.start.data)) ? null : dsAll;
       const deRaw = readDraft<EndReport>(draftKey(me.id, date, "end"));
       const de = deRaw ? normalizeEnd(deRaw) : null;
       const e = de ?? (map.end ? normalizeEnd(map.end.data as EndReport) : emptyEnd());
@@ -178,6 +179,58 @@ export default function Report() {
   const autoNames = end.missed.filter(r => r.auto && !r.reason).map(r => nameKey(r.name)).join("|");
   useEffect(() => { if (tab === "end" && autoNames) fillReasons(); }, [tab, autoNames, loaded, date]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { askedNames.current.clear(); setMissedFrom({}); }, [date]);
+
+  // 장비를 고르거나 지운 것은 제출을 누르지 않아도 전체스케줄의 장비사용에 바로 나온다.
+  // 이미 낸 보고는 그대로 다시 저장하고, 아직 안 낸 보고는 장비 목록만 따로 적어 둔다(낸 것으로 치지 않는다).
+  const gearNow = useMemo(() => equipUses(start, config.lunch), [start, config.lunch]);
+  const gearSig = useMemo(() => JSON.stringify(gearNow.map(u => [u.from, u.to, u.name, u.equip])), [gearNow]);
+  const savedSig = useMemo(() => saved.start && JSON.stringify(equipUses(normalizeStart(saved.start.data), config.lunch).map(u => [u.from, u.to, u.name, u.equip])), [saved.start, config.lunch]);
+  const sentSig = useRef(""), pending = useRef<(() => void) | null>(null), day = useRef(date);
+  day.current = date;
+  // 화면을 떠나거나 날짜를 바꿀 때 기다리던 것이 있으면 바로 보낸다(아래 효과보다 먼저 두어야 먼저 불린다).
+  useEffect(() => {
+    const flush = () => { pending.current?.(); };
+    sentSig.current = "";
+    window.addEventListener("pagehide", flush);
+    return () => { window.removeEventListener("pagehide", flush); flush(); };
+  }, [date]);
+  useEffect(() => {
+    if (!me || !loaded || !editable || !dirty.start || busy || fresh) return;
+    const base = saved.start?.updated_at;
+    if (base ? gearSig === savedSig : gearSig === sentSig.current) return;
+    const send = async () => {
+      window.clearTimeout(timer); pending.current = null;
+      try {
+        if (base === undefined) { sentSig.current = gearSig; await api(`/api/equip/${date}`, { method: "PUT", keepalive: true, json: { uses: gearNow } }); }
+        else {
+          const r = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", keepalive: true, json: { data: start, base } });
+          if (day.current === date) {
+            setSaved(s => ({ ...s, start: r.report }));
+            // 보내는 사이 더 고친 것이 없으면 다 저장된 것이다.
+            if (now.current.start === start) { setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me.id, date, "start"), null); setMsg({ ok: "장비사용이 바뀌어 시작 전 보고를 바로 저장했어요" }); }
+          }
+        }
+        window.dispatchEvent(new Event("pt:equip"));
+      } catch (e) {
+        if (base === undefined) sentSig.current = "";
+        if (day.current !== date) return;
+        if (e instanceof ApiError && e.status === 409) {
+          const s = (await api<{ reports: Row[] }>(`/api/reports?date=${date}`).catch(() => null))?.reports.find(x => x.kind === "start");
+          if (s && day.current === date) setFresh(s);
+        } else setMsg({ error: `장비사용에 바로 넣지 못했어요. ${(e as Error).message}` });
+      }
+    };
+    const timer = window.setTimeout(send, 600);
+    pending.current = send;
+    return () => { window.clearTimeout(timer); pending.current = null; };
+  }, [gearSig, savedSig, start, loaded, editable, dirty.start, busy, fresh, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 그 시간에 그 장비를 쓰는 환자들: 다른 치료사는 서버에서 방금 읽고, 내 것은 화면에서 본다. */
+  async function gearUsers(equip: string, time: string, skip: { t: string; i: number }) {
+    const from = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)), to = from + start.interval;
+    const r = await api<{ uses: (EquipUse & { member: number; staff: string })[] }>(`/api/equip/${date}`).catch(() => ({ uses: [] }));
+    const mine = equipUses(now.current.start, config.lunch).filter(u => u.time !== skip.t || u.i !== skip.i).map(u => ({ ...u, staff: me!.name }));
+    return sameTime([...r.uses.filter(u => u.member !== me!.id), ...mine], equip, from, to);
+  }
 
   if (!me) return null;
 
@@ -291,7 +344,7 @@ export default function Report() {
 
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
+          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
           : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 

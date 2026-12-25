@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, sameName, schedulePatients, slotPatients } from "../domain";
 
+import SameGear, { type GearUser } from "./SameGear";
 import SameName from "./SameName";
 import { boxCls } from "./fields";
 
@@ -28,9 +29,11 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, equipment, askSame }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame }: {
   /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
   equipment?: Equip[];
+  /** 그 시간에 그 장비를 이미 쓰는 환자들(skip 자리의 환자는 뺀다). 있으면 그래도 넣을지 묻는다 */
+  gearUsers?: (equip: string, time: string, skip: { t: string; i: number }) => Promise<GearUser[]>;
   /** 같은 이름을 또 적으면 동명이인인지 묻는다(일일 보고에서만) */
   askSame?: boolean;
   /** CCR 옆에 미실시 체크 칸을 둔다(일일 보고에서만) */
@@ -73,9 +76,25 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     onChange(next);
     if (type) askName(next, t, i);
   };
-  // --- 이름 끌어서 옮기기 ---
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
+  // --- 같은 시간대 장비 사용자 묻기 ---
+  const [shared, setShared] = useState<{ gear: string; users: GearUser[]; go: () => void } | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  /** t 의 i 번째 환자가 time 에 equip 을 쓰게 한다. 이미 쓰는 환자가 있으면 물어보고 go 를 부른다. */
+  const askGear = async (from: Spot, equip: string | undefined, time: string, go: (v: StartReport) => StartReport) => {
+    const p = latest.current.value.slots[from.t]?.[from.i];
+    if (!p) return;
+    const users = equip && !p.missed && gearUsers ? await gearUsers(equip, time, from) : [];
+    // 묻는 사이 다른 날로 넘어갔거나 그 줄이 바뀌었으면 하지 않는다.
+    const act = () => { const { value: v, onChange: put } = latest.current; if (alive.current && v.slots[from.t]?.[from.i]?.name === p.name) { const next = go(v); if (next !== v) put(next); } };
+    if (users.length && alive.current) setShared({ gear: config.equipment.find(e => e.id === equip)?.name ?? "장비", users, go: act }); else act();
+  };
+  const pickEquip = (t: string, i: number, equip: string | undefined) => {
+    askGear({ t, i }, equip, t, v => ({ ...v, slots: { ...v.slots, [t]: v.slots[t].map((x, j) => (j === i ? { ...x, equip } : x)) } }));
+  };
+  // --- 이름 끌어서 옮기기 ---
   const [drag, setDrag] = useState<Drag | null>(null);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
@@ -116,8 +135,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       if (u.pointerId !== id) return;
       const to = on ? spot(u.clientX, u.clientY) : null;
       end();
-      const { value: v, onChange: put } = latest.current;
-      if (to) { const slots = movePatient(v.slots, { t, i }, to); if (slots !== v.slots) put({ ...v, slots }); }
+      const p = latest.current.value.slots[t]?.[i];
+      if (to && p) askGear({ t, i }, to.t === t ? undefined : p.equip, to.t, v => { const slots = movePatient(v.slots, { t, i }, to); return slots === v.slots ? v : { ...v, slots }; });
     };
     const esc = (k: globalThis.KeyboardEvent) => { if (k.key === "Escape") end(); };
     stop.current?.();
@@ -201,7 +220,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                   </Fragment>
                 ))}
               </span>
-              {equipment && <EquipCell patient={p} equipment={equipment} known={config.equipment} disabled={disabled} at={s.time} onPick={equip => setPatient(s.time, i, { equip })} />}
+              {equipment && <EquipCell patient={p} equipment={equipment} known={config.equipment} disabled={disabled} at={s.time} onPick={equip => pickEquip(s.time, i, equip)} />}
               {withMissed && (
                 <label className="relative grid w-10 shrink-0 cursor-pointer place-items-center self-stretch">
                   <input type="checkbox" className={typeBox} disabled={disabled || !p.name.trim()} checked={!!p.missed} aria-label={`${s.time} ${p.name || "환자"} 미실시`}
@@ -292,6 +311,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       {same && <SameName name={same.name} where={`${same.at} ${same.type}`} next={same.next}
         onKeep={() => { fine.current.add(`${same.name}|${same.type}`); setSame(null); }}
         onOther={() => { if ((value.slots[same.t]?.[same.i]?.name ?? "").trim() === same.name) setPatient(same.t, same.i, { name: same.next }); setSame(null); }} />}
+      {shared && <SameGear gear={shared.gear} users={shared.users} onNo={() => setShared(null)} onYes={() => { setShared(null); shared.go(); }} />}
       {drag && (
         <div aria-hidden className="pointer-events-none fixed z-50 rounded-md bg-[#0E6B78] px-2.5 py-1 text-[14px] font-semibold text-white shadow-lg" style={{ left: drag.x + 12, top: drag.y + 8 }}>
           {drag.name}{drag.over && drag.over.t !== drag.t ? ` → ${drag.over.t}` : ""}

@@ -282,3 +282,12 @@ CREATE TABLE IF NOT EXISTS team_birthdays (
 CREATE TABLE IF NOT EXISTS private_birthdays (
   birthday_id INTEGER PRIMARY KEY
 );
+
+-- 아직 내지 않은 시작 전 보고에서 고른 장비(JSON 목록). 전체스케줄의 장비사용에 미리 보이고, 보고를 내면 지운다.
+CREATE TABLE IF NOT EXISTS equip_drafts (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (work_date, member_id)
+);
