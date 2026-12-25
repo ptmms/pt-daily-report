@@ -11,6 +11,7 @@ import { api } from "../lib/api";
 import { readKeep, useDraft } from "../lib/draft";
 import { type IcsEvent, buildIcs, download, googleAddUrl, rruleFor } from "../lib/ics";
 import { useListOrder, useRowDrag } from "../lib/dragOrder";
+import { newId } from "../lib/id";
 import { useSession } from "../lib/session";
 
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1 text-[13px] hover:border-[#0E6B78]";
@@ -353,7 +354,7 @@ export default function Journal() {
               {!items.length && !filtering && <button type="button" onClick={() => setEditing({ id: "", name: "", color: "#0E6B78", repeat: "", row: 0 })} className={`${btn} justify-self-start border-dashed`}>+ 항목 만들기</button>}
             </div>}
             {editing && !filtering && <JournalItemEditor key={editing.id || "new"} item={editing} names={items.filter(x => x.id !== editing.id).map(x => x.name)} onClose={() => setEditing(null)}
-              onSave={it => { saveItems(it.id ? items.map(x => (x.id === it.id ? it : x)) : [...items, { ...it, id: crypto.randomUUID().slice(0, 8) }]); setEditing(null); }}
+              onSave={it => { saveItems(it.id ? items.map(x => (x.id === it.id ? it : x)) : [...items, { ...it, id: newId() }]); setEditing(null); }}
               onRemove={() => { saveItems(items.filter(x => x.id !== editing.id)); setForm(f => (f.item === editing.id ? { ...f, item: "" } : f)); setEditing(null); }} />}
           </div>
           {leader && !filtering && <form data-note onSubmit={e => { e.preventDefault(); submit(); }} className={`grid gap-2 rounded-md ${faces.movingKey ? "outline-2 outline-dashed outline-offset-4 outline-[#0E6B78]" : ""}`}>

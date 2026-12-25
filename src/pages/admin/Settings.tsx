@@ -8,6 +8,7 @@ import FeeTable from "../../components/FeeTable";
 import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
+import { newId } from "../../lib/id";
 import { useSession } from "../../lib/session";
 import EquipTable from "../../components/EquipTable";
 import type { DischargeStat, StayStat } from "../../stay";
@@ -516,7 +517,7 @@ export default function Settings() {
           })}
           {!cfg.items.length && <p className="text-sm text-[#7C93A2]">아직 추가한 항목이 없어요.</p>}
           <button type="button" className={`${btn} mt-1 justify-self-start border-dashed`}
-            onClick={() => patchCfg({ ...cfg, items: [...cfg.items, { id: crypto.randomUUID().slice(0, 8), label: "새 항목", type: "number", weight: 0 }] })}>+ 보고 항목 추가</button>
+            onClick={() => patchCfg({ ...cfg, items: [...cfg.items, { id: newId(), label: "새 항목", type: "number", weight: 0 }] })}>+ 보고 항목 추가</button>
         </div>
       </Fold>
 
