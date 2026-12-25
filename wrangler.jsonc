@@ -1,5 +1,5 @@
 // Worker(/api) + 정적 화면(dist) + D1. BAZE 관리형 배포는 main·assets·d1·vars 만 읽는다.
-// 크론(triggers)은 쓰지 않는다: 보존 기한 같은 일은 읽고 쓸 때 처리한다.
+// 크론(triggers)은 여기에 쓰지 않는다: 보존 기한 같은 일은 읽고 쓸 때 처리하고, 인터넷 서버의 자동 문자 크론은 scripts/online.mjs 가 넣는다.
 {
   "name": "pt-daily-report",
   "main": "worker/index.ts",

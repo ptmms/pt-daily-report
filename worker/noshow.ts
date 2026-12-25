@@ -68,7 +68,7 @@ async function autoTargets(db: D1Database, cfg: Config, s: Setting) {
 
 let ticked = 0;
 /**
- * 자동 문자. 프로그램이 켜져 있는 동안 scripts/dev.mjs 가 1분마다 부른다(PC 가 꺼져 있으면 나가지 않는다).
+ * 자동 문자. PC 에서는 프로그램이 켜져 있는 동안 scripts/dev.mjs 가, 인터넷 서버에서는 크론이 1분마다 부른다.
  * 누가 불러도 팀장이 정해 둔 시각과 내용으로만, 환자마다 하루 한 번만 나간다.
  */
 export async function autoTick(env: Env["Bindings"], readConfig: (db: D1Database) => Promise<Config>) {

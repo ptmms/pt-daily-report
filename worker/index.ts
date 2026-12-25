@@ -1,7 +1,7 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
-import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
+import { type Bindings, type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
@@ -62,12 +62,16 @@ async function isDelegate(db: D1Database, memberId: number) {
   return !!r;
 }
 
+/** 처음 비밀번호인 채로도 부를 수 있는 것: 내 정보, 비밀번호 바꾸기, 로그아웃, 화면 설정 */
+const PIN_FREE = ["/api/me", "/api/me/pin", "/api/me/logout", "/api/config"];
 const auth: MiddlewareHandler<Env> = async (c, next) => {
   const token = bearerToken(c.req.header("authorization"));
   if (!token) return bad(c, "로그인이 필요해요", 403);
   const me = await c.env.DB.prepare("SELECT m.id, m.name, m.part, m.role, m.must_change FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token = ? AND s.expires_at > ? AND m.active = 1")
     .bind(token, Date.now()).first<Me>();
   if (!me) return bad(c, "로그인이 필요해요", 403);
+  // 인터넷 서버에서는 처음 비밀번호를 바꾸기 전에 자료를 하나도 내주지 않는다.
+  if (c.env.ONLINE && me.must_change && !PIN_FREE.includes(c.req.path)) return bad(c, "처음 비밀번호를 먼저 바꿔 주세요", 403);
   const leader = me.role === "leader";
   c.set("me", me);
   c.set("leader", leader);
@@ -162,6 +166,8 @@ app.post("/login", async c => {
   const b = await body(c);
   const id = Number(b.memberId), pin = clean(b.pin, 20);
   if (await rateLimited(c, `login:${id}`, 10, 600)) return bad(c, "비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 해 주세요", 429);
+  // 인터넷에서는 주소(IP)를 바꿔 가며 맞춰 볼 수 있어 사람마다의 횟수도 센다.
+  if (c.env.ONLINE && (await rateLimited(c, `login-all:${id}`, 30, 3600, "all"))) return bad(c, "로그인을 너무 많이 시도했어요. 1시간 뒤에 다시 해 주세요", 429);
   const m = await c.env.DB.prepare("SELECT id, pin_hash FROM members WHERE id = ? AND active = 1").bind(id).first<{ id: number; pin_hash: string }>();
   if (!m || !pin || !(await checkSecret(m.pin_hash, pin))) return bad(c, "비밀번호가 맞지 않아요", 403);
   const token = [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -193,8 +199,8 @@ app.use("/saturday/*", auth);
 app.use("/saturday", auth);
 app.route("/noshow", noshowRoutes({ readConfig, leaderOnly, grants: readEditors }));
 app.route("/saturday", saturdayRoutes({ leaderOnly, editors: db => readEditors(db, "saturday_editors") }));
-// 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
-app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });
+// 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다. 인터넷 서버에서는 닫고 크론(scheduled)이 대신한다.
+app.post("/sms-tick", async c => { if (c.env.ONLINE) return c.json({ error: "not found" }, 404); await autoTick(c.env, readConfig); return c.json({ ok: true }); });
 
 /** 내가 받은 고치기 권한. 팀장은 모두 할 수 있으므로 표시하지 않는다. */
 const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
@@ -202,7 +208,7 @@ const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
   const has = await Promise.all(GRANTS.map(async g => (await readEditors(c.env.DB, g.key)).includes(c.get("me").id)));
   return GRANTS.filter((_, i) => has[i]).map(g => g.key);
 };
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), online: !!c.env.ONLINE, admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
 
 // 마지막으로 확인한 뒤 내 권한에서 달라진 것. 처음 묻는 사람은 지금 권한을 적어 두기만 한다.
 app.get("/me/access", async c => {
@@ -1164,4 +1170,10 @@ app.onError((err, c) => {
   return c.json({ error: "잠시 뒤 다시 시도해 주세요" }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  /** 인터넷 서버의 자동 문자. 1분마다 온다(scripts/online.mjs 의 triggers). */
+  async scheduled(_event, env) {
+    try { await autoTick(env, readConfig); } catch (err) { console.error(`[cron] sms\n${describeError(err)}`); }
+  },
+} satisfies ExportedHandler<Bindings>;
