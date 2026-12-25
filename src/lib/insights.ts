@@ -17,7 +17,7 @@ export function activityEntries(data: RangeData | null, members: Member[]) {
     if (!rows.length) return [];
     const k = marks.get(`${r.work_date}|${r.member_id}`), same = k?.basis === activityBasis(end);
     const state = !k || !same ? "수락 전" : k.state === "ok" ? `수락함(${rows.length > 1 ? "그날 합계 " : ""}${k.points > 0 ? "+" : ""}${num(k.points)}점)` : "반영 안 함";
-    return rows.map((x, i) => ({ key: `${r.work_date}|${m.id}|${i}`, date: r.work_date, name: m.name, part: m.part, kind: x.kind, reason: x.reason.trim(), state }));
+    return rows.map((x, i) => ({ key: `${r.work_date}|${m.id}|${i}`, date: r.work_date, memberId: m.id, /** 그날 반영한 점수. 하루에 한 번만 센다 */ points: i === 0 && same && k.state === "ok" ? k.points : 0, name: m.name, part: m.part, kind: x.kind, reason: x.reason.trim(), state }));
   }).sort((x, y) => y.date.localeCompare(x.date));
 }
 

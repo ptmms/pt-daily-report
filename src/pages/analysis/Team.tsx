@@ -10,7 +10,7 @@ import { useAnalysis } from "./Layout";
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
 
 export default function Team() {
-  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const r = useMemo(() => {
     const a = aggregate(cur.idx, members, cur.dates, cfg);
     const p = prev ? aggregate(prev.idx, members, prev.dates, cfg) : null;
@@ -95,7 +95,7 @@ export default function Team() {
         <FeeRank title="토요외래 치료항목" count={a.sat} fees={a.satFee} />
         <FeeRank title="점심시간 치료항목" count={a.lunch} fees={a.lunchFee} />
       </div>
-      <ActivityCard data={data} members={members} a={a} />
+      <ActivityCard members={members} />
       <Card title="전체 지표" sub={`${was}과 비교`}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-[15px]">

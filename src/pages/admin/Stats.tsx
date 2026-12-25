@@ -4,7 +4,7 @@ import Chart from "../../components/Chart";
 import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import { inputCls } from "../../components/fields";
 import ExcelTools from "../../components/ExcelTools";
-import { type Config, addDays, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, dateKo, fee, metrics, num, personColors, score, won } from "../../domain";
+import { type Config, addDays, ITEM_KEYS, ITEM_UNIT, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, personColors, score, won } from "../../domain";
 import { dayIndex, useRange } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
@@ -45,7 +45,7 @@ export default function Stats() {
   const [mode, setMode] = useState<"sum" | "avg">("sum");
   const [dimSel, setDimSel] = useState("");
   const [more, setMore] = useState(false);
-  const span = usePeriod(14), { from, to } = span;
+  const span = usePeriod("month", 14), { from, to } = span;
   const { data, error, reload } = useRange(from, to);
 
   const view = useMemo(() => {
@@ -171,7 +171,6 @@ export default function Stats() {
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
       <h1 className="text-[26px] font-bold tracking-[-0.02em]">통계 및 분석</h1>
       <div className="mt-1 flex flex-wrap items-center gap-3">
-        <p className="text-[15px] text-[#5B7180]">{dateKo(from)}{from !== to && ` ~ ${dateKo(to)}`}</p>
         {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 

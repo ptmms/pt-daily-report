@@ -1,8 +1,9 @@
 import { type ReactNode, useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
-import { type Config, type Member, dateKo, num, stayOf, won } from "../../domain";
-import type { RangeData } from "../../lib/adminData";
+import { ACTIVITY_PERIODS, type Config, type Member, dateKo, num, stayOf, won } from "../../domain";
+import PeriodPicker from "../../components/PeriodPicker";
+import { useAnalysis } from "./Layout";
 import { activityEntries } from "../../lib/insights";
 import { type Agg, type Kpi, KPIS, delta, fmtU, sumOf, top, withFee } from "../../lib/analysis";
 
@@ -79,29 +80,48 @@ export function FeeRank({ title, count, fees, note, n = 6 }: { title: string; co
     </Card>
   );
 }
-/** 마감 보고의 기타 활동: 긍정·부정 건수, 근태확인에 반영한 점수, 적은 사유. */
-export function ActivityCard({ data, members, a }: { data: RangeData | null; members: Member[]; a: Agg }) {
-  const list = useMemo(() => activityEntries(data, members), [data, members]);
-  const [kind, setKind] = useState<"" | "긍정" | "부정">(""), [all, setAll] = useState(false);
-  const good = a.activities.get("긍정") ?? 0, bad = a.activities.get("부정") ?? 0, shown = list.filter(x => !kind || x.kind === kind);
-  const box = (k: "긍정" | "부정", n: number, c: string) => <button type="button" aria-pressed={kind === k} onClick={() => setKind(kind === k ? "" : k)} className={`rounded-md px-4 py-2 text-left ${kind === k ? "bg-[#E3F0F2] outline-2 outline-[#0E6B78]" : "bg-[#F5F8FA] hover:bg-[#EAF2F5]"}`}><span className="block text-[13px] text-[#5B7180]">{k}</span><b className="text-[20px] tabular-nums" style={{ color: c }}>{n}</b>건</button>;
+/** 마감 보고의 기타 활동. 긍정과 부정으로 나누어 치료사 이름과 건수를 보이고, 이름을 누르면 그 사람의 내용이 펼쳐진다. 기간은 이 칸에서 따로 고른다. */
+export function ActivityCard({ members }: { members: Member[] }) {
+  const { act: { span, data, error } } = useAnalysis();
+  const [open, setOpen] = useState<Record<string, number>>({});
+  const { sides, points, total } = useMemo(() => {
+    const list = activityEntries(data, members);
+    const side = (kind: string) => {
+      const rows = list.filter(x => x.kind === kind);
+      return { rows, who: members.map(m => ({ m, rows: rows.filter(x => x.memberId === m.id) })).filter(x => x.rows.length) };
+    };
+    return { sides: { 긍정: side("긍정"), 부정: side("부정") }, points: list.reduce((n, x) => n + x.points, 0), total: list.length };
+  }, [data, members]);
   return (
-    <Card title="기타 활동" sub="마감 보고에 적은 활동과 팀장이 수락한 점수">
-      {!list.length ? <p className="text-[15px] text-[#7C93A2]">이 기간에는 적은 기타 활동이 없어요.</p> : <>
-        <div className="flex flex-wrap gap-2">
-          {box("긍정", good, "#1F7A45")}{box("부정", bad, "#B3261E")}
-          <p className="rounded-md bg-[#FFF8E8] px-4 py-2"><span className="block text-[13px] text-[#6B5B2E]">근태확인에 반영한 점수</span><b className="text-[20px] tabular-nums text-[#8A5A00]">{a.activityPoints > 0 ? "+" : ""}{num(a.activityPoints)}</b>점</p>
+    <Card title="기타 활동" sub="이름을 누르면 내용이 펼쳐져요. 기간은 위쪽 기간과 따로 골라요">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <PeriodPicker p={span} periods={ACTIVITY_PERIODS} small />
+        {total > 0 && <span className="rounded-md bg-[#FFF8E8] px-3 py-1.5 text-[14px] text-[#6B5B2E]">근태확인에 반영한 점수 <b className="text-[16px] tabular-nums text-[#8A5A00]">{points > 0 ? "+" : ""}{num(points)}</b>점</span>}
+      </div>
+      {error && !data ? <p className="mt-3 text-[15px] text-[#A42A22]">{error}</p> : (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {([["긍정", "border-[#BFE3CB] bg-[#F3FBF6]", "#1F7A45"], ["부정", "border-[#F3C5BF] bg-[#FEF6F5]", "#B3261E"]] as const).map(([kind, box, color]) => {
+            const { rows, who } = sides[kind], pick = who.find(x => x.m.id === open[kind]) ?? (members.length === 1 ? who[0] : undefined);
+            return (
+              <section key={kind} aria-label={`기타 활동 ${kind}`} className={`rounded-lg border p-3 ${box}`}>
+                <h3 className="font-semibold" style={{ color }}>{kind} <span className="tabular-nums">{rows.length}건</span></h3>
+                {!who.length ? <p className="mt-2 text-[15px] text-[#7C93A2]">이 기간에는 없어요.</p> : <div className="mt-2 flex flex-wrap gap-1.5">
+                  {who.map(x => <button key={x.m.id} type="button" aria-expanded={pick === x} onClick={() => setOpen(o => ({ ...o, [kind]: o[kind] === x.m.id ? 0 : x.m.id }))}
+                    className={`rounded-md border px-3 py-1 text-[15px] ${pick === x ? "border-transparent font-semibold text-white" : "border-[#C9D6DE] bg-white hover:border-[#10263A]"}`} style={pick === x ? { background: color } : undefined}>{x.m.name} <span className="tabular-nums">{x.rows.length}</span></button>)}
+                </div>}
+                {pick && <ul className="mt-2 grid max-h-72 gap-1.5 overflow-y-auto">
+                  {pick.rows.map(v => (
+                    <li key={v.key} className="rounded-md bg-white px-3 py-1.5 text-[15px]">
+                      <p className="flex flex-wrap gap-x-2 text-[13px] text-[#6B8392]"><span>{dateKo(v.date)}</span><span className="ml-auto">{v.state}</span></p>
+                      <p className="whitespace-pre-wrap break-words">{v.reason || <span className="text-[#7C93A2]">사유 없음</span>}</p>
+                    </li>
+                  ))}
+                </ul>}
+              </section>
+            );
+          })}
         </div>
-        <ul className="mt-3 grid gap-2 md:grid-cols-2">
-          {(all ? shown : shown.slice(0, 10)).map(v => (
-            <li key={v.key} className={`rounded-md border px-3 py-2 text-[15px] ${v.kind === "긍정" ? "border-[#BFE3CB] bg-[#F3FBF6]" : "border-[#F3C5BF] bg-[#FEF6F5]"}`}>
-              <div className="flex flex-wrap items-center gap-2"><b>{v.kind}</b>{members.length > 1 && <span>{v.name}</span>}<span className="text-[13px] text-[#6B8392]">{v.state}</span><span className="ml-auto text-[13px] text-[#6B8392]">{dateKo(v.date)}</span></div>
-              <p className="mt-1 whitespace-pre-wrap break-words">{v.reason || <span className="text-[#7C93A2]">사유 없음</span>}</p>
-            </li>
-          ))}
-        </ul>
-        {shown.length > 10 && <button type="button" onClick={() => setAll(!all)} className="mt-2 text-[14px] font-medium text-[#0B5862] underline underline-offset-2">{all ? "줄여서 보기" : `${shown.length}건 모두 보기`}</button>}
-      </>}
+      )}
     </Card>
   );
 }

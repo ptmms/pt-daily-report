@@ -8,7 +8,7 @@ import { ActivityCard, Card } from "./ui";
 
 /** 개인별 분석의 「팀원전체」. 모든 팀원을 한 표와 그래프로 견준다. 지표를 누르면 그 순서로 줄 세우고, 이름을 누르면 그 사람 화면으로 간다. */
 export default function Everyone({ onPick }: { onPick: (id: number) => void }) {
-  const { cfg, members, cur, prev, data, was } = useAnalysis();
+  const { cfg, members, cur, prev, was } = useAnalysis();
   const [by, setBy] = useState("");
   const { all, team } = useMemo(() => ({
     team: aggregate(cur.idx, members, cur.dates, cfg),
@@ -52,7 +52,7 @@ export default function Everyone({ onPick }: { onPick: (id: number) => void }) {
         </div>
       </Card>
       <Card title={k.label} sub={`팀원별(${k.unit})`}><Chart config={chart} label={`팀원별 ${k.label}`} height={300} /></Card>
-      <ActivityCard data={data} members={members} a={team} />
+      <ActivityCard members={members} />
     </div>
   );
 }

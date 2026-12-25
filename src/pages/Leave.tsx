@@ -81,7 +81,7 @@ export default function LeavePage() {
   // 날짜마다 보일 일정. 달력 칸마다 전체를 훑지 않게 한 번만 나눠 둔다.
   const byDay = useMemo(() => {
     const out = new Map<string, Row[]>();
-    for (const l of everyRow) if (!onlyMine || (!noteOf(l) && l.member_id === me?.id)) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
+    for (const l of everyRow) if (!onlyMine || (!noteOf(l) && l.type !== "duty" && l.member_id === me?.id)) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
     // 칸 안의 순서: 행사, 메모, 토요근무(명단 순서), 팀장, 먼저 넣은 휴가(번호 순), 반차. 고친 휴가도 처음 넣은 번호를 이어받는다.
     const rank = (l: Row) => (l.type === "event" ? 0 : l.type === "memo" ? 0.5 : l.type === "duty" ? 0.7 : leads.has(l.member_id) ? 1 : l.type === "leave" ? 2 : 3);
     for (const x of out.values()) x.sort((a, b) => rank(a) - rank(b) || (a.type === "duty" ? (order.get(a.member_id) ?? 999) - (order.get(b.member_id) ?? 999) : 0) || a.id - b.id);
@@ -152,7 +152,7 @@ export default function LeavePage() {
     <main className="mx-auto grid max-w-[1500px] grid-cols-[minmax(0,1fr)] gap-2.5 px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">휴가</h1>
-        <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(v => !v)} title={onlyMine ? "모두의 휴가, 행사, 메모, 토요근무를 다시 보여요" : "내 휴가와 반차, 토요근무만 보여요"}
+        <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(v => !v)} title={onlyMine ? "모두의 휴가, 행사, 메모, 토요근무를 다시 보여요" : "내 휴가와 반차만 보여요"}
           className={`rounded-md border px-3 py-1 text-[14px] font-semibold ${onlyMine ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyMine ? "모두 보기" : "내 휴가만 보기"}</button>
         {leader && duty && <button type="button" onClick={() => setMaking(true)} title={`${Number(month.slice(5))}월 토요일의 근무자를 공평하게 채워요`} className="rounded-md bg-[#1D4E89] px-3.5 py-1 text-[14px] font-semibold text-white hover:brightness-110">토요근무표 작성하기</button>}
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
@@ -243,7 +243,7 @@ export default function LeavePage() {
         <p className="mt-1 text-[15px] text-[#5B7180]">달력에서 날짜를 누르거나 끌면 위 칸에 자동으로 들어가요. 떨어진 날은 Ctrl 을 누른 채 누르세요. 다른 사람 휴가는 {admin ? "이름을 고른 뒤 넣어요." : "팀장만 고칠 수 있어요."}</p>
       </div>
 
-      {making && duty && <DutyMaker month={month} data={duty} today={today} onClose={() => setMaking(false)} onDone={ok => { setMaking(false); setMsg({ ok }); loadDuty().catch(() => { /* 다음에 다시 */ }); }} />}
+      {making && duty && <DutyMaker month={month} data={duty} onClose={() => setMaking(false)} onDone={(ok, m) => { setMaking(false); setMsg({ ok }); setMonth(m); loadDuty().catch(() => { /* 다음에 다시 */ }); }} />}
       <section className="rounded-lg bg-white p-5 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="mb-3 inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {[false, true].map(p => <button key={String(p)} type="button" aria-pressed={past === p} onClick={() => setPast(p)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${past === p ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{p ? "지난 일정" : "지금·앞으로"}</button>)}

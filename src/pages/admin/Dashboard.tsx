@@ -2,32 +2,28 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import EndReportForm from "../../components/EndReportForm";
 import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
-import { inputCls } from "../../components/fields";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, PERIODS, type Period, SEVERE_INCIDENTS,
-  type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, periodRange, score, shiftBase, timeKo, won,
+  type ActivityMark, activityBasis, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, score, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
 import { useSession } from "../../lib/session";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
+import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import ActivityDecision from "../../components/ActivityDecision";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../lib/extraStats";
 
 type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow; mark?: ActivityMark };
 /** 팀장이 아직 확인하지 않은(또는 수락한 뒤 내용이 바뀐) 기타 활동이 있는가 */
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
-const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3 py-1.5 text-[14px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
 export default function Dashboard() {
   const { me, today, admin, leader, can } = useSession();
   // 고치다 만 칸이 있으면(창이 꺼졌거나 다른 메뉴에 다녀온 경우) 그날 그 칸을 다시 펴 준다.
   const [left] = useState(() => (admin && me ? readKeep<{ date: string; key: string; memberId: number }>(me.id, "board-open") : null));
-  const [period, setPeriod] = useState<Period>("day");
-  const [base, setBase] = useState(left?.date ?? today);
-  const [custom, setCustom] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
-  const [from, to] = periodRange(period, base, custom.from, custom.to);
+  const span = usePeriod("day", 30, left && left.date !== today ? left.date : ""), { from, to } = span;
   const single = from === to;
   const { data, error, reload, busy, stale } = useRange(from, to, 20);
   const [open, setOpen] = useState<{ key: string; memberId: number } | null>(left);
@@ -109,27 +105,12 @@ export default function Dashboard() {
       {busy && data && <span className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="text-[22px] font-bold tracking-[-0.02em]">통합 현황판</h1>
-        <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-          {PERIODS.map(([k, l]) => <button key={k} onClick={() => { setPeriod(k); setOpen(null); }} className={seg(period === k)}>{l}</button>)}
-        </div>
-        {period === "custom" ? (
-          <div className="flex items-center gap-1.5">
-            <input type="date" aria-label="시작일" value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} className={inputCls} />~
-            <input type="date" aria-label="종료일" value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} className={inputCls} />
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5">
-            <button onClick={() => setBase(shiftBase(period, base, -1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="이전">‹</button>
-            <input type="date" aria-label="기준 날짜" value={base} onChange={e => e.target.value && setBase(e.target.value)} className={inputCls} />
-            <button onClick={() => setBase(shiftBase(period, base, 1))} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5" aria-label="다음">›</button>
-            {base !== today && <button onClick={() => setBase(today)} className="rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[14px]">오늘</button>}
-          </div>
-        )}
+        <PeriodPicker p={span} small onPeriod={() => setOpen(null)} />
         {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} /></div>}
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-[15px]">
-        <b>{dateKo(from)}{!single && ` ~ ${dateKo(to)}`}</b>
+        {single && <b>{dateKo(from)}</b>}
         {view && single && <>
           <span>시작 전 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.started).length}</b>/{view.due("started")}명</span>
           <span>마감 보고 <b className="tabular-nums">{view.ordered.filter(m => view.per.get(m.id)!.ended).length}</b>/{view.due("ended")}명</span>

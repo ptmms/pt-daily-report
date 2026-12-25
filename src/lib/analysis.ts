@@ -10,9 +10,9 @@ const hasData = (d: DayInput) => !!(d.start || d.end || d.attendance != null);
 const bump = (m: Map<string, number>, src: Map<string, number>) => { for (const [k, v] of src) m.set(k, (m.get(k) ?? 0) + v); };
 
 /** 비교할 기간. lastYear 면 작년 같은 기간(일별은 같은 날짜, 주별은 같은 요일끼리 맞도록 52주 전), 아니면 바로 앞의 같은 길이. */
-export function prevRange(period: Period, base: string, from: string, to: string, lastYear = false): [string, string] {
+export function prevRange(period: Period, from: string, to: string, lastYear = false): [string, string] {
   if (lastYear) return period === "week" ? [addDays(from, -364), addDays(to, -364)] : period === "month" || period === "quarter" || period === "year" ? spanOf(period, shiftYear(from, -1)) : [shiftYear(from, -1), shiftYear(to, -1)];
-  if (period !== "custom") return spanOf(period, shiftSpan(period, base, -1), from, to);
+  if (period !== "custom") return spanOf(period, shiftSpan(period, from, -1));
   const len = datesOf(from, to).length;
   return [addDays(from, -len), addDays(from, -1)];
 }

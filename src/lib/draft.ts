@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useCallback, useState } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useRef, useState } from "react";
 import { useSession } from "./session";
 
 /**
@@ -32,10 +32,14 @@ export function useDraft<T>(name: string, blank: T): [T, Dispatch<SetStateAction
   const [st, setSt] = useState(() => ({ key, blank, v: read() }));
   let now = st;
   if (st.key !== key) { now = { key, blank, v: read() }; setSt(now); }
-  const set = useCallback<Dispatch<SetStateAction<T>>>(next => setSt(old => {
-    const v = typeof next === "function" ? (next as (o: T) => T)(old.v) : next;
+  const last = useRef(now);
+  last.current = now;
+  // 바로 적어 둔다. 상태가 바뀔 때 적으면, 저장하고 곧바로 닫히는 창에서는 적히지 않는다.
+  const set = useCallback<Dispatch<SetStateAction<T>>>(next => {
+    const old = last.current, v = typeof next === "function" ? (next as (o: T) => T)(old.v) : next;
     writeKeep(me, name, JSON.stringify(v) === JSON.stringify(old.blank) ? null : v);
-    return { ...old, v };
-  }), [me, name]);
+    last.current = { ...old, v };
+    setSt(last.current);
+  }, [me, name]);
   return [now.v, set];
 }

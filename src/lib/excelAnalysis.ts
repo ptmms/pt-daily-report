@@ -18,7 +18,7 @@ const ranks = (who: Cell[], a: Agg): Cell[][] => RANKS.flatMap(([l, get, money])
 const kpiHead = KPIS.map(k => `${k.label}(${k.unit})`);
 const kpis = (a: Agg): Cell[] => KPIS.map(k => r1(k.get(a)));
 
-export function analysisWorkbook(ctx: Ctx, today: string) {
+export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string) {
   const { cfg, members, cur, prev, data, was } = ctx;
   const agg = (list: Member[]) => aggregate(cur.idx, list, cur.dates, cfg);
   const old = (list: Member[]) => (prev ? aggregate(prev.idx, list, prev.dates, cfg) : null);
@@ -105,4 +105,4 @@ export function analysisWorkbook(ctx: Ctx, today: string) {
   return wb;
 }
 
-export const downloadAnalysis = (ctx: Ctx, today: string) => download(analysisWorkbook(ctx, today), `물리치료팀_분석_${ctx.cur.from}_${ctx.cur.to}.xlsx`);
+export const downloadAnalysis = (ctx: Omit<Ctx, "act">, today: string) => download(analysisWorkbook(ctx, today), `물리치료팀_분석_${ctx.cur.from}_${ctx.cur.to}.xlsx`);

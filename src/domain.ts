@@ -539,12 +539,11 @@ export function fee(day: DayInput, cfg: Config) {
 
 export const hasSevere = (end: EndReport | null | undefined) => !!end?.incidents?.some(i => SEVERE_INCIDENTS.includes(i.kind));
 
-export type Period = "day" | "week" | "month" | "quarter" | "year" | "ytd" | "custom";
-export const PERIODS: [Period, string][] = [["day", "일별"], ["week", "주별"], ["month", "월별"], ["quarter", "분기"], ["custom", "기간 지정"]];
-/** 부도율관리·통계·분석의 기간. 달력에서 고른 날부터 1주일, 1개월, 3개월, 1년이다(spanOf). 현황판은 달력의 주·월·분기(periodRange)를 쓴다. */
-export const SPAN_PERIODS: [Period, string][] = [["day", "당일"], ["week", "주간"], ["month", "월간"], ["quarter", "분기별"], ["custom", "기간별"]];
-/** 분석에는 1년(년간)과 1월 1일부터 오늘까지(현재까지)가 더 있다. */
-export const ANALYSIS_PERIODS: [Period, string][] = [...SPAN_PERIODS.slice(0, 4), ["year", "년간"], ["ytd", "현재까지"], SPAN_PERIODS[4]];
+export type Period = "day" | "week" | "month" | "quarter" | "year" | "custom";
+/** 부도율관리·현황판·통계·분석의 기간 단추. 날짜를 고르면 그날부터 1주일·1개월·3개월·1년(spanOf), 고르지 않으면 달력의 주·달·분기·해(periodRange)다. */
+export const SPAN_PERIODS: [Period, string][] = [["day", "당일"], ["week", "주간"], ["month", "월간"], ["quarter", "분기별"], ["year", "년간"], ["custom", "기간별"]];
+/** 분석 > 기타 활동 칸의 기간 */
+export const ACTIVITY_PERIODS: [Period, string][] = SPAN_PERIODS.slice(2);
 const SPAN_MONTHS: Partial<Record<Period, number>> = { month: 1, quarter: 3, year: 12 };
 /** n 달 뒤(앞)의 같은 날. 없는 날이면 그달 마지막 날. */
 export function addMonths(d: string, n: number) {
@@ -557,14 +556,12 @@ export function spanOf(period: Period, base: string, from = base, to = base): [s
   const n = SPAN_MONTHS[period];
   return n ? [base, addDays(addMonths(base, n), -1)] : periodRange(period, base, from, to);
 }
-/** 날짜를 고르지 않았을 때의 기준일. 기간이 오늘 끝나게 한다. */
-export const spanBase = (period: Period, today: string) => { const n = SPAN_MONTHS[period]; return n ? addDays(addMonths(today, -n), 1) : period === "week" ? addDays(today, -6) : today; };
 /** 같은 길이만큼 앞뒤로 옮긴 기준일. */
-export const shiftSpan = (period: Period, base: string, dir: 1 | -1) => (period === "ytd" ? shiftYear(base, dir) : addMonths(addDays(base, dir * (period === "week" ? 7 : period === "day" ? 1 : 0)), dir * (SPAN_MONTHS[period] ?? 0)));
+export const shiftSpan = (period: Period, base: string, dir: 1 | -1) => addMonths(addDays(base, dir * (period === "week" ? 7 : period === "day" ? 1 : 0)), dir * (SPAN_MONTHS[period] ?? 0));
 /** n 년을 옮긴 같은 날짜. 2월 29일은 28일로 본다. */
 export const shiftYear = (d: string, n: number) => { const y = Number(d.slice(0, 4)) + n, x = `${String(y).padStart(4, "0")}${d.slice(4)}`; return x.endsWith("-02-29") && new Date(Date.UTC(y, 1, 29)).getUTCMonth() !== 1 ? `${y}-02-28` : x; };
 export function periodRange(period: Period, base: string, from: string, to: string): [string, string] {
-  if (period === "ytd") return [`${base.slice(0, 4)}-01-01`, base];
+  if (period === "year") return [`${base.slice(0, 4)}-01-01`, `${base.slice(0, 4)}-12-31`];
   if (period === "day") return [base, base];
   if (period === "week") {
     const dow = new Date(`${base}T00:00:00Z`).getUTCDay();
@@ -584,7 +581,6 @@ export function periodRange(period: Period, base: string, from: string, to: stri
 export function shiftBase(period: Period, base: string, dir: 1 | -1) {
   if (period === "day") return addDays(base, dir);
   if (period === "week") return addDays(base, dir * 7);
-  if (period === "ytd") return shiftYear(base, dir);
   const n = period === "month" ? 1 : 3;
   const t = new Date(`${base.slice(0, 7)}-01T00:00:00Z`); t.setUTCMonth(t.getUTCMonth() + dir * n);
   return t.toISOString().slice(0, 10);

@@ -11,7 +11,7 @@ const RADAR = ["perDay", "feePerDay", "score", "missRate", "endRate"];
 const CARDS = ["treated", "perDay", "missRate", "feePerDay", "score", "endRate"];
 
 export default function Part() {
-  const { cfg, members, cur, prev, data, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
   const [sel, setSel] = useState("");
   const r = useMemo(() => {
     const team = aggregate(cur.idx, members, cur.dates, cfg);
@@ -129,7 +129,7 @@ export default function Part() {
             <FeeRank title="점심시간 치료항목" count={chosen.a.lunch} fees={chosen.a.lunchFee} n={5} />
             <Card title="환자사건"><RankList rows={top(chosen.a.incidents, 5)} empty="환자사건이 없어요." /></Card>
           </div>
-          <ActivityCard key={chosen.part} data={data} members={chosen.list} a={chosen.a} />
+          <ActivityCard key={chosen.part} members={chosen.list} />
         </section>
       )}
     </div>

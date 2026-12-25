@@ -137,7 +137,7 @@ export default function Person() {
             </ul>
           )}
         </Card>
-        <ActivityCard key={me.id} data={data} members={mine} a={a} />
+        <ActivityCard key={me.id} members={mine} />
       </>}
     </div>
   );

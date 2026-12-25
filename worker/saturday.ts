@@ -1,6 +1,6 @@
 // 토요근무표: 휴가 달력에 보이는 토요일 근무자. 만들기는 팀장, 추가·삭제·이동은 팀장과 설정에서 권한을 받은 팀원.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type Leave, type Member, addDays, addMonths, isSaturday, todayKst } from "../src/domain";
+import { type Leave, type Member, addDays, addMonths, isSaturday } from "../src/domain";
 import { holidayOf } from "../src/holidays";
 import { type Duty, LEADER_MAX, cleanSaturday, planSaturdays, saturdaysOf } from "../src/saturday";
 import { type Env, bad, clean, isDate, now, realDate, writeSetting } from "./lib";
@@ -30,24 +30,26 @@ export function saturdayRoutes({ leaderOnly, editors }: { leaderOnly: Middleware
     return c.json({ duties: d.results, counts: Object.fromEntries((n.results as { member_id: number; n: number }[]).map(x => [x.member_id, x.n])), canEdit: await canEdit(c), setting: leader ? await readSetting(db) : null });
   });
 
-  // 「토요근무표 작성하기」: 그달(until 이 year 면 12월까지)의 토요일을 공평하게 채운다. 이미 지난 토요일의 근무는 그대로 둔다.
+  // 「토요근무표 작성하기」: 그달(until 이 year 면 12월까지, all 이면 1월부터 12월까지)의 근무를 모두 지우고 공평하게 다시 채운다. 인원이 둘 다 0이면 지우기만 한다.
   app.post("/plan", leaderOnly, async c => {
     const b = await body(c), month = clean(b.month, 7), db = c.env.DB, setting = cleanSaturday(b);
     if (!monthOk(month)) return bad(c, "달을 골라 주세요");
-    if (!setting.phys && !setting.ot) return bad(c, "근무 인원을 한 명 이상 적어 주세요");
-    const from = `${month}-01`, to = b.until === "year" ? `${month.slice(0, 4)}-12-31` : addDays(addMonths(from, 1), -1), year = month.slice(0, 4), today = todayKst();
+    const empty = !setting.phys && !setting.ot, from = b.until === "all" ? `${month.slice(0, 4)}-01-01` : `${month}-01`, to = b.until === "year" || b.until === "all" ? `${month.slice(0, 4)}-12-31` : addDays(addMonths(from, 1), -1), year = month.slice(0, 4);
+    if (empty) {
+      const r = await db.prepare("DELETE FROM saturday_duty WHERE day BETWEEN ? AND ?").bind(from, to).run();
+      return c.json({ days: 0, count: 0, removed: r.meta.changes, short: [], setting: await readSetting(db) });
+    }
     const [m, d, l] = await db.batch([
       db.prepare("SELECT id, name, part, role, created_at FROM members WHERE active = 1 ORDER BY sort, id"),
       db.prepare("SELECT s.id, s.day, s.member_id FROM saturday_duty s JOIN members m ON m.id = s.member_id WHERE m.active = 1 AND s.day BETWEEN ? AND ?").bind(`${year}-01-01`, `${year}-12-31`),
       db.prepare("SELECT member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(addDays(to, 7), addDays(from, -7)),
     ]);
-    const old = d.results as Duty[], worked = new Set(old.map(x => x.day).filter(x => x < today));
-    const days = saturdaysOf(from, to).filter(x => !worked.has(x) && (setting.holiday || !holidayOf(x))), redo = new Set(days);
-    const plan = planSaturdays({ days, duties: old.filter(x => !redo.has(x.day) && !(x.day >= from && x.day <= to && x.day >= today)), members: m.results as unknown as Member[], leaves: l.results as unknown as Leave[], setting });
+    const old = d.results as Duty[], days = saturdaysOf(from, to).filter(x => setting.holiday || !holidayOf(x));
+    const plan = planSaturdays({ days, duties: old.filter(x => x.day < from || x.day > to), members: m.results as unknown as Member[], leaves: l.results as unknown as Leave[], setting });
     const t = now(), by = c.get("me").name;
     await writeSetting(db, SETTING, setting);
     await db.batch([
-      db.prepare("DELETE FROM saturday_duty WHERE day BETWEEN ? AND ? AND (day >= ? OR day IN (SELECT value FROM json_each(?)))").bind(from, to, today, JSON.stringify(days)),
+      db.prepare("DELETE FROM saturday_duty WHERE day BETWEEN ? AND ?").bind(from, to),
       ...plan.list.map(x => db.prepare("INSERT OR IGNORE INTO saturday_duty (day, member_id, edited_by, updated_at) VALUES (?, ?, ?, ?)").bind(x.day, x.member_id, by, t)),
     ]);
     return c.json({ days: days.length, count: plan.list.length, short: plan.short, setting });

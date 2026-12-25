@@ -24,7 +24,7 @@ const startsDown = (k: SortKey) => k === "count" || k === "booked" || k === "rat
 /** 부도율관리: 시작 전 보고의 명단과 마감 보고의 미실시 환자를 대조한 부도 환자 명단 */
 export default function NoShow() {
   const { leader } = useSession();
-  const span = usePeriod(90), { from, to } = span;
+  const span = usePeriod("month", 90), { from, to } = span;
   const [data, setData] = useState<NoShowData | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "count", down: true });
@@ -95,11 +95,8 @@ export default function NoShow() {
   return (
     <main className="mx-auto max-w-[1320px] px-4 pb-16 pt-6 sm:px-6">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-        <div>
-          <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
-          <p className="mt-0.5 text-[15px] text-[#5B7180]">{dateKo(from)}{from !== to && ` ~ ${dateKo(to)}`}</p>
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <h1 className="text-[24px] font-bold tracking-[-0.02em]">부도율관리</h1>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <PeriodPicker p={span} />
         </div>
       </div>
