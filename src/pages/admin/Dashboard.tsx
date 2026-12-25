@@ -18,6 +18,11 @@ import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../li
 
 type Day = DayInput & { startRow?: ReportRow; endRow?: ReportRow; mark?: ActivityMark };
 /** 팀장이 아직 확인하지 않은(또는 수락한 뒤 내용이 바뀐) 기타 활동이 있는가 */
+/** 기타 활동 줄: 위는 긍정, 아래는 부정 */
+function TwoLines({ good, bad }: { good: number | string; bad: number | string }) {
+  const show = (v: number | string, color: string) => <span className={v === 0 ? "text-[#C2CFD7]" : color}>{typeof v === "number" ? num(v) : v}</span>;
+  return <span className="inline-grid gap-0.5 text-right leading-tight tabular-nums [button[aria-expanded=true]_&_span]:text-white">{show(good, "text-[#1F7A45]")}{show(bad, "text-[#B3261E]")}</span>;
+}
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
 export default function Dashboard() {
@@ -61,7 +66,8 @@ export default function Dashboard() {
         addBase(base, baseCounts(day, data.config));
         f += fee(day, data.config); s += score(day, data.config);
       }
-      return [m.id, { days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
+      const acts = days.flatMap(x => (x.day.end ? normalizeEnd(x.day.end).activities : []));
+      return [m.id, { good: acts.filter(x => x.kind === "긍정").length, bad: acts.filter(x => x.kind === "부정").length, days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
     }));
     const off = new Set(ordered.filter(m => isOff(m.id)).map(m => m.id));
     const half = new Map(ordered.flatMap(m => { const h = leaveDate && halfOf(data.halves, m.id, leaveDate); return h ? [[m.id, h] as const] : []; }));
@@ -180,11 +186,12 @@ export default function Dashboard() {
               {rows.map(r => {
                 const vals = view.ordered.map(m => view.per.get(m.id)!.m[r.key] ?? 0);
                 const sum = vals.reduce((a, b) => a + b, 0);
+                const each = view.ordered.map(m => view.per.get(m.id)!), acts = { good: each.reduce((n, x) => n + x.good, 0), bad: each.reduce((n, x) => n + x.bad, 0) };
                 const openHere = open?.key === r.key ? view.ordered.find(m => m.id === open.memberId) : undefined;
                 return (
                   <Fragment key={r.key}>
                     <tr className={`border-t border-[#E6ECF0] ${openHere ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
-                      <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{r.no}</span>{r.label}</th>
+                      <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{r.no}</span>{r.key === "activity" ? <span className="inline-flex items-center gap-3 align-middle">{r.label}<TwoLines good="긍정" bad="부정" /></span> : r.label}</th>
                       {view.ordered.map((m, i) => {
                         const d = view.per.get(m.id)!.days[0]?.day;
                         let shown: React.ReactNode = vals[i] ? num(vals[i]) : muted;
@@ -193,18 +200,19 @@ export default function Dashboard() {
                           shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
                         if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.leave ? "휴가" : d.start.halfAm && d.start.halfPm ? "오전·오후반휴" : d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
+                        if (r.key === "activity") shown = <TwoLines good={view.per.get(m.id)!.good} bad={view.per.get(m.id)!.bad} />;
                         if (r.key === "activity" && view.per.get(m.id)!.days.some(x => waiting(x.day)))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFE3A3] px-1.5 text-xs font-semibold text-[#7A5200]">수락 전</span>{shown}</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
                             <button type="button" aria-expanded={on} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
-                              className={`block w-full px-3 py-1.5 text-right tabular-nums hover:bg-[#D3E8EC] ${on ? "bg-[#0E6B78] font-semibold text-white" : ""}`}>{shown}</button>
+                              className={`block w-full px-3 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white" : "hover:bg-[#D3E8EC]"}`}>{shown}</button>
                           </td>
                         );
                       })}
-                      <td className={`${td} font-semibold`}>{num(sum)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{num(sum / people(r.key))}</td>
+                      <td className={`${td} font-semibold`}>{r.key === "activity" ? <TwoLines good={acts.good} bad={acts.bad} /> : num(sum)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{r.key === "activity" ? <TwoLines good={acts.good / people(r.key)} bad={acts.bad / people(r.key)} /> : num(sum / people(r.key))}</td>
                       {countCell(r.key, r.label)}
                     </tr>
                     {openHere && (

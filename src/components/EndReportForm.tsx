@@ -37,7 +37,7 @@ function DaysInput({ label, on, value, onChange }: { label: string; on: boolean;
   );
 }
 
-/** 묶음 1~4: 자주 쓰는 치료항목을 저장해 두고 한 번에 체크한다. 「등록」을 누른 뒤 묶음을 고르면 지금 체크한 항목이 저장된다. */
+/** 묶음 1~5: 자주 쓰는 치료항목을 저장해 두고 한 번에 체크한다. 「등록」을 누른 뒤 묶음을 고르면 지금 체크한 항목이 저장된다. */
 function BundleButtons({ row, group, groups, prefs, onPrefs, apply }: {
   row: RxPick; group?: RxGroup; groups: RxGroup[]; prefs: RxPrefs; onPrefs: (p: RxPrefs) => void; apply: (p: RxPick) => void;
 }) {
@@ -84,7 +84,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
-  /** 내 보고를 쓸 때만: 치료실 고정과 묶음 */
+  /** 내 보고를 쓸 때만: 묶음 */
   prefs?: Prefs | null; onPrefs?: (p: Prefs) => void;
   /** 미실시 환자 이름을 다 적었을 때(칸을 벗어나거나 Enter) */
   onMissedName?: () => void;
@@ -99,8 +99,6 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const L = (k: string) => itemLabel(config, k);
   const fbKinds = (["칭찬", "불만"] as const).filter(k => show(k === "칭찬" ? "praise" : "complaint"));
   const partGroup = PART_RX[part ?? ""] ?? config.rxGroups[0]?.name ?? "";
-  const fixedOf = (key: RxKey) => config.rxGroups.find(g => g.name === (key === "extra" ? prefs : prefs?.[key])?.rxFixed)?.name;
-  const defGroup = (key: RxKey) => fixedOf(key) || partGroup;
 
   /** 외래/입원(+BID). BID를 고르면 입원도 같이 체크된다. */
   const typeBoxes = (r: { type: PatientType; bid?: boolean }, put: (p: { type: PatientType; bid?: boolean }) => void, who: string, bid = false) => (
@@ -136,10 +134,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
     );
   };
 
-  /** 추가처방·토요외래·점심시간 치료: 첫 줄 환자·치료실·고정·묶음(head 가 앞부분), 둘째 줄 치료항목. */
+  /** 추가처방·토요외래·점심시간 치료: 첫 줄 환자·치료실·묶음(head 가 앞부분), 둘째 줄 치료항목. */
   const rxLines = (key: RxKey, r: RxPick, put: (p: Partial<RxPick>) => void, head: ReactNode) => {
-    const group = config.rxGroups.find(g => g.name === r.group) ?? config.rxGroups.find(g => g.name === defGroup(key)) ?? config.rxGroups[0];
-    const mine = key === "extra" ? prefs : prefs?.[key], isFixed = !!group && fixedOf(key) === group.name;
+    const group = config.rxGroups.find(g => g.name === r.group) ?? config.rxGroups.find(g => g.name === partGroup) ?? config.rxGroups[0];
+    const mine = key === "extra" ? prefs : prefs?.[key];
     const save = (p: RxPrefs) => prefs && onPrefs?.(key === "extra" ? { ...prefs, ...p } : { ...prefs, [key]: p });
     // 설정에서 빠진 항목이라도 이미 고른 것은 보여 준다.
     const gone = r.items.filter(x => x !== OTHER && !group?.items.includes(x));
@@ -156,14 +154,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
             </button>
           ))}
         </div>
-        {mine && onPrefs && group && (<>
-          <button type="button" aria-pressed={isFixed} onClick={() => save({ rxFixed: isFixed ? "" : group.name, bundles: mine.bundles })}
-            title={isFixed ? "눌러서 고정 풀기" : `${L(key)}에 새 줄을 추가할 때 늘 「${group.name}」로 시작해요. 다시 접속해도 유지돼요`}
-            className={`${smallBtn} ${isFixed ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
-            {isFixed ? "📌 고정됨" : "치료실 고정"}
-          </button>
-          <BundleButtons row={r} group={group} groups={config.rxGroups} prefs={mine} onPrefs={p => save({ rxFixed: p.rxFixed, bundles: p.bundles })} apply={put} />
-        </>)}
+        {mine && onPrefs && group && <BundleButtons row={r} group={group} groups={config.rxGroups} prefs={mine} onPrefs={p => save({ bundles: p.bundles })} apply={put} />}
       </Line>
       <PickRow label="치료항목" color={key === "extra" ? "green" : key === "saturday" ? "violet" : "coral"}>
         <Boxes label={`${L(key)} 치료항목`} multiple options={[...(group?.items ?? []), ...gone, OTHER]} value={r.items}
@@ -214,7 +205,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("lunch") && (
         <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${v.lunch.filter(r => r.name.trim()).length}명`}>
-          <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: defGroup("lunch"), items: [], etc: "" })} addLabel="점심 치료 환자 추가"
+          <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put)}
               <label className="inline-flex items-center gap-1 text-[14px]">
@@ -227,13 +218,13 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("saturday") && (
         <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(v.saturday, config)}명`}>
-          <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(defGroup("saturday"))} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
+          <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(partGroup)} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
             render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, put))} />
         </Section>
       )}
 
       {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(v.extra, config)}명`}>
-        <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(defGroup("extra"))} addLabel="추가처방 환자 추가"
+        <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(partGroup)} addLabel="추가처방 환자 추가"
           render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put)}{extraType(r, put)}</>)} />
       </Section>}
 

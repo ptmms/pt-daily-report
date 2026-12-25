@@ -35,7 +35,7 @@ export type PeriodState = ReturnType<typeof usePeriod>;
 export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, small, side }: { /** 같은 줄 끝에 놓을 단추 */ side?: ReactNode; p: PeriodState; periods?: [Period, string][]; onPeriod?: () => void; small?: boolean }) {
   const { period, base, custom } = p, ok = (v: string) => /^20\d\d-/.test(v), today = useSession().today;
   return (
-    <div className="inline-grid min-w-0 max-w-full justify-items-center gap-1.5">
+    <div className="inline-grid min-w-0 max-w-full justify-items-start gap-1.5">
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       <div role="radiogroup" aria-label="조회 기간" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE] [&>button]:whitespace-nowrap">
         {periods.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={period === k} onClick={() => { p.choose(k); onPeriod?.(); }}
@@ -57,7 +57,7 @@ export default function PeriodPicker({ p, periods = SPAN_PERIODS, onPeriod, smal
       )}
       {side}
     </div>
-      <p aria-live="polite" aria-label="보고 있는 기간" className="text-center text-[15px] font-semibold text-[#10263A] [word-break:keep-all]">{dateKo(p.from)}{p.from !== p.to && ` ~ ${dateKo(p.to)}`}</p>
+      <p aria-live="polite" aria-label="보고 있는 기간" className="pl-0.5 text-left text-[15px] font-semibold text-[#10263A] [word-break:keep-all]">{dateKo(p.from)}{p.from !== p.to && ` ~ ${dateKo(p.to)}`}</p>
     </div>
   );
 }

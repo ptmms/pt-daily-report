@@ -3,7 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
-import { type StayStat, stayStats, stayWindow } from "../src/stay";
+import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
 
 
@@ -107,19 +107,28 @@ const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Rec
 
 async function readConfig(db: D1Database) {
   const r = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>();
-  return { ...mergeConfig(r ? JSON.parse(r.value) : null), stayAuto: (await readStay(db)).days };
+  const s = await readStay(db);
+  return { ...mergeConfig(r ? JSON.parse(r.value) : null), stayAuto: s.days, stayRx: s.rx.days };
 }
-/** 지난해(1년이 안 되면 최초 기록일부터 최근 기록일까지)의 입원환자 평균 치료일수. 하루에 한 번만 계산해 두고 쓴다. */
-let stay: { day: string; stat: StayStat } | null = null;
-async function readStay(db: D1Database): Promise<StayStat> {
+type Stay = StayStat & { rx: DischargeStat };
+/** 지난해(1년이 안 되면 최초 기록일부터 최근 기록일까지)의 입원환자 평균 치료일수와 추가처방 후 퇴원일까지의 평균. 하루에 한 번만 계산해 두고 쓴다. */
+let stay: { day: string; stat: Stay } | null = null;
+async function readStay(db: D1Database): Promise<Stay> {
   const today = todayKst();
   if (stay?.day === today) return stay.stat;
   const r = await db.prepare("SELECT MIN(work_date) f, MAX(work_date) t FROM reports WHERE kind = 'start' AND work_date <= ?").bind(today).first<{ f: string | null; t: string | null }>();
-  let stat: StayStat = { days: 0, patients: 0, from: "", to: "", whole: false };
+  let stat: Stay = { days: 0, patients: 0, from: "", to: "", whole: false, rx: { days: 0, patients: 0, open: 0 } };
   if (r?.f && r.t) {
-    const w = stayWindow(r.f, r.t, today), cfg = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>();
-    const { results } = await db.prepare("SELECT work_date, data FROM reports WHERE kind = 'start' AND work_date BETWEEN ? AND ?").bind(w.from, w.to).all<{ work_date: string; data: string }>();
-    stat = { ...stayStats((function* () { for (const x of results) yield { work_date: x.work_date, data: JSON.parse(x.data) as unknown }; })(), mergeConfig(cfg ? JSON.parse(cfg.value) : null).lunch), ...w };
+    const w = stayWindow(r.f, r.t, today), cfg = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>(), lunch = mergeConfig(cfg ? JSON.parse(cfg.value) : null).lunch;
+    // 연말에 처방받고 새해에 퇴원한 환자도 셀 수 있게 스케줄은 석 달 더 본다. 앞날에 미리 낸 스케줄은 뺀다.
+    const after = addDays(w.to, 90), end = after < today ? after : today;
+    type Raw = { work_date: string; member_id: number; data: string };
+    const [a, b] = await db.batch([
+      db.prepare("SELECT work_date, member_id, data FROM reports WHERE kind = 'start' AND work_date BETWEEN ? AND ?").bind(w.from, end),
+      db.prepare("SELECT work_date, member_id, data FROM reports WHERE kind = 'end' AND work_date BETWEEN ? AND ? AND json_array_length(data, '$.extra') > 0").bind(w.from, w.to),
+    ]);
+    const parse = (l: unknown[]) => (l as Raw[]).map(x => ({ ...x, data: JSON.parse(x.data) as unknown })), starts = parse(a.results);
+    stat = { ...stayStats(starts.filter(x => x.work_date <= w.to), lunch), ...w, rx: dischargeStats(starts, parse(b.results), lunch) };
   }
   stay = { day: today, stat };
   return stat;
@@ -227,7 +236,7 @@ app.post("/me/pin", async c => {
 
 app.get("/config", async c => c.json({ config: await readConfig(c.env.DB) }));
 
-// 개인 설정: 추가처방 치료실 고정·묶음 버튼, 메뉴 순서(menu), 팀장일지 달력 너비(journalWidth). 따로 저장하고 서로 지우지 않는다.
+// 개인 설정: 추가처방·토요외래·점심시간 치료의 묶음 버튼, 메뉴 순서(menu), 팀장일지 달력 너비(journalWidth). 따로 저장하고 서로 지우지 않는다.
 async function readPrefs(db: D1Database, id: number): Promise<Record<string, unknown>> {
   const r = await db.prepare("SELECT value FROM member_prefs WHERE member_id = ?").bind(id).first<{ value: string }>();
   try { return (r && JSON.parse(r.value)) || {}; } catch { return {}; /* 깨진 값은 빈 설정으로 */ }

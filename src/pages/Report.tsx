@@ -75,7 +75,7 @@ export default function Report() {
     const before = prefs;
     setPrefs(p);
     try { await api("/api/me/prefs", { method: "PUT", json: { prefs: p } }); }
-    catch (e) { setPrefs(before); setMsg({ error: `고정·묶음을 저장하지 못했어요. ${(e as Error).message}` }); }
+    catch (e) { setPrefs(before); setMsg({ error: `묶음을 저장하지 못했어요. ${(e as Error).message}` }); }
   }
 
   useEffect(() => {

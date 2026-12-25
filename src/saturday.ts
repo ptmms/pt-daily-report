@@ -15,6 +15,8 @@ export const LEADER_MAX = 2;
 const EXTRA_FIRST = ["서예준", "지용헌", "김민규", "고유진", "양은숙", "이영민", "최성창"];
 /** 팀장과 이 사람이 함께 서는 것은 한 달에 0.3번(1년에 3~4번)으로 맞춘다. */
 export const RARE_PAIR = { name: "이영민", perMonth: 0.3 };
+/** 총 횟수가 1회 넘게 벌어지는 것을 막는 무게. 짝, 연휴, 이어서 서기보다 훨씬 크다. */
+const EVEN = 20000;
 const OT = "작업치료실";
 
 export const saturdaysOf = (from: string, to: string) => { const first = datesBetween(from, addDays(from, 6)).find(isSaturday)!, out: string[] = []; for (let d = first; d <= to; d = addDays(d, 7)) out.push(d); return out; };
@@ -73,8 +75,11 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
     }
     // 두세 명뿐인 묶음은 이어서 서는 것을 피하기보다 연휴 근무를 고르게 나누는 쪽을 앞세운다.
     const nearCost = n >= 3 * k ? 260 : 60;
+    // 가장 중요한 것은 총 횟수다. 팀장을 뺀 사람끼리 1회 안으로 맞춘다. 해 중간에 들어온 사람은 못 선 만큼을 채운 것으로 친다.
+    const full = Math.max(0, ...list.map((m, i) => (m.role === "leader" ? 0 : share[i]))), level = (i: number) => count[i] + (joined[i] ? full - share[i] : 0);
     const boss = list.findIndex(m => m.role === "leader"), mate = list.findIndex(m => m.name === RARE_PAIR.name);
     const gapMax = Math.max(1, n - 1), choices = combos(n, k);
+    let done = 0;
     for (const day of [...days].sort()) {
       const month = day.slice(0, 7), monthly = (i: number) => [...by].filter(([d, l]) => d.startsWith(month) && l.includes(i)).length;
       const off = (i: number, d: string) => leaves.some(l => l.member_id === list[i].id && l.start_date <= d && d <= l.end_date);
@@ -85,10 +90,14 @@ export function planSaturdays({ days, duties, members, leaves, setting }: { days
       const cost1 = list.map((_, i) => -500 * need[i] + (isHard ? 800 * (hard[i] - lowHard) : 0) + near.filter(d => by.get(d)?.includes(i)).length * nearCost
         // 휴가 앞뒤로 붙은 토요일은 피한다.
         + (off(i, addDays(day, -1)) || off(i, addDays(day, 2)) ? 260 : 0) + rank[i] * 2 + (count[i] >= share[i] ? 900 : 0));
+      // 여러 달을 한꺼번에 짤 때 앞쪽에서는 한 번 더 벌어져도 두어, 연휴와 짝까지 고르게 할 자리를 남긴다. 끝에서는 반드시 1회 안이다.
+      const slack = days.length - done++ > Math.ceil((3 * n) / k) ? 1 : 0;
       let best: number[] | null = null, low = Infinity;
       for (const c of choices) {
         if (!c.every(i => ok[i])) continue;
         let cost = c.reduce((s, i) => s + cost1[i], 0), couples = 0;
+        const after = list.map((m, i) => (m.role === "leader" || day < joined[i] ? Infinity : level(i) + (c.includes(i) ? 1 : 0))), least = Math.min(...after);
+        for (const i of c) if (after[i] < Infinity) cost += EVEN * Math.max(0, after[i] - least - 1 - slack);
         for (const a of c) for (const b of c) if (b > a) {
           couples++;
           if ((a === boss && b === mate) || (a === mate && b === boss)) {

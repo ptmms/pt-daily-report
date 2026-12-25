@@ -125,7 +125,15 @@ export default function NoShow() {
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
+      <section aria-label="환자 찾기" className="mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-white px-4 py-3 shadow-[0_0_0_1px_#DCE5EA]">
+        <input value={find} onChange={e => setFind(e.target.value)} placeholder="이름, 치료사, 사유 찾기" aria-label="찾기" className={`${inputCls} w-48`} />
+        <div role="radiogroup" aria-label="입원·외래 구분" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+          {([["", "전체"], ["입원", "입원"], ["외래", "외래"]] as [Kind, string][]).map(([k, l]) => <button key={l} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[15px] first:border-l-0 ${kind === k ? "bg-[#A9446B] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDEDF3]"}`}>{l}</button>)}
+        </div>
+        <label className={`ml-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[17px] font-semibold ${only ? "border-[#B3261E] bg-[#FDF1EF] text-[#B3261E]" : "border-[#C9D6DE] hover:border-[#B3261E]"}`}><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-5 w-5 accent-[#B3261E]" />주시환자만 보기</label>
+        <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="횟수와 비율 가운데 하나만 해당돼도 주시환자로 봐요. 비운 칸은 쓰지 않아요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">또는</span>{limitBox("rate", "%", "부도율")}이상</span>
+      </section>
+      <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
         {([["부도 환자", `${now?.patients}명`], ["부도횟수", kind ? `${now?.total}회` : `${now?.total}회 (입원 ${now?.inn} · 외래 ${now?.out})`], ["전체 부도율", `${num(now?.rate ?? 0)}%`], ["주시환자", `${now?.watched}명`]] as const).map(([l, v], i) => { const s = stats.find(x => x.label === l), watched = !!now?.watched; return (
           <div key={l} className={`rounded-lg px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA] ${i === 3 && watched ? "bg-[#FDF1EF]" : "bg-white"}`}><p className="text-[13px] text-[#5B7180]">{l}</p><p className={`text-[22px] font-bold tabular-nums ${i === 3 && watched ? "text-[#B3261E]" : ""}`}>{data ? v : "–"}</p>{s && <p className="text-[13px] tabular-nums text-[#7C93A2]">작년 같은 기간 {num(s.was)}{s.unit} · <NoShowDelta s={s} /></p>}</div>
         ); })}
@@ -133,15 +141,7 @@ export default function NoShow() {
       {yearly && data && old && old.key === oldKey && <Suspense fallback={<div className="mt-3 h-72 animate-pulse rounded-lg bg-white" />}><NoShowYear stats={stats} now={kind ? data.list.filter(x => x.type === kind) : data.list} was={kind ? old.data.list.filter(x => x.type === kind) : old.data.list} dates={[from, to]} wasDates={[pf, pt]} unfinished={to > today} /></Suspense>}
 
       <section className="mt-3 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
-        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-          <input value={find} onChange={e => setFind(e.target.value)} placeholder="이름, 치료사, 사유 찾기" aria-label="찾기" className={`${inputCls} w-48`} />
-          <div role="radiogroup" aria-label="입원·외래 구분" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-            {([["", "전체"], ["입원", "입원"], ["외래", "외래"]] as [Kind, string][]).map(([k, l]) => <button key={l} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[15px] first:border-l-0 ${kind === k ? "bg-[#A9446B] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDEDF3]"}`}>{l}</button>)}
-          </div>
-          <label className={`ml-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[17px] font-semibold ${only ? "border-[#B3261E] bg-[#FDF1EF] text-[#B3261E]" : "border-[#C9D6DE] hover:border-[#B3261E]"}`}><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-5 w-5 accent-[#B3261E]" />주시환자만 보기</label>
-          <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="횟수와 비율 가운데 하나만 해당돼도 주시환자로 봐요. 비운 칸은 쓰지 않아요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">또는</span>{limitBox("rate", "%", "부도율")}이상</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2F4] px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
           <span className="text-[14px] text-[#5B7180]">{chosen.length ? `환자 ${chosen.length}명을 골랐어요` : "보낼 환자를 표에서 골라 주세요"}</span>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <button type="button" disabled={!chosen.length} title={chosen.length ? undefined : "환자를 고르고 눌러 주세요"} onClick={() => setSending("kakao")} className="h-9 rounded-md bg-[#FEE500] px-3.5 text-[14px] font-semibold text-[#191600] hover:brightness-95 disabled:opacity-50">카카오톡으로 보내기</button>

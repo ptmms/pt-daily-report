@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { type ActivityMark, activityBasis, activityProposal, normalizeEnd, num } from "../domain";
 import { api } from "../lib/api";
+import { activityDecided } from "./ActivityGate";
 
 /** 현황판에서 기타 활동 점수를 최종 수락하는 칸. 긍정 +1점, 부정 −1점을 제안하고 점수는 고칠 수 있다. */
 export default function ActivityDecision({ end, mark, memberId, date, leader, unsaved, onSaved }: { end: unknown; mark?: ActivityMark; memberId: number; date: string; leader: boolean; /** 저장하지 않은 내용이 있다 */ unsaved: boolean; onSaved: () => void }) {
@@ -12,7 +13,7 @@ export default function ActivityDecision({ end, mark, memberId, date, leader, un
   const n = Number(points), good = points.trim() !== "" && Number.isFinite(n) && Math.abs(n) <= 100;
   const put = async (state: "ok" | "no" | null) => {
     setBusy(true); setError("");
-    try { await api(`/api/admin/activity/${memberId}/${date}`, { method: "PUT", json: { state, points: state === "ok" ? n : 0, basis } }); onSaved(); }
+    try { await api(`/api/admin/activity/${memberId}/${date}`, { method: "PUT", json: { state, points: state === "ok" ? n : 0, basis } }); activityDecided(); onSaved(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };

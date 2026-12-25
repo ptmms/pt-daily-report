@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, ScrollRestoration, useLocation } from "react-router";
 import AccessNews from "./components/AccessNews";
-import { AcceptDialog, type PendingActivity } from "./components/ActivityGate";
+import { useLeaveGuard } from "./components/ActivityGate";
 import MenuColor, { inkOn } from "./components/MenuColor";
 import LeaderNews from "./components/LeaderNews";
 import { content } from "./content";
 import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
-import { api } from "./lib/api";
 import { arrowNav } from "./lib/arrowNav";
 import { sweepKeep } from "./lib/draft";
 import { moveTo, useDragOrder } from "./lib/dragOrder";
@@ -74,12 +73,7 @@ function NoAccess({ menu }: { menu: Menu }) {
 function Shell() {
   const { me, admin, leader, views, can, loading, logout, skipPin } = useSession();
   const loc = useLocation();
-  const [pending, setPending] = useState<PendingActivity[]>([]);
-  // 팀장이 나갈 때 수락 전인 기타 활동이 있으면 먼저 묻는다. 물어보지 못해도 로그아웃은 된다.
-  const leave = async () => {
-    const l = leader ? await api<{ items: PendingActivity[] }>("/api/admin/activity/pending").then(r => r.items).catch(() => []) : [];
-    if (l.length) setPending(l); else logout();
-  };
+  const { leave, dialog } = useLeaveGuard(logout);
   const p = loc.pathname;
   if (loading) return <div className="min-h-screen bg-[#F2F6F8]" />;
   if (!me) return p === "/" ? <Outlet /> : <Navigate to="/" replace />;
@@ -113,7 +107,7 @@ function Shell() {
         </div>
       </header>
       {denied ? <NoAccess menu={here} /> : <Outlet />}
-      {pending.length > 0 && <AcceptDialog items={pending} onCancel={() => setPending([])} onDone={() => { setPending([]); logout(); }} />}
+      {dialog}
       {leader ? <LeaderNews key={me.id} memberId={me.id} /> : <AccessNews key={me.id} />}
     </div>
   );

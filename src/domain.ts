@@ -84,6 +84,10 @@ export type Config = {
   boardCounts: Record<string, number>;
   /** 팀장이 고친 입원환자 평균 치료일수. 0 이면 고치지 않은 것이고, 시작 전 보고로 계산한 stayAuto 를 쓴다(stayOf). */
   stayDays: number;
+  /** 분석 금액에 곱할 날수: visits 는 입원환자 평균 치료일수, discharge 는 추가처방 후 퇴원일까지의 평균 */
+  stayMode: "visits" | "discharge";
+  /** 추가처방 후 퇴원일까지의 평균(src/stay.ts). stayAuto 처럼 서버가 채운다. 0 이면 아직 퇴원한 환자가 없다. */
+  stayRx: number;
   /** 시작 전 보고로 계산한 평균(src/stay.ts). 서버가 읽을 때마다 새로 채운다(저장된 값은 쓰지 않는다). 0 이면 아직 계산할 기록이 없다. */
   stayAuto: number;
 };
@@ -156,10 +160,12 @@ export const DEFAULT_CONFIG: Config = {
   personColors: {},
   boardCounts: {},
   stayDays: 0,
+  stayMode: "visits",
+  stayRx: 0,
   stayAuto: 0,
 };
-/** 분석에서 입원환자 추가처방 금액에 곱하는 날수. 고친 값, 계산한 값, 1일 순서로 쓴다. */
-export const stayOf = (cfg: Config) => cfg.stayDays || cfg.stayAuto || 1;
+/** 분석에서 입원환자 추가처방 금액에 곱하는 날수. 고른 방식의 값이 아직 없으면 평균 치료일수(고친 값, 계산한 값), 그것도 없으면 1일. */
+export const stayOf = (cfg: Config) => (cfg.stayMode === "discharge" && cfg.stayRx) || cfg.stayDays || cfg.stayAuto || 1;
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
 export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
 
@@ -253,6 +259,8 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     personColors: cleanColors(c.personColors),
     boardCounts: cleanCounts(c.boardCounts),
     stayDays: days1(c.stayDays),
+    stayMode: c.stayMode === "discharge" ? "discharge" : "visits",
+    stayRx: days1(c.stayRx),
     stayAuto: days1(c.stayAuto),
   };
 }
@@ -796,12 +804,12 @@ export function journalOn(e: JournalEntry, date: string) {
 /** 새벽 1시부터 아침 9시 전까지는 시작 전 보고, 나머지는 마감 보고. */
 export const kindByHour = (now = Date.now()): "start" | "end" => { const h = new Date(now + 9 * 3600e3).getUTCHours(); return h >= 1 && h < 9 ? "start" : "end"; };
 
-// --- 개인 설정(치료실 고정, 묶음 버튼) -------------------------------------------------------
+// --- 개인 설정(묶음 버튼) -------------------------------------------------------
 export type RxBundle = { group: string; items: string[]; etc: string };
-export type RxPrefs = { rxFixed: string; bundles: (RxBundle | null)[] };
+export type RxPrefs = { bundles: (RxBundle | null)[] };
 /** 맨 위 값은 추가처방, 토요외래와 점심시간 치료는 따로 저장한다. */
 export type Prefs = RxPrefs & { saturday: RxPrefs; lunch: RxPrefs };
-export const BUNDLES = 4;
+export const BUNDLES = 5;
 export function cleanPrefs(raw: unknown): Prefs {
   const r = (raw ?? {}) as Record<string, unknown>;
   return { ...rxPrefs(r), saturday: rxPrefs(r.saturday), lunch: rxPrefs(r.lunch) };
@@ -809,7 +817,6 @@ export function cleanPrefs(raw: unknown): Prefs {
 function rxPrefs(raw: unknown): RxPrefs {
   const r = (raw ?? {}) as Record<string, unknown>, list = arr(r.bundles);
   return {
-    rxFixed: str(r.rxFixed).slice(0, 40),
     bundles: Array.from({ length: BUNDLES }, (_, i) => {
       const b = list[i], items = [...new Set(arr(b?.items).map(x => fixTx(String(x)).slice(0, 40)))].slice(0, 60);
       return items.length ? { group: str(b?.group).slice(0, 40), items, etc: str(b?.etc).slice(0, 200) } : null;

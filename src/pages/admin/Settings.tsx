@@ -9,7 +9,7 @@ import GoogleSetting from "../../components/GoogleSetting";
 import { api } from "../../lib/api";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import { useSession } from "../../lib/session";
-import type { StayStat } from "../../stay";
+import type { DischargeStat, StayStat } from "../../stay";
 
 type Delegation = { id: number; member_id: number; name: string; start_date: string; end_date: string | null; created_at: string; revoked_at: string | null };
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-2 text-[15px] hover:border-[#0E6B78]";
@@ -46,9 +46,10 @@ function Fold({ id, title, open, onToggle, locked, children }: { id: string; tit
   );
 }
 
+const stayCard = (on: boolean) => `rounded-lg border p-3 ${on ? "border-[#0E6B78] bg-[#F0F7F8] shadow-[inset_0_0_0_1px_#0E6B78]" : "border-[#C9D6DE] bg-white"}`;
 export default function Settings() {
   const { me, leader, today, refresh, setConfig: setSessionConfig } = useSession(), id = me?.id ?? 0;
-  const [stay, setStay] = useState<StayStat | null>(null);
+  const [stay, setStay] = useState<(StayStat & { rx: DischargeStat }) | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [dels, setDels] = useState<Delegation[]>([]);
   const [cfg, setCfg] = useState<Config | null>(null);
@@ -73,7 +74,7 @@ export default function Settings() {
   const [totals, setTotals] = useState<Record<string, string>>({}), savedTotals = useRef<Record<string, number>>({});
 
   const load = useCallback(async () => {
-    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number>; grants: Record<string, number[]>; stay: StayStat }>("/api/admin/settings");
+    const r = await api<{ members: Member[]; config: Config; delegations: Delegation[]; views: Views; leaveTotals: Record<string, number>; grants: Record<string, number[]>; stay: StayStat & { rx: DischargeStat } }>("/api/admin/settings");
     savedTotals.current = r.leaveTotals; setTotals(Object.fromEntries(Object.entries(r.leaveTotals).map(([id, n]) => [id, String(n)])));
     setMembers(r.members); setDels(r.delegations); setViews(r.views); setGrants(r.grants);
     setStay(r.stay);
@@ -89,7 +90,7 @@ export default function Settings() {
   };
   const patchCfg = (c: Config) => {
     setCfg(c); setCfgDirty(true);
-    const own = savedCfg.current as unknown as Record<string, unknown>, diff = Object.entries(c).filter(([k, v]) => k !== "stayAuto" && JSON.stringify(v) !== JSON.stringify(own?.[k]));
+    const own = savedCfg.current as unknown as Record<string, unknown>, diff = Object.entries(c).filter(([k, v]) => k !== "stayAuto" && k !== "stayRx" && JSON.stringify(v) !== JSON.stringify(own?.[k]));
     writeKeep(id, "settings", diff.length ? Object.fromEntries(diff) : null);
   };
   const dropCfg = () => { writeKeep(id, "settings", null); setCfg(savedCfg.current); setCfgDirty(false); setRestored(false); };
@@ -422,11 +423,27 @@ export default function Settings() {
 
       <Fold id="fees" title="치료항목 수가" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">항목은 위의 「추가처방·토요외래·점심시간 치료항목」을 그대로 따라요. 풀네임, 코드, 금액을 적어 주세요. 같은 이름이라도 치료 구분마다 금액을 다르게 적을 수 있어요. 금액을 바꾸면 지난 보고의 수가도 새 금액으로 다시 계산돼요.</p>
-        <label className="mt-3 flex flex-wrap items-center gap-2 text-[15px] font-medium">입원환자 평균 치료일수
-          <input type="number" min={0} max={999} step={0.1} inputMode="decimal" value={cfg.stayDays || cfg.stayAuto || ""} placeholder="기록 없음" onChange={e => patchCfg({ ...cfg, stayDays: Math.min(999, Math.max(0, Number(e.target.value) || 0)) })} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일
-          <span className="text-sm font-normal text-[#5B7180]">분석의 추가처방 금액에서 입원환자는 1일 처방금액에 이 날수를 곱해요.</span></label>
-        <p className="mt-1 text-[14px] text-[#3B5566] [word-break:keep-all]">{stay?.days ? <>업무 시작 전 보고로 계산한 값은 <b>{stay.days}일</b>이에요({dateKo(stay.from)} ~ {dateKo(stay.to)}, 입원 {stay.patients}번{stay.whole ? ", 지난해 전체" : ", 지난해 기록이 1년이 안 돼서 최초 기록일부터 최근까지"}).</> : "아직 입원환자가 적힌 시작 전 보고가 없어요. 보고가 쌓이면 자동으로 계산해 넣어요."} {cfg.stayDays ? <>지금은 팀장이 적은 <b>{cfg.stayDays}일</b>을 써요. <button type="button" onClick={() => patchCfg({ ...cfg, stayDays: 0 })} className="font-semibold text-[#0B5862] underline underline-offset-2">자동 계산값으로 되돌리기</button></> : "직접 고치면 고친 값을 쓰고, 지우면 자동 계산값으로 돌아와요."}</p>
-        <p className="text-[13px] text-[#7C93A2] [word-break:keep-all]">입원환자가 치료받은 날(같은 날 여러 번은 하루)을 입원 한 번마다 세어 평균을 내요. 14일 넘게 스케줄에 없다가 다시 나오면 새로 입원한 것으로 봐요.</p>
+        <fieldset className="mt-3">
+          <legend className="text-[15px] font-semibold">입원환자 추가처방에 곱할 날수 <span className="ml-1 text-sm font-normal text-[#5B7180]">분석의 추가처방 금액에서 입원환자는 1일 처방금액에 고른 쪽의 날수를 곱해요. 둘 중 하나를 골라 주세요.</span></legend>
+          <div className="mt-2 grid gap-2.5 lg:grid-cols-2">
+            <div className={stayCard(cfg.stayMode === "visits")}>
+              <div className="flex flex-wrap items-center gap-2 text-[15px]">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold"><input type="radio" name="stay-mode" checked={cfg.stayMode === "visits"} onChange={() => patchCfg({ ...cfg, stayMode: "visits" })} className="h-[18px] w-[18px] accent-[#0E6B78]" />입원환자 평균 치료일수</label>
+                <span className="inline-flex items-center gap-2"><input type="number" min={0} max={999} step={0.1} inputMode="decimal" value={cfg.stayDays || cfg.stayAuto || ""} placeholder="기록 없음" onChange={e => patchCfg({ ...cfg, stayDays: Math.min(999, Math.max(0, Number(e.target.value) || 0)) })} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일</span>
+              </div>
+              <p className="mt-1 text-[14px] text-[#3B5566] [word-break:keep-all]">{stay?.days ? <>업무 시작 전 보고로 계산한 값은 <b>{stay.days}일</b>이에요({dateKo(stay.from)} ~ {dateKo(stay.to)}, 입원 {stay.patients}번{stay.whole ? ", 지난해 전체" : ", 지난해 기록이 1년이 안 돼서 최초 기록일부터 최근까지"}).</> : "아직 입원환자가 적힌 시작 전 보고가 없어요. 보고가 쌓이면 자동으로 계산해 넣어요."} {cfg.stayDays ? <>지금은 팀장이 적은 <b>{cfg.stayDays}일</b>을 써요. <button type="button" onClick={() => patchCfg({ ...cfg, stayDays: 0 })} className="font-semibold text-[#0B5862] underline underline-offset-2">자동 계산값으로 되돌리기</button></> : "직접 고치면 고친 값을 쓰고, 지우면 자동 계산값으로 돌아와요."}</p>
+      <p className="text-[13px] text-[#7C93A2] [word-break:keep-all]">입원환자가 치료받은 날(같은 날 여러 번은 하루)을 입원 한 번마다 세어 평균을 내요. 14일 넘게 스케줄에 없다가 다시 나오면 새로 입원한 것으로 봐요.</p>
+            </div>
+            <div className={stayCard(cfg.stayMode === "discharge")}>
+              <div className="flex flex-wrap items-center gap-2 text-[15px]">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold"><input type="radio" name="stay-mode" checked={cfg.stayMode === "discharge"} onChange={() => patchCfg({ ...cfg, stayMode: "discharge" })} className="h-[18px] w-[18px] accent-[#0E6B78]" />추가처방 후 퇴원일까지의 평균</label>
+                <b className="tabular-nums">{stay?.rx.days ? `${stay.rx.days}일` : "기록 없음"}</b>
+              </div>
+              <p className="mt-1 text-[14px] text-[#3B5566] [word-break:keep-all]">{stay?.rx.days ? <>퇴원한 환자 <b>{stay.rx.patients}명</b>의 평균이에요({dateKo(stay.from)} ~ {dateKo(stay.to)} 처방).</> : "추가처방을 받고 퇴원한 입원환자가 아직 없어요. 생기기 전까지는 입원환자 평균 치료일수를 써요."}{!!stay?.rx.open && ` 아직 입원 중인 ${stay.rx.open}명은 퇴원하면 넣어요.`}</p>
+              <p className="text-[13px] text-[#7C93A2] [word-break:keep-all]">마감 보고의 추가처방에 나온 날부터 시작 전 보고에서 없어지기 전날까지 세요. 시작 전 보고가 있는 날만 세고(주말·공휴일은 빠져요), 담당 치료사가 보고를 내지 않은 날은 퇴원으로 보지 않아요.</p>
+            </div>
+          </div>
+        </fieldset>
         <FeeExcel cfg={cfg} onApply={fees => patchCfg({ ...cfg, fees })} />
         <FeeTable cfg={cfg} onChange={fees => patchCfg({ ...cfg, fees })} />
       </Fold>
