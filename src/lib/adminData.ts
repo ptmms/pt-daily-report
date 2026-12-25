@@ -101,7 +101,7 @@ export function dayIndex(d: RangeData, future = true) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.leave = onLeave(d.leaves, id, date); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
+      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
       return x;
     },
   };

@@ -814,8 +814,8 @@ app.get("/schedule", async c => {
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
     db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
   ]);
-  // 설정에서 「전체스케줄에도 적용」을 켰으면 현황판에서 뺀 사람은 여기서도 뺀다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
-  const everyone = m.results as { id: number }[], hidden = (x: { id: number }) => cfg.boardOnSchedule && cfg.boardHidden.includes(x.id);
+  // 설정에서 전체스케줄의 「팀장 보여주기」를 껐으면 팀장을 뺀다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
+  const everyone = m.results as { id: number; role: string }[], hidden = (x: { role: string }) => !cfg.leaderOn.schedule && x.role === "leader";
   const members = everyone.filter(x => !hidden(x)), sent = new Set((r.results as { member_id: number }[]).map(x => x.member_id));
   const all = await canEditAll(c), me = c.get("me").id;
   // 아직 안 낸 보고는 고칠 수 있는 사람에게만 통째로 주고, 나머지에게는 장비를 쓰는 환자만 준다.
@@ -1081,15 +1081,6 @@ app.put("/admin/config", leaderOnly, async c => {
   // 일지 항목, 이름 색, 적용인원은 다른 단추로 따로 저장한다. 설정 화면이 들고 있던 옛 값으로 덮지 않는다.
   const { journalItems, journalEmojis, personColors, boardCounts } = await readConfig(c.env.DB);
   const cfg = { ...mergeConfig((await body(c)).config as never), journalItems, journalEmojis, personColors, boardCounts };
-  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(JSON.stringify(cfg), now()).run();
-  return c.json({ config: cfg });
-});
-
-// 「관리자 보여주지 않기」와 「전체스케줄에도 적용하기」는 누르는 즉시 저장한다. 다른 설정은 건드리지 않는다.
-app.put("/admin/board-hidden", leaderOnly, async c => {
-  const { ids, schedule } = await body(c), old = await readConfig(c.env.DB);
-  const cfg = mergeConfig({ ...old, boardHidden: ids as number[], boardOnSchedule: typeof schedule === "boolean" ? schedule : old.boardOnSchedule });
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

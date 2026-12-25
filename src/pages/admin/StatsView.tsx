@@ -15,8 +15,8 @@ const LEADER_KEY = "pt.stats.leader";
 /** 「팀장 포함」을 켜 두었는가 */
 export const savedLeader = () => { try { return localStorage.getItem(LEADER_KEY) !== "0"; } catch { return true; } };
 export const keepLeader = (on: boolean) => { try { localStorage.setItem(LEADER_KEY, on ? "1" : "0"); } catch { /* 막힌 저장소 */ } };
-/** 통계에 나오는 사람. 팀장은 「팀장 포함」을 켰을 때만 넣는다. */
-export const statMembers = (members: Member[], withLeader: boolean) => members.filter(m => m.active !== 0 && (withLeader || m.role !== "leader"));
+/** 통계에 나오는 사람. 팀장은 설정에서 보이기로 했고 「팀장 포함」을 켰을 때만 넣는다. */
+export const statMembers = (d: RangeData, withLeader: boolean) => d.members.filter(m => m.active !== 0 && ((withLeader && d.config.leaderOn.stats) || m.role !== "leader"));
 
 export function itemList(cfg: Config) {
   return [
@@ -40,7 +40,7 @@ export type Mode = "sum" | "avg";
 /** 고른 단위로 묶은 기간 자료. cell 이 묶음·항목·날짜마다의 합계와 평균을 낸다. */
 export function statView(data: RangeData, from: string, to: string, { unit, part, person, withLeader }: StatPick) {
   const cfg = data.config, idx = dayIndex(data, from === to);
-  const members = statMembers(data.members, withLeader), colors = personColors(data.members, data.config.personColors), colorOf = (m: Member) => colors.get(m.id) ?? PART_COLOR[m.part];
+  const members = statMembers(data, withLeader), colors = personColors(data.members, data.config.personColors), colorOf = (m: Member) => colors.get(m.id) ?? PART_COLOR[m.part];
   const allParts = [...PARTS, "관리"];
   const items = itemList(cfg);
   const groups: { label: string; color: string; members: Member[] }[] =
@@ -304,7 +304,7 @@ function OneItem({ view, chosen }: { view: View; chosen: Chosen }) {
  * 엑셀에 담을 통계 화면. 고른 조건의 화면(now)이 있으면 맨 앞에 두고, 치료실끼리와 팀원끼리 견준 것을 모든 항목에 대해 잇는다.
  */
 export function statScreens(data: RangeData, from: string, to: string, withLeader: boolean, now?: { pick: StatPick; item: string; mode: Mode; about: string }): Screen[] {
-  const say = `${dateKo(from)}${from === to ? "" : ` ~ ${dateKo(to)}`}${withLeader ? "" : " · 팀장 제외"}`;
+  const say = `${dateKo(from)}${from === to ? "" : ` ~ ${dateKo(to)}`}${withLeader && data.config.leaderOn.stats ? "" : " · 팀장 제외"}`;
   const page = (name: string, title: string, note: string, node: React.ReactNode): Screen => ({ name, node: (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div><h1 className="text-[24px] font-bold text-[#10263A]">{title}</h1><p className="text-[15px] text-[#5B7180]">{say}{note && ` · ${note}`}</p></div>

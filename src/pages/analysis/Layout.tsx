@@ -36,7 +36,7 @@ export default function AnalysisLayout() {
 
   const ctx = useMemo<Omit<Ctx, "act"> | null>(() => {
     if (!cur.data) return null;
-    const members = reportingMembers(cur.data.members, cur.data.reports);
+    const members = reportingMembers(cur.data.members, cur.data.reports).filter(m => m.role !== "leader" || cur.data!.config.leaderOn.analysis);
     return {
       yearly, was: yearly ? "작년 같은 기간" : "지난 기간", unfinished: to > today,
       ready: true, error: cur.error, cfg: cur.data.config, members, data: cur.data,

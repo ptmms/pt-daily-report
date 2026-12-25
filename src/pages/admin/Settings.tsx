@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, type CustomItem, DUE, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type Config, isHidden, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -101,16 +101,6 @@ export default function Settings() {
     setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false); setRestored(false);
   }, "설정을 저장했어요");
 
-  // 현황판에서 관리자 가리기, 전체스케줄에도 적용하기: 누르면 바로 저장하고, 아직 저장하지 않은 다른 설정은 그대로 둔다.
-  const [hideMsg, setHideMsg] = useState<{ ok?: string; error?: string; busy?: boolean }>({});
-  const saveHidden = async (ids: number[], ok: string, schedule?: boolean) => {
-    setHideMsg({ busy: true });
-    try {
-      const r = await api<{ config: Config }>("/api/admin/board-hidden", { method: "PUT", json: { ids, schedule } });
-      setCfg(c => c && { ...c, boardHidden: r.config.boardHidden, boardOnSchedule: r.config.boardOnSchedule }); setSessionConfig(r.config); setHideMsg({ ok });
-    } catch (e) { setHideMsg({ error: (e as Error).message }); }
-  };
-
   // 펴 둔 칸을 이 브라우저에 기억해 다음에도 그대로 연다. 다른 화면에서 한 부분으로 바로 온 경우(#google)는 그 칸도 편다.
   const [open, setOpenState] = useState<string[]>(() => {
     let list: string[] = [];
@@ -134,6 +124,17 @@ export default function Settings() {
   const staff = members.filter(m => m.role !== "leader");
   const active = (d: Delegation) => !d.revoked_at && d.start_date <= today && (!d.end_date || d.end_date >= today);
 
+  const togglePart = (p: string, k: string) => { const l = cfg.partHidden[p] ?? []; patchCfg({ ...cfg, partHidden: { ...cfg.partHidden, [p]: l.includes(k) ? l.filter(x => x !== k) : [...l, k] } }); };
+  /** 항목 하나를 치료실마다 보이거나 감춘다. 모두 감춘 항목이면 누를 수 없다. */
+  const partButtons = (k: string, name: string) => (
+    <span role="group" aria-label={`${name} 치료실별 보이기`} className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE] sm:ml-auto">
+      {PARTS.map(p => {
+        const on = !isHidden(cfg, k, p);
+        return <button key={p} type="button" disabled={cfg.hidden.includes(k)} aria-pressed={on} onClick={() => togglePart(p, k)} title={on ? `누르면 ${p}의 보고에서 감춰요` : `누르면 ${p}의 보고에 다시 보여요`}
+          className={`border-l border-[#C9D6DE] px-2.5 py-1 text-sm first:border-l-0 disabled:cursor-not-allowed ${on ? "bg-[#E3F0F2] font-semibold text-[#0B5862]" : "bg-white text-[#8A9BA7] line-through"}`}>{p}</button>;
+      })}
+    </span>
+  );
   const toggleHidden = (k: string) => patchCfg({ ...cfg, hidden: cfg.hidden.includes(k) ? cfg.hidden.filter(x => x !== k) : [...cfg.hidden, k] });
   const hideBtn = (h: boolean) => `rounded-md border px-3 py-1 text-sm ${h ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`;
   const numInput = (value: number, onChange: (n: number) => void, label: string, step = 0.1) => <NumField value={value} onChange={onChange} label={label} step={step} />;
@@ -297,7 +298,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="board" title="현황판에서 보이기" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 체크를 바꾼 뒤에는 아래 「설정 저장」을 눌러 주세요. 「관리자 보여주지 않기」와 「전체스케줄에도 적용하기」는 누르면 바로 저장돼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 사람만 현황판 표에 나와요. 빼도 그 사람의 보고와 통계·엑셀 기록은 그대로예요. 팀장은 체크돼 있어도 보고한 날에만 나와요. 체크를 바꾼 뒤에는 아래 「설정 저장」을 눌러 주세요.</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {members.filter(m => m.active).map(m => {
             const on = !cfg.boardHidden.includes(m.id);
@@ -312,22 +313,18 @@ export default function Settings() {
         </div>
         <div className="mt-3 flex flex-wrap gap-2 text-[14px]">
           <button type="button" className={btn} onClick={() => patchCfg({ ...cfg, boardHidden: [] })}>모두 보이기</button>
-          {(() => {
-            // 파트가 「관리」이거나 팀장인 사람(관리자) 전부를 한 번에 가리거나 다시 보인다.
-            const adminIds = members.filter(m => m.active && (m.part === "관리" || m.role === "leader")).map(m => m.id);
-            const hidden = adminIds.length > 0 && adminIds.every(id => cfg.boardHidden.includes(id));
+        </div>
+        <h3 className="mt-5 border-t border-[#EEF2F4] pt-4 text-[16px] font-semibold">다음 메뉴에서 팀장 보여주기</h3>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">체크를 빼면 그 메뉴에서 팀장이 빠져요. 팀장의 보고는 그대로 남아 있어 다시 체크하면 돌아와요. 전체스케줄의 장비사용에는 함께 쓰는 장비라 팀장의 환자도 계속 나와요. 부도율관리에서 빼면 팀장 환자의 부도는 횟수와 자동 문자에서도 빠져요.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(Object.keys(LEADER_MENUS) as LeaderMenu[]).map(k => {
+            const on = cfg.leaderOn[k];
             return (
-              <button type="button" disabled={!adminIds.length || hideMsg.busy} aria-pressed={hidden} className={`${btn} disabled:opacity-50 ${hidden ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
-                onClick={() => saveHidden(hidden ? cfg.boardHidden.filter(x => !adminIds.includes(x)) : [...new Set([...cfg.boardHidden, ...adminIds])], hidden ? "현황판에 관리자를 다시 보여요" : "현황판에서 관리자를 가렸어요")}>
-                {hidden ? "관리자 다시 보이기" : "관리자 보여주지 않기"}
-              </button>
+              <label key={k} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-[15px] ${on ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : "border-[#C9D6DE] bg-white text-[#7C93A2]"}`}>
+                <input type="checkbox" checked={on} aria-label={`${LEADER_MENUS[k]}에서 팀장 보여주기`} className="h-4 w-4 accent-[#0E6B78]" onChange={() => patchCfg({ ...cfg, leaderOn: { ...cfg.leaderOn, [k]: !on } })} />{LEADER_MENUS[k]}
+              </label>
             );
-          })()}
-          <button type="button" disabled={hideMsg.busy} aria-pressed={cfg.boardOnSchedule} className={`${btn} disabled:opacity-50 ${cfg.boardOnSchedule ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold" : ""}`}
-            onClick={() => saveHidden(cfg.boardHidden, cfg.boardOnSchedule ? "전체스케줄에는 모두 보여요" : "전체스케줄에도 체크한 사람만 보여요", !cfg.boardOnSchedule)}>
-            {cfg.boardOnSchedule ? "✓ 전체스케줄에도 적용 중" : "전체스케줄에도 적용하기"}
-          </button>
-          <span role="status" className={`self-center ${hideMsg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{hideMsg.error ?? hideMsg.ok}</span>
+          })}
         </div>
       </Fold>
 
@@ -483,7 +480,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="items" title="일일 업무보고 항목" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">이름을 고치면 보고 화면·현황판·통계에 그 이름으로 나와요. 감춘 항목은 팀원 보고와 현황판에서 빠지고, 지난 기록은 그대로 남아요. 기본 항목은 지울 수 없어 감추기로 빼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">이름을 고치면 보고 화면·현황판·통계에 그 이름으로 나와요. 치료실 이름을 누르면 그 치료실의 마감 보고에서만 감추거나 다시 보이고, 「모두 감추기」는 모든 보고와 현황판·통계에서 빼요. 감춰도 지난 기록은 그대로 남아요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
         <div className="mt-4 grid gap-1.5">
           {ITEM_KEYS.filter(k => k !== "schedule" && k !== "attendance").map(k => {
             const hidden = cfg.hidden.includes(k);
@@ -494,7 +491,8 @@ export default function Settings() {
                   onChange={e => { const v = e.target.value; const l = { ...cfg.itemLabels }; if (!v.trim() || v === ITEM_LABEL[k]) delete l[k]; else l[k] = v; patchCfg({ ...cfg, itemLabels: l }); }}
                   className={`${inputCls} w-56 py-1.5`} />
                 {cfg.itemLabels[k] && <span className="text-[13px] text-[#7C93A2]">원래 이름: {ITEM_LABEL[k]}</span>}
-                <button type="button" onClick={() => toggleHidden(k)} className={`ml-auto ${hideBtn(hidden)}`}>{hidden ? "다시 보이기" : "감추기"}</button>
+                {partButtons(k, cfg.itemLabels[k] ?? ITEM_LABEL[k])}
+                <button type="button" onClick={() => toggleHidden(k)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
               </div>
             );
           })}
@@ -509,9 +507,10 @@ export default function Settings() {
                   <option value="ox">O/X</option><option value="number">숫자</option><option value="list">텍스트 목록</option>
                 </select>
                 <span className="text-sm text-[#5B7180]">점수</span>{numInput(it.weight, n => put({ weight: n }), "항목 점수")}
-                <button type="button" onClick={() => toggleHidden(key)} className={`ml-auto ${hideBtn(hidden)}`}>{hidden ? "다시 보이기" : "감추기"}</button>
+                {partButtons(key, it.label)}
+                <button type="button" onClick={() => toggleHidden(key)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
                 <button type="button" className="rounded-md border border-[#E3C3C0] px-3 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]"
-                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 이 항목에 적힌 지난 내용도 현황판에서 안 보여요.`) && patchCfg({ ...cfg, items: cfg.items.filter((_, j) => j !== i), hidden: cfg.hidden.filter(h => h !== key) })}>삭제</button>
+                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 이 항목에 적힌 지난 내용도 현황판에서 안 보여요.`) && patchCfg({ ...cfg, items: cfg.items.filter((_, j) => j !== i), hidden: cfg.hidden.filter(h => h !== key), partHidden: Object.fromEntries(Object.entries(cfg.partHidden).map(([p, l]) => [p, l.filter(h => h !== key)])) })}>삭제</button>
               </div>
             );
           })}

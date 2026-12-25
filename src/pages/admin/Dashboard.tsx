@@ -87,7 +87,7 @@ export default function Dashboard() {
   const rows: { key: string; label: string; no?: string }[] = [
     ...ITEM_KEYS.filter(k => k !== "attendance").map(k => ({ key: k as string, label: view ? itemLabel(view.config, k) : ITEM_LABEL[k], no: ITEM_NO[k] })),
     ...(view?.config.items ?? []).map(it => ({ key: `custom:${it.id}`, label: it.label })),
-  ].filter(r => !view || !isHidden(view.config, r.key));
+  ].filter(r => !view || (!isHidden(view.config, r.key) && (!view.ordered.length || view.ordered.some(m => !isHidden(view.config, r.key, m.part) || view.per.get(m.id)!.m[r.key]))));
   const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
   const pending = view && !isHidden(view.config, "activity") ? view.ordered.filter(m => view.per.get(m.id)!.days.some(x => waiting(x.day))) : [];
   const toAccept = pending.flatMap(m => view!.per.get(m.id)!.days.filter(x => waiting(x.day)).map(({ date, day }) => ({ memberId: m.id, name: m.name, date, points: activityProposal(normalizeEnd(day.end!).activities), basis: activityBasis(day.end) })));
@@ -213,6 +213,8 @@ export default function Dashboard() {
                         if (r.key === "activity") shown = <TwoLines good={view.per.get(m.id)!.good} bad={view.per.get(m.id)!.bad} />;
                         if (r.key === "activity" && view.per.get(m.id)!.days.some(x => waiting(x.day)))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFE3A3] px-1.5 text-xs font-semibold text-[#7A5200]">수락 전</span>{shown}</span>;
+                        // 이 치료실에서 감춘 항목이고 적힌 것도 없으면 0 대신 빈 표시
+                        if (!vals[i] && isHidden(view.config, r.key, m.part)) shown = <span className="text-[#C2CFD7]" title="이 치료실의 보고에는 없는 항목이에요">—</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">

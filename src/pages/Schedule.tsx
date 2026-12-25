@@ -12,7 +12,7 @@ import { useSession } from "../lib/session";
 
 /** 환자 한 명의 자리: 치료사, 시간, 그 시간 안에서 몇 번째 */
 type Spot = { member: number; time: string; i: number };
-type Col = { /** 치료사 칸에는 없고 장비사용에만 나오는 사람(현황판에서 뺀 사람, 아직 안 낸 팀장) */ side: boolean; m: Member; report?: Report; start: StartReport; off: boolean; /** 장비사용에서만 쓰는, 아직 안 낸 보고. at 은 적어 둔 때이고 비었으면 아직 서버에 없다 */ draft?: { start: StartReport; at: string }; half?: "am" | "pm"; can: boolean; slots: ReturnType<typeof makeSlots>; count: number; tx: [string, number][] };
+type Col = { /** 치료사 칸에는 없고 장비사용에만 나오는 사람(설정에서 뺀 팀장) */ side: boolean; m: Member; report?: Report; start: StartReport; off: boolean; /** 장비사용에서만 쓰는, 아직 안 낸 보고. at 은 적어 둔 때이고 비었으면 아직 서버에 없다 */ draft?: { start: StartReport; at: string }; half?: "am" | "pm"; can: boolean; slots: ReturnType<typeof makeSlots>; count: number; tx: [string, number][] };
 
 /** 장비사용의 한 줄. waiting 은 아직 내지 않은 보고의 환자다. 여기서 고치면 그 사람이 적던 시작 전 보고가 바뀌고, 낸 것으로 치지 않는다. */
 type Use = { p: Patient; c: Col; time: string; i: number; from: number; to: number; clash: boolean; waiting: boolean };
@@ -31,7 +31,7 @@ const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${Stri
 /** 머리 두 줄 뒤에 10분마다 한 줄. 30분·20분 간격을 한 표에서 시간에 맞게 겹쳐 놓는다. */
 const line = (m: number) => (Math.min(m, LAST) - FIRST) / STEP + 2;
 /** 치료사 한 명의 가장 좁은 너비(rem). 여덟아홉 명이 일일 보고와 같은 너비에 스크롤 없이 들어간다. */
-const COL = 7.25;
+const COL = 7.25, COL_TIGHT = 6.25;
 /** 장비 한 칸의 가장 좁은 너비(rem). 「홍길동/양」이 들어간다. */
 const GEAR = 4.75;
 /** 같은 시간대에 두 명이 쓰는 장비 칸의 가장 좁은 너비. 이름 세 글자가 좌우로 들어간다. */
@@ -46,7 +46,7 @@ const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px
 const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2.5 py-0.5 text-[15px] font-semibold", tallyNo = "text-[22px] font-extrabold leading-[1.3] tabular-nums";
 const gearTone = (type: Patient["type"] | undefined) => (type === "외래" ? "border-[#3F8E5C] bg-[#93D3A7] text-[#0B3A1F]" : "border-[#A9D3B6] bg-[#E3F5E8] text-[#17512F]");
 const KINDS = [["", "전체보기"], ["외래", "외래환자만 보기"], ["입원", "입원환자만 보기"]] as const;
-const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#F0B9A0] bg-[#FFF0E8]" : "border-[#D3DEE5] bg-white");
+const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#C8662F] bg-[#F6B48C]" : "border-[#D3DEE5] bg-white");
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule() {
@@ -56,7 +56,11 @@ export default function Schedule() {
   const [part, setPart] = useState("");
   // 외래나 입원 환자만 본다. 인원도 보이는 환자만 센다.
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>("");
-  const seen = (type: Patient["type"] | undefined) => !kind || type === kind;
+  /** 위의 인원 칸에서 고른 치료. 비었으면 모두 */
+  const [tx, setTx] = useState("");
+  const seen = (p: Patient) => (!kind || p.type === kind) && (!tx || p.tx.includes(tx));
+  /** 빈 칸에 새로 넣는 환자: 보고 있는 구분과 치료를 미리 고른다. */
+  const fresh = (): Patient => ({ ...blankPatient(), type: kind, tx: tx ? [tx] : [] });
   const [edit, setEdit] = useState<Edit | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -88,9 +92,9 @@ export default function Schedule() {
 
   const everyone = useMemo<Col[]>(() => {
     if (!data || data.date !== date) return [];
-    const { members, away, reports, leaves, halves } = data.d, byId = new Map(reports.map(r => [r.member_id, r]));
-    // 팀장은 스케줄을 낸 날에만 나온다(현황판과 같다).
-    const list = [...PARTS, "관리"].flatMap(p => members.filter(m => m.part === p && (m.role !== "leader" || byId.has(m.id)))), listed_ = new Set(list.map(m => m.id));
+    const { members, away, leaves, halves } = data.d;
+    // 팀장은 설정에서 보이기로 했을 때만 members 에 있다.
+    const list = [...PARTS, "관리"].flatMap(p => members.filter(m => m.part === p)), listed_ = new Set(list.map(m => m.id));
     return [...list, ...[...members, ...away].filter(m => !listed_.has(m.id))].map(m => {
       const { report, start } = dayStart(data.d, m.id, date), left = report ? undefined : data.d.drafts.find(x => x.member_id === m.id), listed = schedulePatients(start, config.lunch).filter(p => !kind || p.type === kind);
       const tx = MAIN_TX.flatMap((t): [string, number][] => { const n = listed.filter(p => p.tx.includes(t)).length; return n ? [[t, n]] : []; });
@@ -263,9 +267,11 @@ export default function Schedule() {
   }
 
   const groups = [...PARTS, "관리"].map(p => ({ part: p, n: shown.filter(c => c.m.part === p).length })).filter(g => g.n);
+  // 팀장까지 아홉 칸이면 조금 좁혀서 장비사용이 한 화면에 들어오게 한다.
+  const col = shown.length > 8 ? COL_TIGHT : COL;
   const gears = gearOn ? config.equipment : [];
   /** 장비 한 칸(30분)에 보일 환자 */
-  const inCell = (id: string, m: number) => gear.get(id)!.filter(u => u.from >= m && u.from < m + 30 && seen(u.p.type));
+  const inCell = (id: string, m: number) => gear.get(id)!.filter(u => u.from >= m && u.from < m + 30 && seen(u.p));
   const beside = (u: Use, here: Use[]) => here.some(o => o !== u && o.from < u.to && u.from < o.to);
   const paired = new Set(gears.filter(e => slots30.some(m => inCell(e.id, m).some((u, _, l) => beside(u, l)))).map(e => e.id));
   /** 장비사용의 빈 칸을 누르면: 그 시간에 그 장비를 쓸 환자를 새로 넣거나, 그 시간의 환자 중에서 고른다. */
@@ -282,14 +288,14 @@ export default function Schedule() {
     if (!first) { setMsg({ error: !mine.length ? (all ? `${name}을(를) 쓰는 사람이 정해져 있지 않아요. 설정의 「장비사용 (TTS)」에서 정해 주세요` : `${name}은(는) 내가 쓰는 장비로 정해져 있지 않아요. 팀장에게 알려 주세요`) : "이 시간은 닫힌 점심시간이라 넣을 수 없어요" }); return; }
     setMsg({});
     setEdit({
-      from: null, to: { member: first.c.m.id, time: first.s[0].time, i: Number.MAX_SAFE_INTEGER }, patient: { ...blankPatient(), equip, type: kind }, gear: equip,
+      from: null, to: { member: first.c.m.id, time: first.s[0].time, i: Number.MAX_SAFE_INTEGER }, patient: { ...fresh(), equip }, gear: equip,
       others: spots.flatMap(({ c, s }) => s.flatMap(x => (c.start.slots[x.time] ?? []).flatMap((p, i) => (p.name.trim() && !p.equip && !p.missed && (p.inOff || !halfOff(c.start, x.part)) ? [{ at: { member: c.m.id, time: x.time, i }, p, staff: c.m.name }] : [])))),
     });
   }
   const lunch = { from: min(config.lunch.from), to: min(config.lunch.to) };
   const sum = (f: (c: Col) => number) => shown.reduce((n, c) => n + f(c), 0);
   const events = data?.date === date ? data.d.events : [];
-  const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off);
+  const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off && c.m.role !== "leader");
 
   return (
     <main ref={page} className="mx-auto max-w-[1520px] px-4 py-3 sm:px-6">
@@ -312,11 +318,14 @@ export default function Schedule() {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
         <b className="text-[17px] text-[#10263A]">{dateKo(date)}</b>
-        <p className="flex flex-wrap items-center gap-1.5" title={`${part || "전체"} 치료사의 ${kind || "모든"} 환자 수예요. 치료를 여러 개 고른 환자는 치료마다 한 번씩 세요`}>
-          <span className={`${tally} text-white ${kind === "외래" ? "bg-[#B4552B]" : kind === "입원" ? "bg-[#2C5F9E]" : "bg-[#10263A]"}`}>{kind && `${kind} `}환자 <b className={tallyNo}>{sum(c => c.count)}</b>명</span>
-          {MAIN_TX.map(t => { const n = sum(c => c.tx.find(x => x[0] === t)?.[1] ?? 0); return <span key={t} className={`${tally} border ${n ? "border-[#8CC3CA] bg-[#DDF0F2] text-[#0B4B55]" : "border-[#DCE5EA] bg-white text-[#6B8090]"}`}>{t} <b className={tallyNo}>{n}</b>명</span>; })}
-        </p>
-        <span>보고 <b className="tabular-nums">{shown.filter(c => c.report).length}</b>/{shown.length - offs.filter(c => !c.report).length}명</span>
+        <div role="group" aria-label="치료별로 보기" className="flex flex-wrap items-center gap-1.5">
+          <button type="button" data-xl="keep" aria-pressed={!tx && !kind} onClick={() => { setTx(""); setKind(""); }} title={`${part || "전체"} 치료사의 ${kind || "모든"} 환자 수예요. 누르면 모든 환자를 보여요`}
+            className={`${tally} border hover:shadow-[0_0_0_2px_#9DB2C0] ${tx ? "border-[#10263A] bg-white text-[#10263A]" : `border-transparent text-white ${kind === "외래" ? "bg-[#B4552B]" : kind === "입원" ? "bg-[#2C5F9E]" : "bg-[#10263A]"}`}`}>{kind && `${kind} `}환자 <b className={tallyNo}>{sum(c => c.count)}</b>명</button>
+          {MAIN_TX.map(t => { const n = sum(c => c.tx.find(x => x[0] === t)?.[1] ?? 0), on = tx === t; return <button key={t} type="button" data-xl="keep" aria-pressed={on} onClick={() => setTx(on ? "" : t)} title={on ? "다시 누르면 모두 보여요" : `누르면 ${t} 환자만 보여요. 치료를 여러 개 고른 환자는 치료마다 한 번씩 세요`}
+            className={`${tally} border hover:shadow-[0_0_0_2px_#8CC3CA] ${on ? "border-[#0B5862] bg-[#0B5862] text-white" : n ? "border-[#8CC3CA] bg-[#DDF0F2] text-[#0B4B55]" : "border-[#DCE5EA] bg-white text-[#6B8090]"}`}>{t} <b className={tallyNo}>{n}</b>명</button>; })}
+        </div>
+        {tx && <b className="text-[#0B5862]">{kind && `${kind} `}{tx} 환자만 보는 중</b>}
+        <span>보고 <b className="tabular-nums">{shown.filter(c => c.report).length}</b>/{shown.filter(c => c.report || (!c.off && c.m.role !== "leader")).length}명</span>
         {offs.length > 0 && <span className="text-[#7A5200]">휴가 {offs.map(c => c.m.name).join(", ")}</span>}
         {halves.length > 0 && <span className="text-[#7A5200]">반차 {halves.map(c => `${c.m.name}(${c.half === "am" ? "오전" : "오후"})`).join(", ")}</span>}
         {waiting.length > 0 && <span className="text-[#A86A00]">아직 안 냄 {waiting.map(c => c.m.name).join(", ")}</span>}
@@ -329,14 +338,14 @@ export default function Schedule() {
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#B4552B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
-        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#F0B9A0] bg-[#FFF0E8]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
+        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#C8662F] bg-[#F6B48C]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
         <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
       </div>
 
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />
         : !shown.length ? <p className="mt-2.5 rounded-lg bg-white p-8 text-center text-[#5B7180] shadow-[0_0_0_1px_#DCE5EA]">보여 줄 치료사가 없어요.</p> : (
         <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" style={{ maxHeight: `calc(100dvh - ${events.length ? 16.5 : 13.75}rem)` }}>
-          <div className="grid" style={{ gridTemplateColumns: `3.25rem repeat(${shown.length}, minmax(${COL}rem, 1fr))${gears.length ? gears.map(e => (paired.has(e.id) ? ` minmax(${PAIR}rem, 1.2fr)` : ` minmax(${GEAR}rem, 0.7fr)`)).join("") : ""}`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.25 + shown.length * COL + gears.reduce((n, e) => n + (paired.has(e.id) ? PAIR : GEAR), 0)}rem` }}>
+          <div className="grid" style={{ gridTemplateColumns: `3.25rem repeat(${shown.length}, minmax(${col}rem, 1fr))${gears.length ? gears.map(e => (paired.has(e.id) ? ` minmax(${PAIR}rem, 1.2fr)` : ` minmax(${GEAR}rem, 0.7fr)`)).join("") : ""}`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.25 + shown.length * col + gears.reduce((n, e) => n + (paired.has(e.id) ? PAIR : GEAR), 0)}rem` }}>
             <div style={{ gridColumn: `1 / ${shown.length + gears.length + 2}`, gridRow: 1, gridTemplateColumns: "subgrid" }} className="sticky top-0 z-20 grid bg-white shadow-[0_2px_4px_rgb(16_38_58/0.12)]">
               <div className="sticky left-0 z-10 row-span-2 grid place-items-center bg-[#10263A] text-[13px] font-medium text-white">시간</div>
               {groups.map(g => <div key={g.part} style={{ gridColumn: `span ${g.n}`, background: PART_COLOR[g.part] }} className="border-l border-white/40 py-0.5 text-center text-[13px] font-semibold text-white">{g.part}</div>)}
@@ -352,7 +361,7 @@ export default function Schedule() {
                 </div>
               ))}
               {gears.map((e, x) => <div key={e.id} title={e.users.length ? `쓰는 사람: ${everyone.filter(c => e.users.includes(c.m.id)).map(c => c.m.name).join(", ")}` : undefined} className={`grid content-center border-[#DFE7EC] bg-[#EFFAF1] px-1 py-1 text-center shadow-[inset_0_-2px_0_#2F7A4B] ${x ? "border-l" : "border-l-2"}`}>
-                <p className="truncate text-[14px] font-bold">{e.name}</p><p className="text-[12px] tabular-nums text-[#1F6B43]">{(n => (n ? `${n}명` : "–"))(gear.get(e.id)!.filter(u => seen(u.p.type)).length)}</p>
+                <p className="truncate text-[14px] font-bold">{e.name}</p><p className="text-[12px] tabular-nums text-[#1F6B43]">{(n => (n ? `${n}명` : "–"))(gear.get(e.id)!.filter(u => seen(u.p)).length)}</p>
               </div>)}
             </div>
             {slots30.map(m => (
@@ -380,7 +389,7 @@ export default function Schedule() {
               // 쉬는 시간(휴가·반차)은 색만 다르고 칸은 열려 있다.
               const rest = s.part !== "lunch" && (c.off || halfOff(c.start, s.part));
               const every = shut ? [] : (c.start.slots[s.time] ?? []).map((p, i) => ({ p, i })).filter(y => y.p.name.trim() && (y.p.inOff || !halfOff(c.start, s.part)));
-              const list = every.filter(y => seen(y.p.type));
+              const list = every.filter(y => seen(y.p));
               // 두 명부터는 한 줄에 두 명씩 놓는다(1·2번째는 위, 3·4번째는 아래).
               const two = list.length > 1;
               const why = s.part === "lunch" ? "점심" : c.off ? "휴가" : s.part === "am" ? "오전반차" : "오후반차";
@@ -388,23 +397,23 @@ export default function Schedule() {
               const head = (shut || rest) && c.slots.find(y => y.part === s.part)?.time === s.time;
               return (
                 <div key={key} data-cell={key} style={{ gridColumn: x + 2, gridRow: `${line(from)} / ${line(from + c.start.interval)}` }}
-                  onClick={open ? e => { if (e.target === e.currentTarget && !dragged.current) setEdit({ from: null, to: { member: c.m.id, time: s.time, i: every.length }, patient: { ...blankPatient(), type: kind } }); } : undefined}
-                  title={every.length > list.length ? `${kind === "외래" ? "외래가 아닌" : "입원이 아닌"} 환자 ${every.length - list.length}명이 더 있어요` : undefined}
+                  onClick={open ? e => { if (e.target === e.currentTarget && !dragged.current) setEdit({ from: null, to: { member: c.m.id, time: s.time, i: every.length }, patient: fresh() }); } : undefined}
+                  title={every.length > list.length ? `${tx ? "보이지 않는" : kind === "외래" ? "외래가 아닌" : "입원이 아닌"} 환자 ${every.length - list.length}명이 더 있어요` : undefined}
                   className={`group relative flex min-w-0 flex-col gap-0.5 border-l border-t border-[#DFE7EC] p-0.5 ${drag?.over === key ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#0E6B78]" : shut ? "bg-[#F8F6EF]" : rest ? OFF : s.part === "lunch" ? "bg-[#FFFDF5]" : ""} ${open ? `cursor-cell ${rest ? "hover:shadow-[inset_0_0_0_2px_#E3B565]" : "hover:bg-[#F4F9FA]"}` : ""}`}>
                   {head && <span className={`pointer-events-none px-1 text-[12px] font-semibold ${s.part === "lunch" ? "text-[#A08F5C]" : "text-[#7A5200]"}`}>{why}</span>}
                   {c.start.interval === 20 && !shut && <span className="pointer-events-none px-0.5 text-[10.5px] leading-3 text-[#8FA3B0] tabular-nums">{s.time}</span>}
                   {list.length > 0 && <div className={`grid gap-0.5 ${two ? "grid-cols-2" : ""} ${open ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{list.map(({ p, i }) => {
                     const at = { member: c.m.id, time: s.time, i }, label = `${s.time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}`;
-                    const cls = `flex w-full min-w-0 rounded border py-px text-left text-[13.5px] ${two ? "flex-col justify-center px-1 leading-4" : "items-center gap-1 px-1.5 leading-5"} ${typeTone(p)}`;
+                    const cls = `flex w-full min-w-0 rounded border py-px text-left ${two && col < COL ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${two ? "flex-col justify-center px-[3px] leading-4" : "items-center gap-1 px-1.5 leading-5"} ${typeTone(p)}`;
                     const inside = two
-                      ? <><b className="truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="truncate text-[10.5px] leading-3 text-[#4C6373]">{p.tx.join("·")}</span>}</>
-                      : <><b className="shrink-0 font-semibold">{p.name}</b><span className="min-w-0 truncate text-[11.5px] text-[#4C6373]">{p.tx.join("·")}</span></>;
+                      ? <><b className="truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="truncate text-[10.5px] leading-3 opacity-80">{p.tx.join("·")}</span>}</>
+                      : <><b className="shrink-0 font-semibold">{p.name}</b><span className="min-w-0 truncate text-[11.5px] opacity-80">{p.tx.join("·")}</span></>;
                     return c.can
                       ? <button key={i} type="button" title={label} aria-label={`${label} 고치기`} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
                           className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${drag && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === i ? "opacity-40" : ""}`}>{inside}</button>
                       : <span key={i} title={label} className={cls}>{inside}</span>;
                   })}</div>}
-                  {open && <button type="button" aria-label={`${c.m.name} ${s.time}에 환자 넣기`} onClick={() => setEdit({ from: null, to: { member: c.m.id, time: s.time, i: every.length }, patient: { ...blankPatient(), type: kind } })}
+                  {open && <button type="button" aria-label={`${c.m.name} ${s.time}에 환자 넣기`} onClick={() => setEdit({ from: null, to: { member: c.m.id, time: s.time, i: every.length }, patient: fresh() })}
                     className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded bg-[#0E6B78] text-[12px] leading-none text-white opacity-0 focus:opacity-100 group-hover:opacity-100">+</button>}
                 </div>
               );

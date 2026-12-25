@@ -77,7 +77,7 @@ export default function History() {
               {days.map(d => {
                 const s = rows!.find(r => r.work_date === d && r.kind === "start");
                 const e = rows!.find(r => r.work_date === d && r.kind === "end");
-                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], activity: activityPoints(marks.get(d), e?.data), leave: isLeave(d), expected: expectedOn(d), late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
+                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], activity: activityPoints(marks.get(d), e?.data), part: me?.part, leave: isLeave(d), expected: expectedOn(d), late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
                 const late = (k: "start" | "end") => !day.leave && day.expected?.[k] && day.late[k] && <span className="ml-1.5 rounded bg-[#FDECEA] px-1.5 py-0.5 text-xs text-[#A42A22]">늦음</span>;
                 // 쉬는 날이면 보고를 안 낸 것과 헷갈리지 않게 휴가라고 적고, 그래도 보낸 보고는 시각을 아래에 둔다.
                 const cell = (k: "start" | "end", r?: Row) => {

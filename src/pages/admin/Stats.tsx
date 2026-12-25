@@ -32,7 +32,7 @@ export default function Stats() {
 
   const view = useMemo(() => (data ? statView(data, from, to, { unit, part, person, withLeader }) : null), [data, unit, part, person, from, to, withLeader]);
   const allItems = item === ALL_ITEMS, chosen = useMemo(() => chooseItem(view, item), [view, item]), rate = !!chosen && isRate(chosen.key);
-  const allMembers = data ? statMembers(data.members, withLeader) : [];
+  const allMembers = data ? statMembers(data, withLeader) : [];
 
   const { draw, holder } = useScreens();
   // 엑셀: 지금 고른 화면, 치료실·개인 비교, 모든 항목의 그래프와 표, 그리고 올릴 때 읽는 자료 시트
@@ -60,8 +60,8 @@ export default function Stats() {
           <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
             {([["all", "전체"], ["part", "파트별"], ["person", "개인별"]] as const).map(([k, l]) => <button key={k} onClick={() => setUnit(k)} className={seg(unit === k)}>{l}</button>)}
           </div>
-          <button type="button" aria-pressed={withLeader} onClick={toggleLeader} title={withLeader ? "누르면 팀장을 빼고 계산해요" : "누르면 팀장도 넣어 계산해요"}
-            className={`justify-self-start rounded-md border px-3 py-1.5 text-[15px] font-medium ${withLeader ? "border-[#0E6B78] bg-[#E3F0F2] text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#0E6B78]"}`}>{withLeader ? "✓ 팀장 포함" : "팀장 포함"}</button>
+          {data?.config.leaderOn.stats !== false && <button type="button" aria-pressed={withLeader} onClick={toggleLeader} title={withLeader ? "누르면 팀장을 빼고 계산해요" : "누르면 팀장도 넣어 계산해요"}
+            className={`justify-self-start rounded-md border px-3 py-1.5 text-[15px] font-medium ${withLeader ? "border-[#0E6B78] bg-[#E3F0F2] text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#0E6B78]"}`}>{withLeader ? "✓ 팀장 포함" : "팀장 포함"}</button>}
           {unit === "part" && <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={inputCls}><option value={ALL}>전체 파트</option>{PARTS.map(p => <option key={p}>{p}</option>)}</select>}
           {unit === "person" && (
             <select aria-label="팀원" value={person} onChange={e => setPerson(Number(e.target.value))} className={inputCls}>

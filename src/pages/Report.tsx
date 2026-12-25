@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { ApiError, api } from "../lib/api";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
@@ -38,6 +38,8 @@ const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorag
 export default function Report() {
   const { me, today, config, admin } = useSession();
   const equipment = useMemo(() => equipOf(config, me?.id ?? 0), [config, me?.id]);
+  // 마감 보고에는 내 치료실에서 쓰는 항목만 나온다.
+  const endConfig = useMemo(() => configFor(config, me?.part ?? ""), [config, me?.part]);
   const [date, setDate] = useState(today);
   // 새벽 1시~아침 9시에는 시작 전 보고, 그 밖에는 마감 보고를 먼저 연다. 탭은 언제든 눌러서 바꿀 수 있다.
   const [tab, setTab] = useState<Kind>(() => kindByHour());
@@ -348,7 +350,7 @@ export default function Report() {
   }
 
   const cur = saved[tab];
-  const lack = asking === "lack" || tab === "end" ? missingItems(end, config) : [];
+  const lack = asking === "lack" || tab === "end" ? missingItems(end, endConfig) : [];
   /** 덜 적은 곳으로 간다. 고르지 않으면 첫 번째로. */
   const goLack = (m: Missing | undefined = lack[0]) => { setAsking(""); if (m) requestAnimationFrame(() => goMissing(m)); };
   /** 제출: 회신하지 않은 지시사항이 있으면 먼저 알린다. 확인하지 못했으면(연결 끊김) 막지 않는다. */
@@ -414,7 +416,7 @@ export default function Report() {
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
           ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
-          : <EndReportForm value={end} onChange={update("end", setEnd)} config={config} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={endConfig} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 
       {editable && !(ahead && tab === "end") && (

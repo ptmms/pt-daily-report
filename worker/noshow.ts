@@ -24,12 +24,14 @@ const shownSms = (s: Setting["sms"], leader: boolean) => ({
 async function readNoShows(db: D1Database, cfg: Config, from: string, to: string) {
   const [r, m, x, p] = await db.batch([
     db.prepare("SELECT work_date, member_id, kind, data FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, to),
-    db.prepare("SELECT id, name, part FROM members"),
+    db.prepare("SELECT id, name, part, role FROM members"),
     db.prepare("SELECT id, day date, name, type, times, part, staff, reason FROM noshow_records WHERE day BETWEEN ? AND ? ORDER BY day").bind(from, to),
     db.prepare("SELECT name, phone, watch FROM noshow_patients"),
   ]);
-  const { list, booked } = collect((r.results as { work_date: string; member_id: number; kind: string; data: string }[]).map(y => ({ ...y, data: JSON.parse(y.data) })), m.results as never, cfg);
-  return { list: [...list, ...(x.results as NoShow[]).map(y => ({ ...y, listed: false }))], booked, patients: p.results as NoShowPatient[] };
+  // 설정에서 부도율관리의 「팀장 보여주기」를 껐으면 팀장의 환자는 세지 않는다. 자동 문자도 화면에 보이는 횟수를 따른다.
+  const out = cfg.leaderOn.noshow ? [] : (m.results as { id: number; name: string; role: string }[]).filter(y => y.role === "leader");
+  const { list, booked } = collect((r.results as { work_date: string; member_id: number; kind: string; data: string }[]).filter(y => !out.some(o => o.id === y.member_id)).map(y => ({ ...y, data: JSON.parse(y.data) })), m.results as never, cfg);
+  return { list: [...list, ...(x.results as NoShow[]).filter(y => !out.some(o => o.name === y.staff)).map(y => ({ ...y, listed: false }))], booked, patients: p.results as NoShowPatient[] };
 }
 
 const patientRow = (db: D1Database, name: string, phone: string, watch: string, by: string) =>

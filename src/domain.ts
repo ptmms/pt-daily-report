@@ -64,6 +64,9 @@ export const JOURNAL_ROWS = 10;
 export const EMOJI = "emoji:";
 export const emojiOf = (item: string) => (item.startsWith(EMOJI) ? item.slice(EMOJI.length) : "");
 const EMOJI_DEFAULT = ["⭐", "❗", "✅", "📌", "📢", "📞", "📅", "⏰", "💡", "🔧", "💊", "🏥", "🚑", "👥", "🎓", "🎉", "🎂", "💐", "🏆", "👍", "🙏", "😊", "😢", "🚫"];
+/** 팀장을 보일지 따로 정하는 메뉴 */
+export const LEADER_MENUS = { schedule: "전체스케줄", noshow: "부도율관리", stats: "통계", analysis: "분석" } as const;
+export type LeaderMenu = keyof typeof LEADER_MENUS;
 export type Config = {
   journalItems: JournalItem[];
   journalEmojis: string[];
@@ -77,8 +80,10 @@ export type Config = {
   hidden: string[];
   /** 현황판에서 뺀 사람 id. 비어 있으면 모두 보인다(새 팀원은 기본으로 보임). */
   boardHidden: number[];
-  /** 현황판에서 뺀 사람을 전체스케줄에서도 뺀다 */
-  boardOnSchedule: boolean;
+  /** 메뉴마다 팀장을 보일지. 현황판은 boardHidden 으로 정한다. */
+  leaderOn: Record<LeaderMenu, boolean>;
+  /** 치료실 → 그 치료실의 마감 보고에서만 감춘 항목 키. 모두에게서 감춘 것은 hidden. */
+  partHidden: Record<string, string[]>;
   /** 팀원 id → 마감 보고에서 빈 줄 하나를 미리 열어 둘 항목. 정한 적이 없으면 openRowsOf 의 기본값. */
   openRows: Record<string, OpenRow[]>;
   /** 전체스케줄 「장비사용」의 장비들(보이는 순서) */
@@ -160,7 +165,8 @@ export const DEFAULT_CONFIG: Config = {
   itemLabels: {},
   hidden: [],
   boardHidden: [],
-  boardOnSchedule: false,
+  leaderOn: { schedule: true, noshow: true, stats: true, analysis: true },
+  partHidden: {},
   openRows: {},
   equipment: ["TTS(전)", "TTS1", "TTS2", "TTS3"].map((name, i) => ({ id: `tts${i}`, name, users: [] })),
   personColors: {},
@@ -277,7 +283,9 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     itemLabels: c.itemLabels && typeof c.itemLabels === "object" ? Object.fromEntries(Object.entries(c.itemLabels).filter(([, v]) => typeof v === "string" && v.trim())) : {},
     hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
     boardHidden: cleanIds(c.boardHidden),
-    boardOnSchedule: c.boardOnSchedule === true,
+    // 예전의 「전체스케줄에도 적용하기」를 켜 두었던 설정은 전체스케줄에서 팀장을 뺀 채로 이어받는다.
+    leaderOn: Object.fromEntries(Object.keys(LEADER_MENUS).map(k => [k, c.leaderOn ? c.leaderOn[k as LeaderMenu] !== false : !(k === "schedule" && (c as { boardOnSchedule?: unknown }).boardOnSchedule === true && cleanIds(c.boardHidden).length)])) as Config["leaderOn"],
+    partHidden: Object.fromEntries(PARTS.flatMap(p => { const l = c.partHidden?.[p]; return Array.isArray(l) && l.length ? [[p, [...new Set(l.map(String))]]] : []; })),
     openRows: c.openRows && typeof c.openRows === "object" ? Object.fromEntries(Object.entries(c.openRows).filter(([id, v]) => /^[1-9]\d*$/.test(id) && Array.isArray(v)).map(([id, v]) => [id, OPEN_ROWS.filter(k => v.includes(k))])) : {},
     equipment: cleanEquipment(c.equipment) ?? DEFAULT_CONFIG.equipment,
     personColors: cleanColors(c.personColors),
@@ -543,6 +551,8 @@ export type DayInput = {
   activity?: number;
   /** 휴가인 날 */
   leave?: boolean;
+  /** 치료실. 치료실별로 감춘 항목의 점수를 매기지 않는 데 쓴다. */
+  part?: string;
   /** 보고를 냈어야 하는 때가 지났는지(reportExpected). 휴가면 보지 않는다. */
   expected?: Expected;
   /** 마감 시각을 넘겨 처음 낸 보고(isLate). 안 낸 것과 같은 점수를 매긴다. */
@@ -592,7 +602,7 @@ export function dutyPoints(day: DayInput, cfg: Config) {
   return {
     noStart: due?.start && (!day.start || day.late?.start) ? w.noStart : 0,
     noEnd: due?.end && (!day.end || day.late?.end) ? w.noEnd : 0,
-    noMissed: day.end && !isHidden(cfg, "missed") && !heads(normalizeEnd(day.end).missed) ? w.noMissed : 0,
+    noMissed: day.end && !isHidden(cfg, "missed", day.part) && !heads(normalizeEnd(day.end).missed) ? w.noMissed : 0,
   };
 }
 
@@ -691,7 +701,10 @@ export const timeKo = (iso: string) => {
 
 /** 팀장이 바꾼 이름이 있으면 그 이름. */
 export const itemLabel = (cfg: Config, key: string) => cfg.itemLabels[key] || (ITEM_LABEL as Record<string, string>)[key] || cfg.items.find(i => `custom:${i.id}` === key)?.label || key;
-export const isHidden = (cfg: Config, key: string) => cfg.hidden.includes(key);
+/** 감춘 항목인가. part 를 주면 그 치료실에서만 감춘 것도 본다. */
+export const isHidden = (cfg: Config, key: string, part?: string) => cfg.hidden.includes(key) || (!!part && !!cfg.partHidden[part]?.includes(key));
+/** 그 치료실 사람이 쓰는 마감 보고의 설정 */
+export const configFor = (cfg: Config, part: string): Config => (cfg.partHidden[part] ? { ...cfg, hidden: [...cfg.hidden, ...cfg.partHidden[part]] } : cfg);
 // --- 휴가·보고할 날 -------------------------------------------------------------------------
 export type Leave = { id: number; member_id: number; start_date: string; end_date: string };
 /** 반차. 하루에 하나, half 는 am(오전) / pm(오후). 하루 휴가(leaves)와 따로 저장한다. */
