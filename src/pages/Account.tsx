@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
 export default function Account() {
-  const { me, refresh, laterPin } = useSession();
+  const { me, online, refresh, laterPin } = useSession();
   const nav = useNavigate();
   const [f, setF] = useState({ current: "", next: "", again: "" });
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -44,7 +44,7 @@ export default function Account() {
         {msg.error && <p role="alert" className="text-[15px] text-[#A42A22]">{msg.error}</p>}
         {msg.ok && <p className="text-[15px] text-[#0B6B4F]">{msg.ok}</p>}
         <div className="flex gap-2">
-          {!!me.must_change && (
+          {!!me.must_change && !online && (
             <button type="button" onClick={() => { laterPin(); nav("/"); }} className="rounded-md border border-[#C9D6DE] bg-white px-5 py-3 font-medium">다음에 바꾸기</button>
           )}
           <button disabled={busy || !f.current || f.next.length < 4} className="flex-1 rounded-md bg-[#0E6B78] px-5 py-3 font-semibold text-white disabled:opacity-40">비밀번호 바꾸기</button>

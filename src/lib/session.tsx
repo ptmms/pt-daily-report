@@ -3,7 +3,7 @@ import { type Config, type Grant, DEFAULT_CONFIG, cleanMenuColors, cleanWidth, t
 import { ApiError, api, token } from "./api";
 
 export type Me = { id: number; name: string; part: Part; role: "leader" | "member"; must_change: number };
-type State = { me: Me | null; admin: boolean; leader: boolean; views: View[]; /** 따로 받은 고치기 권한(팀장은 비어 있다) */ grants: Grant[]; menu: Menu[]; menuColors: MenuColors; /** 팀장일지 달력 너비(%), 0 이면 처음 너비 */ journalWidth: number; today: string; loading: boolean };
+type State = { me: Me | null; /** 인터넷 서버에 올린 것인가 */ online?: boolean; admin: boolean; leader: boolean; views: View[]; /** 따로 받은 고치기 권한(팀장은 비어 있다) */ grants: Grant[]; menu: Menu[]; menuColors: MenuColors; /** 팀장일지 달력 너비(%), 0 이면 처음 너비 */ journalWidth: number; today: string; loading: boolean };
 type Session = State & {
   config: Config; skipPin: boolean;
   /** 이 메뉴를 볼 수 있는가(팀장, 위임, 보기 권한) */
@@ -86,5 +86,5 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const saveJournalWidth = useCallback((width: number) => { keep({ journalWidth: cleanWidth(width) }); api("/api/me/journal-width", { method: "PUT", json: { width } }).catch(() => {}); }, [keep]);
   const can = (k: View) => state.leader || state.views.includes(k);
 
-  return <Ctx value={{ ...state, can, saveMenu, saveMenuColor, saveJournalWidth, config, setConfig, login, logout, refresh, skipPin, laterPin }}>{children}</Ctx>;
+  return <Ctx value={{ ...state, can, saveMenu, saveMenuColor, saveJournalWidth, config, setConfig, login, logout, refresh, skipPin: skipPin && !state.online, laterPin }}>{children}</Ctx>;
 }

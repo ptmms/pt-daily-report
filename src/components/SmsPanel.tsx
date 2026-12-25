@@ -143,7 +143,7 @@ export function SmsSetting({ limit, onChanged }: { limit: Limit; onChanged: () =
   const [key, setKey] = useState({ apiKey: "", apiSecret: "", sender: "", pfId: "", templateId: "", text: "" });
   const [auto, showAuto] = useState<SmsAuto | null>(null);
   // 저장하지 않은 내용은 브라우저에 적어 두고 다음에 되살린다. API Secret 은 적어 두지 않는다.
-  const me = useSession().me?.id ?? 0;
+  const { me: my, online } = useSession(), me = my?.id ?? 0;
   const editKey = (k: typeof key) => { setKey(k); writeKeep(me, "sms-link", { ...k, apiSecret: "" }); };
   const setAuto = (a: SmsAuto) => { showAuto(a); writeKeep(me, "sms-auto", a); };
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -191,7 +191,7 @@ export function SmsSetting({ limit, onChanged }: { limit: Limit; onChanged: () =
           <label className="inline-flex items-center gap-1.5">같은 환자에게는 <input inputMode="numeric" value={auto.gap || ""} onChange={e => setAuto({ ...auto, gap: num(e.target.value) })} aria-label="다시 보내기까지 날수" className={`${inputCls} w-14 py-1 text-center`} />일에 한 번</label>
         </div>
         <TextBox label="자동으로 보낼 내용" value={auto.text} onChange={text => setAuto({ ...auto, text })} name={today[0]?.name ?? "홍길동"} count={today[0]?.count ?? limit.count ?? 3} />
-        <p className="text-[13px] leading-relaxed text-[#5B7180] [word-break:keep-all]">「업무보고 실행」이 켜져 있는 동안에만 나가요. 새 부도가 있는 주시환자에게만 보내고, {AUTO_HOURS.from}~{AUTO_HOURS.to} 사이에만 보낼 수 있어요. 「항상 주시」 환자도 최근 {auto.days || 30}일 안에 부도가 있어야 보내요.</p>
+        <p className="text-[13px] leading-relaxed text-[#5B7180] [word-break:keep-all]">{online ? "PC 가 꺼져 있어도 나가요." : "「업무보고 실행」이 켜져 있는 동안에만 나가요."} 새 부도가 있는 주시환자에게만 보내고, {AUTO_HOURS.from}~{AUTO_HOURS.to} 사이에만 보낼 수 있어요. 「항상 주시」 환자도 최근 {auto.days || 30}일 안에 부도가 있어야 보내요.</p>
         {!s.ready && <p className="rounded-md bg-[#FFF4DC] px-3 py-2 text-[14px] text-[#7A5200]">문자 연결이 아직 없어요. 팀장이 연결을 저장하면 켤 수 있어요. 시각과 내용은 미리 저장해 둘 수 있어요.</p>}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" disabled={busy} onClick={() => save("setting", { auto }, r => (r.auto.on ? `자동 문자를 켰어요. ${r.from}부터 매일 ${r.auto.time}에 보내요` : "저장했어요. 자동 문자는 꺼져 있어요"))} className={fill}>자동 문자 저장</button>

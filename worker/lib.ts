@@ -2,8 +2,8 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { View } from "../src/domain";
 
-/** SMS_API_URL 은 시험할 때만 쓴다(문자를 진짜로 보내지 않는 가짜 서버 주소, .dev.vars). */
-export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; SMS_API_URL?: string };
+/** ONLINE 은 인터넷 서버에 올린 것만 "1" 이다(scripts/online.mjs). SMS_API_URL 은 시험할 때만 쓴다(문자를 진짜로 보내지 않는 가짜 서버 주소, .dev.vars). */
+export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; ONLINE?: string; SMS_API_URL?: string };
 export type Me = { id: number; name: string; part: string; role: string; must_change: number };
 export type Env = { Bindings: Bindings; Variables: { me: Me; admin: boolean; leader: boolean; views: View[] } };
 
@@ -115,9 +115,9 @@ export async function purgeAfter(db: D1Database, anchorIso: string | undefined, 
   return true;
 }
 
-/** 같은 IP 가 window 초 안에 limit 번 넘게 쓰면 막는다. 테이블 rate_limit 이 schema.sql 에 있어야 한다. */
-export async function rateLimited(c: { req: Context["req"]; env: Bindings }, bucket: string, limit: number, windowSec: number) {
-  const ip = c.req.header("cf-connecting-ip") ?? "local";
+/** 같은 IP 가 window 초 안에 limit 번 넘게 쓰면 막는다. who 를 주면 IP 대신 그 값으로 센다. 테이블 rate_limit 이 schema.sql 에 있어야 한다. */
+export async function rateLimited(c: { req: Context["req"]; env: Bindings }, bucket: string, limit: number, windowSec: number, who?: string) {
+  const ip = who ?? c.req.header("cf-connecting-ip") ?? "local";
   const key = `${bucket}:${await sha256(ip)}`;
   const now = Math.floor(Date.now() / 1000);
   const row = await c.env.DB.prepare("SELECT count, window_start FROM rate_limit WHERE key = ?").bind(key).first<{ count: number; window_start: number }>();
