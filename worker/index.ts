@@ -201,6 +201,19 @@ app.route("/jobs", jobRoutes());
 app.route("/todos", todoRoutes());
 // 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
 app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });
+/** 매일 백업. scripts/dev.mjs 가 켤 때마다 새로 만든 열쇠를 아는 곳에만 모든 표를 준다. 열쇠가 없는 곳(인터넷 서버)에서는 없는 주소다. */
+app.post("/backup", async c => {
+  const key = c.env.BACKUP_KEY, got = c.req.header("x-backup-key") ?? "";
+  if (!key || got.length !== key.length) return c.notFound();
+  let diff = 0;
+  for (let i = 0; i < key.length; i++) diff |= key.charCodeAt(i) ^ got.charCodeAt(i);
+  if (diff) return c.notFound();
+  const schema = (await c.env.DB.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY type = 'table' DESC, rowid").all<{ type: string; name: string; sql: string }>()).results;
+  const tables = schema.filter(t => t.type === "table").map(t => t.name);
+  // batch 는 한 번에 처리되므로 표마다 읽은 때가 어긋나지 않는다.
+  const read = await c.env.DB.batch([...tables.map(t => `SELECT * FROM "${t.replaceAll('"', '""')}"`), "SELECT name, seq FROM sqlite_sequence"].map(q => c.env.DB.prepare(q)));
+  return c.json({ schema, rows: Object.fromEntries(tables.map((t, i) => [t, read[i].results])), seq: read[tables.length].results });
+});
 
 /** 내가 받은 고치기 권한. 팀장은 모두 할 수 있으므로 표시하지 않는다. */
 const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {

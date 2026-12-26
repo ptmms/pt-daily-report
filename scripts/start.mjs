@@ -1,29 +1,21 @@
-// 「업무보고 실행.bat」과 「팀장 PC에 연결.bat」이 부른다.
+// 「업무보고 실행.bat」, 「팀장 PC에 연결.bat」(--connect), 「자동 실행 설정.bat」(--setup), 「백업에서 되돌리기.bat」(--restore)이 부른다.
+// 윈도우에 로그인할 때 저절로 켜질 때는 --auto 가 붙는다. 이때는 볼 사람이 없으므로 묻지 않는다.
 // 기록과 설정은 한 PC(보통 팀장 PC)의 쓰던 폴더에만 있다. 다른 PC 나 새 폴더에서 그냥 켜면 처음 상태가 새로 만들어지므로,
 // 기록이 없는 곳에서 켜면 무엇을 할지 먼저 묻는다. 고른 것은 이 PC 에 적어 두어 새 폴더로 받아도 이어진다.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import { networkInterfaces } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath } from "node:url";
+import { BACKUPS, describe, listBackups, readBackup, restore, sizeOf } from "./backup.mjs";
 import { ensureInstalled } from "./install.mjs";
 import { PORT, alive, parseAddress, startLink } from "./link.mjs";
+import { autoOn, hasData, readPc, root, setAuto, takeLock, writePc } from "./pc.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const HOME = process.env.PT_REPORT_HOME || join(process.env.LOCALAPPDATA || join(homedir(), ".local", "share"), "pt-daily-report");
-const MEMO = join(HOME, "pc.json"), LOCAL = `http://127.0.0.1:${PORT}/`;
+const AUTO = process.argv.includes("--auto"), LOCAL = `http://127.0.0.1:${PORT}/`;
 const say = (...l) => console.log(l.join("\n"));
 
-/** 이 PC 의 쓰임. { mode: "client", address } 또는 { mode: "server", folder } */
-const readPc = () => { try { const v = JSON.parse(readFileSync(MEMO, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
-const writePc = v => { try { mkdirSync(HOME, { recursive: true }); writeFileSync(MEMO, JSON.stringify(v, null, 2)); } catch (e) { console.warn(`이 PC의 설정을 적어 두지 못했어요 (${e.message}). 다음에 다시 물어볼 수 있어요.`); } };
-
-/** 그 폴더에 적어 둔 기록이 있는가 */
-const dbOf = dir => join(dir, ".wrangler", "state", "v3", "d1");
-function hasData(dir) {
-  try { return readdirSync(dbOf(dir), { recursive: true }).some(f => String(f).endsWith(".sqlite")); } catch { return false; }
-}
 /** 다른 폴더의 기록을 이 폴더로 베낀다. 원래 폴더는 그대로 둔다. 중간에 끊겨도 반쯤 베낀 것이 남지 않게 다 베낀 뒤 이름을 바꾼다. */
 function bring(from) {
   const to = join(root, ".wrangler", "state"), part = `${to}.part`;
@@ -34,7 +26,7 @@ function bring(from) {
 }
 
 function openBrowser() {
-  if (process.env.PT_REPORT_NO_BROWSER) return;
+  if (process.env.PT_REPORT_NO_BROWSER || AUTO) return;
   const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", LOCAL]] : process.platform === "darwin" ? ["open", [LOCAL]] : ["xdg-open", [LOCAL]];
   spawn(cmd, args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => say(`브라우저를 열지 못했어요. 주소창에 ${LOCAL} 을 적어 주세요.`)).unref();
 }
@@ -46,8 +38,17 @@ const done = () => { rl?.close(); rl = undefined; };
 /** 이 PC 에 기록을 두고 프로그램을 켠다. */
 async function serve() {
   done();
+  // 자동 실행과 직접 누른 것이 겹치면, 먼저 켜지고 있는 쪽을 기다렸다가 화면만 연다.
+  if (!await takeLock()) {
+    say("업무보고가 켜지고 있어요. 잠시만 기다려 주세요…");
+    for (let i = 0; i < 180; i++) { if (await alive("127.0.0.1", PORT, 2000)) { openBrowser(); return 0; } await new Promise(r => setTimeout(r, 1000)); }
+    say("아직 켜지지 않았어요. 켜져 있는 다른 검은 창을 확인해 주세요.");
+    return 1;
+  }
   if (!ensureInstalled()) return 1;
   writePc({ mode: "server", folder: root });
+  // 새 버전을 새 폴더에 받아 켰으면, 자동 실행도 이 폴더를 켜게 바꾼다. 그러지 않으면 다음에 예전 폴더가 켜져 기록이 나뉜다.
+  if (autoOn()) try { setAuto(true); } catch (e) { console.warn(`자동 실행을 이 폴더로 바꾸지 못했어요 (${e.message}).`); }
   const p = spawn(process.execPath, [join(root, "scripts", "dev.mjs")], { cwd: root, stdio: "inherit" });
   let over = false;
   const code = new Promise(ok => { p.on("exit", c => { over = true; ok(c ?? 0); }); p.on("error", e => { over = true; console.error(e.message); ok(1); }); });
@@ -55,7 +56,7 @@ async function serve() {
   for (let i = 0; i < 180 && !over; i++) {
     if (await alive("127.0.0.1", PORT, 2000)) {
       const ips = Object.values(networkInterfaces()).flat().filter(x => x && x.family === "IPv4" && !x.internal).map(x => x.address);
-      say("", "────────────────────────────────────────", "  업무보고가 켜졌어요. 이 창을 닫으면 꺼져요.", "  다른 PC에서는 「팀장 PC에 연결.bat」을 누르고 아래 주소를 적으세요.", ...ips.map(x => `      ${x}`), "────────────────────────────────────────", "");
+      say("", "────────────────────────────────────────", "  업무보고가 켜졌어요. 이 창을 닫으면 꺼져요. 기록은 매일 저절로 백업돼요.", "  다른 PC에서는 「팀장 PC에 연결.bat」을 누르고 아래 주소를 적으세요.", ...ips.map(x => `      ${x}`), "────────────────────────────────────────", "");
       openBrowser();
       break;
     }
@@ -108,8 +109,53 @@ async function choose(pc) {
   }
 }
 
+/** 「자동 실행 설정.bat」. 켜면 이어서 프로그램도 켠다. */
+async function setup(pc) {
+  const last = listBackups().find(b => b.kind === "daily"), on = autoOn();
+  say("", "자동 실행 설정", `  자동 실행: ${on ? "켜져 있음" : "꺼져 있음"}`, `  마지막 백업: ${last ? last.at : "아직 없음"}`, `  백업 폴더: ${BACKUPS}`, "");
+  if (on) {
+    if (await ask("그대로 두려면 Enter, 이 PC의 자동 실행을 끄려면 0: ") !== "0") return 0;
+    setAuto(false);
+    say("자동 실행을 껐어요. 지금 켜져 있는 업무보고는 그대로예요.");
+    return 0;
+  }
+  if (!hasData(root)) { say("이 폴더에는 기록이 없어요. 기록이 있는 폴더를 이 PC에 통째로 복사한 뒤, 그 폴더에서 눌러 주세요."); return 1; }
+  say("모두의 기록을 두는 PC(공용 PC) 한 대에서만 켜세요. 다른 PC에서 켜면 기록이 둘로 나뉘어요.", ...(pc.mode === "client" ? [`이 PC는 지금 다른 PC(${pc.address})에 연결해서 쓰고 있어요. 켜면 연결을 끊고 이 폴더의 기록을 써요.`] : []), `  이 폴더: ${root}`, "");
+  if (await ask("이 PC가 공용 PC가 맞나요? 맞으면 1, 아니면 Enter: ") !== "1") { say("아무것도 바꾸지 않았어요."); return 0; }
+  setAuto(true);
+  writePc({ mode: "server", folder: root });
+  say("", "이제 이 PC에서 윈도우에 로그인하면 업무보고가 저절로 켜져요.", "PC가 다시 시작되면 로그인까지는 해 주세요. 로그인하기 전에는 켜지지 않아요.", "");
+  if (await alive("127.0.0.1", PORT, 1500)) return 0;
+  return serve();
+}
+
+/** 「백업에서 되돌리기.bat」 */
+async function restoreFrom() {
+  const busy = port => new Promise(ok => { const s = connect(port, "127.0.0.1"); s.once("connect", () => { s.destroy(); ok(true); }); s.once("error", () => ok(false)); });
+  if (!await takeLock() || await busy(PORT) || await busy(8787)) { say("업무보고가 켜져 있어요. 켜져 있는 검은 창을 모두 닫은 뒤 다시 눌러 주세요."); return 1; }
+  const all = listBackups();
+  say("", "되돌릴 백업을 고르세요. 고른 때의 기록으로 바뀌고, 그 뒤에 적은 것은 사라져요.", `  이 폴더: ${root}`, "", ...all.map((b, i) => `  ${String(i + 1).padStart(2)}. ${b.at}  ${sizeOf(b.path)}${b.kind === "before" ? "  (되돌리기 직전)" : ""}`), ...(all.length ? [] : ["  이 PC에는 백업이 없어요."]), "");
+  for (;;) {
+    const v = (await ask("번호를 적거나 백업 파일을 이 창으로 끌어다 놓고 Enter (그만두려면 0): ")).replace(/^["']|["']$/g, "");
+    if (v === "0") return 0;
+    const path = /^\d+$/.test(v) ? all[Number(v) - 1]?.path : v;
+    if (!path) continue;
+    let dump;
+    try { dump = readBackup(path); } catch (e) { say(`${e.message}. 다른 것을 골라 주세요.`); continue; }
+    say("", `이 백업에는 ${describe(dump)}이 있어요.`);
+    if (await ask("이 백업으로 되돌릴까요? 되돌리려면 1, 다시 고르려면 Enter: ") !== "1") continue;
+    if (!ensureInstalled()) return 1;
+    say("되돌리고 있어요. 이 창을 닫지 마세요…");
+    const kept = await restore(dump);
+    say("", "되돌렸어요. 「업무보고 실행.bat」을 눌러 확인해 주세요.", ...(kept ? [`바꾸기 직전의 기록도 남겨 뒀어요: ${kept}`] : []));
+    return 0;
+  }
+}
+
 async function main() {
   const pc = readPc(), wantLink = process.argv.includes("--connect");
+  if (process.argv.includes("--setup")) return setup(pc);
+  if (process.argv.includes("--restore")) return restoreFrom();
   if (await alive("127.0.0.1", PORT, 1500)) {
     if (wantLink) { say("업무보고가 이미 켜져 있어요. 그 검은 창을 닫은 뒤 다시 눌러 주세요."); return 1; }
     say("업무보고가 이미 켜져 있어서 화면만 열게요.", "새 버전으로 바꾸는 중이면, 먼저 켜져 있는 검은 창을 닫고 다시 눌러 주세요.");
@@ -123,6 +169,7 @@ async function main() {
     return link(v || pc.address || "");
   }
   if (pc.mode === "client") return link(pc.address);
+  if (AUTO && !hasData(root)) { say("이 폴더에 기록이 없어 켜지 않았어요. 「업무보고 실행.bat」을 직접 눌러 주세요.", `  ${root}`); return 1; }
   if (hasData(root) || !process.stdin.isTTY) return serve();
   return choose(pc);
 }
