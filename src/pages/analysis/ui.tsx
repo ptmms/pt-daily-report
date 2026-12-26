@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
-import { ACTIVITY_PERIODS, type Config, type Member, dateKo, num, stayOf, won } from "../../domain";
+import { ACTIVITY_PERIODS, type Config, type Member, dateKo, num, rxDaysOf, stayOf, won } from "../../domain";
 import { type PendingActivity, acceptActivities, signed, useActivityGate } from "../../components/ActivityGate";
 import Tip from "../../components/Tip";
 import { HELP, KPI_HELP } from "../../lib/help";
@@ -194,7 +194,7 @@ export function MissedRank({ a }: { a: Agg }) {
   const rows = useMemo(() => rankRows(a.reasons, a.who.reasons), [a]);
   return <Card title="미실시 사유" sub="건수·인원"><SortRank label="미실시 사유" rows={rows} /></Card>;
 }
-export const stayNote = (cfg: Config) => `입원은 1일 처방금액 × ${cfg.stayMode === "discharge" && cfg.stayRx ? `추가처방 후 퇴원일까지의 평균 ${cfg.stayRx}일` : `입원환자 평균 치료일수 ${stayOf(cfg)}일${cfg.stayDays ? "" : cfg.stayAuto ? "(시작 전 보고로 계산)" : "(아직 기록이 없어 1일)"}`}, 외래는 1일 처방금액 × 일수로 계산했어요.`;
+export const stayNote = (cfg: Config) => `입원은 1일 처방금액 × ${cfg.stayMode === "discharge" && rxDaysOf(cfg) ? `추가처방 후 퇴원일까지의 평균 ${rxDaysOf(cfg)}일` : `입원환자 평균 치료일수 ${stayOf(cfg)}일${cfg.stayDays ? "" : cfg.stayAuto ? "(시작 전 보고로 계산)" : "(아직 기록이 없어 1일)"}`}, 외래는 1일 처방금액 × 일수로 계산했어요.`;
 
 /** 전년과 비교를 켰을 때: 올해와 작년 같은 기간을 나란히 놓는다. */
 export function YearCompare({ a, p, dates, prevDates, unfinished }: { a: Agg; p: Agg | null; dates: string[]; prevDates: string[]; /** 아직 끝나지 않은 기간 */ unfinished: boolean }) {

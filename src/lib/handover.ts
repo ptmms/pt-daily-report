@@ -25,5 +25,14 @@ export function handText(title: string, rows: HandRow[]) {
   return [`인수인계 · ${title}`, "", ...cells.map(l => l.map((c, i) => (i ? (c ? GAP : " ".repeat(GAP.length)) : "") + c + " ".repeat(width[i] - wide(c))).join("").trimEnd())].join("\n");
 }
 
+/** 비식별: 이름의 가운데를 * 로 가린다. 김길동 → 김*동, 김철 → 김*. 뒤에 붙은 ☆ 같은 표시는 그대로 둔다. */
+export const maskName = (name: string) => name.trim().replace(/([가-힣])\s+(?=[가-힣])/g, "$1").replace(/[가-힣]{2,}|[A-Za-z]{2,}/g, w => (w.length === 2 ? `${w[0]}*` : w[0] + "*".repeat(w.length - 2) + w[w.length - 1]));
+/** 모든 줄의 이름을 가린다. 메모에 적힌 이 환자들의 이름도 함께 가린다. */
+export function maskRows(rows: HandRow[]): HandRow[] {
+  const names = [...new Set(rows.flatMap(r => { const n = r.p.name.trim(); return [n, ...(n.match(/[가-힣]{2,}|[A-Za-z]{2,}/g) ?? [])]; }))].filter(n => n.length > 1).sort((a, b) => b.length - a.length);
+  const memo = (t: string | undefined) => t && names.reduce((s, n) => s.replaceAll(n, maskName(n)), t);
+  return rows.map(r => ({ ...r, p: { ...r.p, name: maskName(r.p.name), memo: memo(r.p.memo) } }));
+}
+
 /** 메모가 바뀌었는지 견주는 값 */
 export const memoSig = (s: StartReport) => Object.entries(s.slots).sort(([a], [b]) => a.localeCompare(b)).flatMap(([t, l]) => l.flatMap(p => (p.memo?.trim() ? [[t, p.name.trim(), p.memo.trim()]] : [])));

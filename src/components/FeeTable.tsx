@@ -1,4 +1,4 @@
-import { type Config, type Fee, feeKey } from "../domain";
+import { type Config, type Fee, dateKo, feeKey } from "../domain";
 import { inputCls } from "./fields";
 
 const cell = `${inputCls} w-full py-1 text-[14px]`;
@@ -21,6 +21,7 @@ export default function FeeTable({ cfg, onChange }: { cfg: Config; onChange: (fe
   </>);
   return (
     <div className="mt-3 overflow-x-auto">
+      <p className="mb-1 px-1.5 text-[14px] text-[#3B5566]">최종반영일 <b className="tabular-nums text-[#0B5862]">{cfg.feesAt ? dateKo(cfg.feesAt) : "기록 없음"}</b>{!cfg.feesAt && <span className="ml-1.5 text-[13px] text-[#7C93A2]">수가를 바꿔 「설정 저장」을 누르면 그날이 적혀요</span>}</p>
       <table className="w-full min-w-[640px] table-fixed text-[14px]">
         <colgroup><col className="w-28" /><col className="w-28" /><col /><col className="w-36" /><col className="w-36" /></colgroup>
         <thead><tr className="border-b border-[#DCE5EA] text-[13px] text-[#5B7180]">{["치료 구분", "항목", "풀네임", "코드", "금액(원)"].map((h, i) => <th key={h} scope="col" className={`px-1.5 py-1.5 font-medium ${i === 4 ? "text-right" : "text-left"}`}>{h}</th>)}</tr></thead>

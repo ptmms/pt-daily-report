@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type Config, isHidden, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -35,7 +36,7 @@ function moveFees(fees: Fee[], was: RxGroup, now: RxGroup): Fee[] {
 }
 /** 메뉴 보기와 따로 주는 권한. need 는 먼저 볼 수 있어야 하는 메뉴. */
 
-const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch", "satalert", "samemark"];
+const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "boarditems", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch", "satalert", "samemark"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
 function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
@@ -117,7 +118,15 @@ export default function Settings() {
   const setOpen = (list: string[]) => { setOpenState(list); saveUi({ settingsOpen: list }); };
   const fold = { open, locked: !leader, onToggle: (id: string) => setOpen(open.includes(id) ? open.filter(x => x !== id) : [...open, id]) };
   const ready = !!cfg;
-  useEffect(() => { if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [ready]);
+  // 새해 안내처럼 다른 곳에서 한 칸으로 보내면(#fees) 설정을 이미 보고 있어도 그 칸을 펴고 그리로 간다.
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (!ready || !id) return;
+    if (FOLDS.includes(id)) setOpenState(l => (l.includes(id) ? l : [...l, id]));
+    const t = window.setTimeout(() => document.getElementById(id)?.scrollIntoView(), 0);
+    return () => window.clearTimeout(t);
+  }, [ready, hash, key]);
 
   if (!cfg) return <main className="p-8 text-[#5B7180]">불러오는 중…</main>;
   const colors = personColors(members, cfg.personColors);
@@ -125,7 +134,7 @@ export default function Settings() {
     const r = await api<{ config: Config }>(`/api/admin/person-color/${id}`, { method: "PUT", json: { color } });
     setCfg(c => c && { ...c, personColors: r.config.personColors }); setSessionConfig(r.config);
   }, `${members.find(m => m.id === id)?.name}님의 이름 색을 ${color ? "바꿨어요" : "처음 색으로 돌렸어요"}`);
-  const w = cfg.weights;
+  const w = cfg.weights, rxAuto = stay?.rx.days ?? 0;
   const setW = (k: keyof Weights, v: number) => patchCfg({ ...cfg, weights: { ...w, [k]: v } });
   const staff = members.filter(m => m.role !== "leader");
   const active = (d: Delegation) => !d.revoked_at && d.start_date <= today && (!d.end_date || d.end_date >= today);
@@ -235,7 +244,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="views" title="보기 권한" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 부도율관리도 처음부터 켜져 있고, 팀원도 전화번호, 엑셀, 문자, 카카오톡, 자동 문자를 쓸 수 있어요. 내 이력은 모두에게 보여요. 오른쪽 노란 칸은 고치는 권한이에요. 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 「휴가 메모 고치기」를 켜면 다른 사람이 「전체보기」로 쓴 메모도 고치고 지울 수 있어요(자기 메모는 누구나 쓰고 고쳐요). 「토요근무표 고치기」를 켜면 휴가 달력의 토요근무를 추가하고 지우고 옮길 수 있어요. 「주시 기준 정하기」를 켜면 부도율관리에서 주시환자 기준(횟수, 비율)을 바꿀 수 있어요. 고치는 권한은 처음에 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄·부도율관리가 늘 보여요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">메뉴 이름은 모두에게 보이고, 체크한 메뉴만 그 팀원이 열 수 있어요. 누르면 바로 저장돼요. 일일 보고와 휴가는 처음부터 켜져 있고, 끄면 그 팀원은 보고와 휴가를 넣을 수 없어요(보고를 못 내도 미제출 점수는 그대로예요). 현황판·통계·분석·엑셀·팀장일지·설정은 볼 수만 있고 고칠 수는 없어요(엑셀은 내려받기만). 전체스케줄도 처음부터 켜져 있고, 팀원은 자기 환자만 넣고 옮기고 고치고 지울 수 있어요(오늘과 앞날). 부도율관리도 처음부터 켜져 있고, 팀원도 전화번호, 엑셀, 문자, 카카오톡, 자동 문자를 쓸 수 있어요. 내 이력은 모두에게 보여요. 오른쪽 노란 칸은 고치는 권한이에요. 「모두의 스케줄 고치기」를 켜면 그 팀원은 전체스케줄에서 팀장처럼 모든 치료사의 환자를 넣고 고치고 옮기고 지울 수 있어요(지난 날짜와 엑셀 업로드도 돼요). 「휴가 메모 고치기」를 켜면 다른 사람이 「전체보기」로 쓴 메모도 고치고 지울 수 있어요(자기 메모는 누구나 쓰고 고쳐요). 「토요근무표 고치기」를 켜면 휴가 달력의 토요근무를 추가하고 지우고 옮길 수 있어요. 「대체휴가 입력하기」를 켜면 모든 팀원의 대체휴가를 보고 넣을 수 있어요. 「주시 기준 정하기」를 켜면 부도율관리에서 주시환자 기준(횟수, 비율)을 바꿀 수 있어요. 고치는 권한은 처음에 모두 꺼져 있어요. 위임받은 팀원은 위임 기간에 현황판·통계·분석·엑셀·전체스케줄·부도율관리가 늘 보여요.</p>
         <p className="mt-2 text-sm font-medium text-[#3B5566]">메뉴 이름에 커서를 대면 무엇을 하는 곳인지 보여요. 권한이 바뀐 팀원에게는 바뀐 내용이 화면에 떠요.</p>
         {tip && <p role="tooltip" id="view-tip" style={{ left: tip.left, top: tip.top }} className="pointer-events-none fixed z-50 w-64 -translate-x-1/2 -translate-y-full rounded-md bg-[#10263A] px-3 py-2 text-[14px] leading-snug text-white shadow-lg [word-break:keep-all]">{tip.text}</p>}
         <div className="mt-3 overflow-x-auto" onScroll={() => setTip(null)}>
@@ -337,6 +346,26 @@ export default function Settings() {
       <Fold id="google" title="구글 캘린더 자동 연동" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">구글 클라이언트 ID를 한 번 넣으면, 팀장일지와 월별 중점사항을 구글 캘린더에 저절로 저장할 수 있어요. 이 프로그램이 만든 달력만 다루고 다른 개인 일정은 보지 않아요.</p>
         {leader ? <GoogleSetting /> : <p className="mt-2 text-[15px]">연동 설정은 팀장만 볼 수 있어요.</p>}
+      </Fold>
+
+      <Fold id="boarditems" title="현황판 하단 추가 항목" {...fold}>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">현황판의 「근태확인」 아래에 줄을 더 넣어요. 당일 현황판에서 사람마다 값을 적으면 값 × 점수 배율을 총 평가 점수에 더해요. 빼는 점수는 앞에 −를 붙여 주세요. 팀원의 마감 보고에는 나오지 않아요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
+        <div className="mt-4 grid gap-1.5">
+          {cfg.boardItems.map((it, i) => {
+            const put = (p: Partial<BoardItem>) => patchCfg({ ...cfg, boardItems: cfg.boardItems.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+            return (
+              <div key={it.id} className="flex flex-wrap items-center gap-2">
+                <input aria-label="현황판 항목 이름" value={it.label} maxLength={40} onChange={e => put({ label: e.target.value })} className={`${inputCls} w-56 py-1.5`} />
+                <span className="text-sm text-[#5B7180]">점수 배율</span>{numInput(it.weight, n => put({ weight: n }), `${it.label} 점수 배율`)}
+                <button type="button" className="rounded-md border border-[#E3C3C0] px-3 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]"
+                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 지금까지 넣은 값도 현황판과 점수에서 빠져요.`) && patchCfg({ ...cfg, boardItems: cfg.boardItems.filter((_, j) => j !== i) })}>삭제</button>
+              </div>
+            );
+          })}
+          {!cfg.boardItems.length && <p className="text-sm text-[#7C93A2]">아직 추가한 항목이 없어요.</p>}
+          <button type="button" disabled={cfg.boardItems.length >= MAX_BOARD_ITEMS} className={`${btn} mt-1 justify-self-start border-dashed disabled:opacity-50`}
+            onClick={() => patchCfg({ ...cfg, boardItems: [...cfg.boardItems, { id: newId(), label: "새 항목", weight: 1 }] })}>+ 현황판 항목 추가</button>
+        </div>
       </Fold>
 
       <Fold id="open" title="마감 보고에서 한 명 열어 두기" {...fold}>
@@ -446,9 +475,11 @@ export default function Settings() {
             <div className={stayCard(cfg.stayMode === "discharge")}>
               <div className="flex flex-wrap items-center gap-2 text-[15px]">
                 <label className="inline-flex cursor-pointer items-center gap-2 font-semibold"><input type="radio" name="stay-mode" checked={cfg.stayMode === "discharge"} onChange={() => patchCfg({ ...cfg, stayMode: "discharge" })} className="h-[18px] w-[18px] accent-[#0E6B78]" />추가처방 후 퇴원일까지의 평균</label>
-                <b className="tabular-nums">{stay?.rx.days ? `${stay.rx.days}일` : "기록 없음"}</b>
+                <span className="inline-flex items-center gap-2"><input type="number" min={0} max={999} step={0.1} inputMode="decimal" aria-label="추가처방 후 퇴원일까지의 평균" value={rxDaysOf({ ...cfg, stayRx: rxAuto }) || ""} placeholder="기록없음"
+                  onChange={e => { const n = Math.min(999, Math.max(0, Number(e.target.value) || 0)); patchCfg({ ...cfg, stayRxDays: n, stayRxFix: n > 0 && rxAuto > 0 }); }} className={`${inputCls} w-24 py-1 text-right tabular-nums`} />일</span>
               </div>
-              <p className="mt-1 text-[14px] text-[#3B5566] [word-break:keep-all]">{stay?.rx.days ? <>퇴원한 환자 <b>{stay.rx.patients}명</b>의 평균이에요({dateKo(stay.from)} ~ {dateKo(stay.to)} 처방).</> : "추가처방을 받고 퇴원한 입원환자가 아직 없어요. 생기기 전까지는 입원환자 평균 치료일수를 써요."}{!!stay?.rx.open && ` 아직 입원 중인 ${stay.rx.open}명은 퇴원하면 넣어요.`}</p>
+              <p className="mt-1 text-[14px] text-[#3B5566] [word-break:keep-all]">{stay?.rx.days ? <>퇴원한 환자 <b>{stay.rx.patients}명</b>의 평균이에요({dateKo(stay.from)} ~ {dateKo(stay.to)} 처방).</> : "추가처방을 받고 퇴원한 입원환자가 아직 없어요. 생기면 자동으로 계산해 넣어요."}{!!stay?.rx.open && ` 아직 입원 중인 ${stay.rx.open}명은 퇴원하면 넣어요.`} {rxAuto && cfg.stayRxFix ? <>지금은 팀장이 적은 <b>{cfg.stayRxDays}일</b>을 써요. <button type="button" onClick={() => patchCfg({ ...cfg, stayRxDays: 0, stayRxFix: false })} className="font-semibold text-[#0B5862] underline underline-offset-2">자동 계산값으로 되돌리기</button></>
+                : rxAuto ? "직접 고치면 고친 값을 쓰고, 지우면 자동 계산값으로 돌아와요." : cfg.stayRxDays ? <>평균 기록이 나오기 전까지 팀장이 적은 <b>{cfg.stayRxDays}일</b>을 써요.</> : "그때까지는 직접 적은 값을, 적지 않으면 입원환자 평균 치료일수를 써요."}</p>
               <p className="text-[13px] text-[#7C93A2] [word-break:keep-all]">마감 보고의 추가처방에 나온 날부터 시작 전 보고에서 없어지기 전날까지 세요. 시작 전 보고가 있는 날만 세고(주말·공휴일은 빠져요), 담당 치료사가 보고를 내지 않은 날은 퇴원으로 보지 않아요.</p>
             </div>
           </div>

@@ -3,7 +3,7 @@
 import * as XLSX from "xlsx";
 import { type Book, type Cell, tableSheet } from "./xl/book";
 import {
-  type Config, type EndReport, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
+  type Config, type EndReport, boardKey, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
 } from "../domain";
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
@@ -61,8 +61,8 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
   return out;
 }
 
-const metricHead = (cfg: Config) => [...ITEM_KEYS.map(k => ITEM_LABEL[k]), ...cfg.items.map(i => i.label)];
-const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map(k => m[k] ?? 0), ...cfg.items.map(i => m[`custom:${i.id}`] ?? 0)];
+const metricHead = (cfg: Config) => [...ITEM_KEYS.map(k => ITEM_LABEL[k]), ...cfg.items.map(i => i.label), ...cfg.boardItems.map(i => i.label)];
+const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map(k => m[k] ?? 0), ...cfg.items.map(i => m[`custom:${i.id}`] ?? 0), ...cfg.boardItems.map(i => m[boardKey(i.id)] ?? 0)];
 
 export const newBook = (): Book => [];
 export const addSheet = (wb: Book, name: string, rows: Cell[][], widths: number[]) => { wb.push(tableSheet(name, rows, widths)); };
@@ -86,7 +86,7 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   for (const date of datesBetween(from, to)) for (const mem of members) {
     const day = idx.get(date, mem.id);
     const has = !!(day.start || day.end || day.attendance != null);
-    if (!has && !day.leave && !day.expected?.start && !day.expected?.end) continue;
+    if (!has && !day.board && !day.leave && !day.expected?.start && !day.expected?.end) continue;
     const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
     const memo = day.leave ? "휴가" : [
       day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),

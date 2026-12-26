@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type EndReport, type Member, ITEM_KEYS, PATIENT_TYPES, addDays, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, won } from "../domain";
+import { type Config, type DayInput, type EndReport, type Member, ITEM_KEYS, PATIENT_TYPES, addDays, boardPoints, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, won } from "../domain";
 import { breakdown, itemName, pick } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -71,6 +71,7 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       const day = idx.get(d, mem.id);
       const add = (k: string, v: number) => { if (v) a.points[k] = (a.points[k] ?? 0) + v; };
       for (const [k, v] of Object.entries(dutyPoints(day, cfg))) add(k, v);
+      for (const [k, v] of boardPoints(day, cfg)) { add(k, v); if (!hasData(day)) a.m[k] = (a.m[k] ?? 0) + (day.board?.[k.slice(6)] ?? 0); }
       // 보고가 없는 날은 미제출 점수만 더하고, 보고한 날 수에는 넣지 않는다.
       if (!hasData(day)) { a.score += score(day, cfg); continue; }
       const b = baseCounts(day, cfg), m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg);

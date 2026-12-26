@@ -4,9 +4,10 @@ import SameGear, { type GearUser } from "../components/SameGear";
 import { inputCls } from "../components/fields";
 import {
   HALF_LABEL, MAIN_TX, type Member, PARTS, PART_COLOR, PATIENT_TYPES, type Patient, type StartReport,
-  addDays, blankPatient, carryStart, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, makeSlots, normalizeStart, onLeave, sameTime, schedulePatients, timeKo,
+  addDays, blankPatient, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, makeSlots, normalizeStart, onLeave, sameTime, schedulePatients, timeKo,
 } from "../domain";
 import { ApiError, api } from "../lib/api";
+import { fromLast, readLast } from "../lib/lastStart";
 import { type DayData, type Report, canEditSchedule, dayStart, fitTime, placed } from "../lib/schedule";
 import { useSession } from "../lib/session";
 
@@ -42,7 +43,7 @@ const nav = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px] h
 const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
 /** 장비사용의 이름표. 외래환자는 더 진한 녹색이다. */
 /** 날짜 옆 인원 칸과 그 숫자 */
-const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2.5 py-0.5 text-[15px] font-semibold", tallyNo = "text-[22px] font-extrabold leading-[1.3] tabular-nums";
+const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[14px] font-semibold", tallyNo = "text-[18px] font-extrabold leading-[1.3] tabular-nums";
 const gearTone = (type: Patient["type"] | undefined) => (type === "외래" ? "border-[#3F8E5C] bg-[#93D3A7] text-[#0B3A1F]" : "border-[#A9D3B6] bg-[#E3F5E8] text-[#17512F]");
 const KINDS = [["", "전체보기"], ["외래", "외래환자만 보기"], ["입원", "입원환자만 보기"]] as const;
 const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#C8662F] bg-[#F6B48C]" : "border-[#D3DEE5] bg-white");
@@ -216,14 +217,12 @@ export default function Schedule() {
   async function loadMine() {
     setMsg({}); setBusy(true);
     try {
-      const { report: last } = await api<{ report: { work_date: string; saved_at: string; data: StartReport } | null }>(`/api/reports/last-start?date=${date}`), c = latest.current.everyone.find(x => x.m.id === me?.id);
+      const { report: last } = await readLast(date), c = latest.current.everyone.find(x => x.m.id === me?.id);
       if (!c || asked.current !== date) return;
       if (!last) { setMsg({ error: "아직 제출한 시작 전 보고가 없어 불러올 수 없어요" }); return; }
       const now = c.draft?.start ?? c.start, when = `${dateKo(last.work_date)} 보고, ${timeKo(last.saved_at)} 제출`;
       if (schedulePatients(now, config.lunch).length && !confirm(`${dateKo(date)}의 내 스케줄을 내가 마지막으로 제출한 스케줄(${when})로 바꿀까요? 지금 적힌 내 환자는 지워져요.`)) return;
-      const next = { ...(last.work_date === date ? normalizeStart(last.data) : carryStart(last.data)), halfAm: now.halfAm, halfPm: now.halfPm };
-      // 아직 안 냈으면 낸 것으로 치지 않고 적던 보고에 넣는다.
-      if (!c.report) next.slots = Object.fromEntries(Object.entries(next.slots).map(([t, l]) => [t, l.map(p => ({ ...p, moved: true as const }))]));
+      const next = fromLast(last, date, now, !!c.report);
       await api("/api/schedule", { method: "PUT", json: { date, changes: [{ memberId: c.m.id, data: next, ...(c.report ? { base: c.report.updated_at } : { draft: true, base: c.draft?.at ?? "" }) }] } });
       await load();
       setMsg({ ok: `내가 마지막으로 제출한 스케줄(${when})을 불러왔어요${c.report ? "" : ". 일일 보고에서 확인하고 제출해 주세요"}` });
@@ -386,7 +385,7 @@ export default function Schedule() {
       {events.length > 0 && <p className="mt-1.5 flex w-fit max-w-full flex-wrap items-baseline gap-x-2.5 rounded-md border-2 border-[#D92D20] bg-[#FFF5F4] px-3 py-1 text-left text-[16px] font-bold text-[#8F1D14]">
         <span className="rounded bg-[#D92D20] px-1.5 text-[13px] leading-5 text-white">행사</span>{events.map(e => <span key={e.id} className="min-w-0 break-words">{e.text}</span>)}
       </p>}
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
+      <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#B4552B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
@@ -396,7 +395,7 @@ export default function Schedule() {
 
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />
         : !shown.length ? <p className="mt-2.5 rounded-lg bg-white p-8 text-center text-[#5B7180] shadow-[0_0_0_1px_#DCE5EA]">보여 줄 치료사가 없어요.</p> : (
-        <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" style={{ maxHeight: `calc(100dvh - ${events.length ? 16.5 : 13.75}rem)` }}>
+        <div ref={box} role="region" aria-label="전체스케줄 표" tabIndex={0} className="mt-2.5 min-h-80 overflow-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" style={{ maxHeight: `calc(100dvh - ${events.length ? 18.25 : 15.5}rem)` }}>
           <div className="grid" style={{ gridTemplateColumns: `3.25rem repeat(${shown.length}, minmax(${col}rem, 1fr))${gears.length ? gears.map(e => (paired.has(e.id) ? ` minmax(${PAIR}rem, 1.2fr)` : ` minmax(${GEAR}rem, 0.7fr)`)).join("") : ""}`, gridTemplateRows: `auto repeat(${(LAST - FIRST) / STEP}, minmax(13px, auto))`, minWidth: `${3.25 + shown.length * col + gears.reduce((n, e) => n + (paired.has(e.id) ? PAIR : GEAR), 0)}rem` }}>
             <div style={{ gridColumn: `1 / ${shown.length + gears.length + 2}`, gridRow: 1, gridTemplateColumns: "subgrid" }} className="sticky top-0 z-20 grid bg-white shadow-[0_2px_4px_rgb(16_38_58/0.12)]">
               <div className="sticky left-0 z-10 row-span-2 grid place-items-center bg-[#10263A] text-[13px] font-medium text-white">시간</div>

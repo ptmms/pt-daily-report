@@ -125,4 +125,4 @@ export const ITEM_HELP: Record<string, string> = {
 };
 /** 통계 항목의 설명. 치료(x:tx_NDT)와 추가 항목(custom:…)은 이름으로 만든다. */
 export const itemHelp = (key: string, label: string) =>
-  ITEM_HELP[key] ?? (key.startsWith("x:tx_") ? `시작 전 보고에서 ${key.slice(5)}에 체크한 환자 수예요.` : `설정에서 추가한 「${label}」 항목이에요. 마감 보고에 적은 값을 더해요.`);
+  ITEM_HELP[key] ?? (key.startsWith("x:tx_") ? `시작 전 보고에서 ${key.slice(5)}에 체크한 환자 수예요.` : key.startsWith("board:") ? `팀장이 현황판 아래쪽에서 넣은 「${label}」 값이에요. 설정의 점수 배율을 곱해 평가 점수에 더해요.` : `설정에서 추가한 「${label}」 항목이에요. 마감 보고에 적은 값을 더해요.`);

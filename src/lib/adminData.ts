@@ -6,6 +6,7 @@ export type ReportRow = { work_date: string; member_id: number; kind: "start" | 
 export type InstructionRow = { id: number; work_date: string; member_id: number; text: string; sent_by: string; sent_at: string; reply: string; reply_at: string | null };
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
+  /** 현황판 추가 항목에 넣은 값 */ board: { work_date: string; member_id: number; item_id: string; value: number }[];
   instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; version?: string;
 };
 
@@ -15,7 +16,7 @@ const memo = new Map<string, RangeData>();
 /** 기간의 자료를 한 번 읽는다. 빠진 칸은 처음 값으로 채운다. */
 export async function fetchRange(from: string, to: string): Promise<RangeData> {
   const r = await api<RangeData>(`/api/admin/range?from=${from}&to=${to}`);
-  return { ...r, instructions: r.instructions ?? [], leaves: r.leaves ?? [], halves: r.halves ?? [], config: mergeConfig(r.config) };
+  return { ...r, board: r.board ?? [], instructions: r.instructions ?? [], leaves: r.leaves ?? [], halves: r.halves ?? [], config: mergeConfig(r.config) };
 }
 
 /**
@@ -95,6 +96,7 @@ export function dayIndex(d: RangeData, future = true) {
     if (isLate(r)) x.late = { ...x.late, [r.kind]: true };
   }
   for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
+  for (const b of d.board) { const x = get(b.work_date, b.member_id); (x.board ??= {})[b.item_id] = b.value; }
   for (const k of d.activities ?? []) { const x = map.get(key(k.work_date, k.member_id)); if (x?.end) { x.mark = k; x.activity = activityPoints(k, x.end); } }
   // 휴가·미제출은 보고가 없는 날에도 알아야 해서, 처음 물을 때 채워 둔다.
   const worked = new Set(d.reports.map(r => r.work_date)), byId = new Map(d.members.map(m => [m.id, m]));

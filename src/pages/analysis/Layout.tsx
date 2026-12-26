@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import ExcelTools from "../../components/ExcelTools";
+import { tab } from "../../components/tab";
 import PeriodPicker, { type PeriodState, usePeriod } from "../../components/PeriodPicker";
 import type { Config, Member } from "../../domain";
 import { type RangeData, dayIndex, reportingMembers, useRange } from "../../lib/adminData";
@@ -22,8 +23,6 @@ export type Ctx = {
 const Shared = createContext<Ctx | null>(null);
 export const useAnalysis = () => useContext(Shared)!;
 
-const tab = ({ isActive }: { isActive: boolean }) =>
-  `-mb-px shrink-0 whitespace-nowrap border-b-[3px] px-4 py-2.5 text-[16px] font-semibold ${isActive ? "border-[#0E6B78] text-[#10263A]" : "border-transparent text-[#6B8392] hover:text-[#10263A]"}`;
 
 export default function AnalysisLayout() {
   const { today, admin, can } = useSession();

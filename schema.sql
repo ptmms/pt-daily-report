@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS attendance (
   PRIMARY KEY (work_date, member_id)
 );
 
+-- 현황판 맨 아래의 추가 항목(설정 boardItems)에 팀장이 넣는 값. 값 × 점수 배율을 총 평가 점수에 더한다.
+CREATE TABLE IF NOT EXISTS board_scores (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  item_id TEXT NOT NULL,
+  value REAL NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (work_date, member_id, item_id)
+);
+
 -- 팀장 권한 위임. end_date 가 비면 영구 위임.
 CREATE TABLE IF NOT EXISTS delegations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -290,4 +300,48 @@ CREATE TABLE IF NOT EXISTS equip_drafts (
   data TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (work_date, member_id)
+);
+
+-- 대체휴가. kind 는 earn(발생) / use(소요), minutes 는 분. 잔여는 발생 합계에서 소요 합계를 뺀 것이고 0보다 작을 수 있다. 본인과 팀장, 설정에서 권한을 받은 사람만 본다.
+CREATE TABLE IF NOT EXISTS comp_time (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comp_time_member ON comp_time (member_id, day);
+
+-- 직무관리. kind 는 main(주업무) / sub(보조업무). 본인만 고치고, 팀장은 모두의 것을 본다.
+CREATE TABLE IF NOT EXISTS job_duties (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS job_duties_member ON job_duties (member_id);
+
+-- 오늘할일. 본인에게만 보낸다(팀장에게도 보내지 않는다). repeat 이 비면 day 하루, 아니면 day 부터 반복한다.
+-- week: rule 은 요일(0 일요일~6), month: 날짜(1~31), monthw: 몇째 × 10 + 요일(다섯째는 그달 마지막).
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  day TEXT NOT NULL,
+  repeat TEXT NOT NULL DEFAULT '',
+  rule INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS todos_member ON todos (member_id, day);
+
+-- 오늘할일의 날짜마다 상태: done(함), moved(반복하는 일을 그날만 다른 날로 넘김).
+CREATE TABLE IF NOT EXISTS todo_state (
+  todo_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (todo_id, day)
 );

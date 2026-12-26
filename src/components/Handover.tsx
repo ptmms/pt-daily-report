@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Config, MAIN_TX, MEMO_MAX, PATIENT_TYPES, type StartReport } from "../domain";
 import { copy } from "../lib/copy";
-import { clock, handCells, handRows, handText } from "../lib/handover";
+import { clock, handCells, handRows, handText, maskRows } from "../lib/handover";
 
 const line = "rounded-md border border-[#C9D6DE] bg-white px-4 py-2 text-[15px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 const COLS = [...PATIENT_TYPES, ...MAIN_TX, "장비", "미실시"];
@@ -38,7 +38,9 @@ function printRows(title: string, cells: string[][]) {
 export default function Handover({ start, config, title, file, onChange, onClose }: { start: StartReport; config: Config; title: string; /** 텍스트 파일 이름 */ file: string; onChange?: (s: StartReport) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [msg, setMsg] = useState("");
-  const rows = useMemo(() => handRows(start, config), [start, config]), text = useMemo(() => handText(title, rows), [title, rows]);
+  // 비식별을 켜면 표와 글, 복사·저장·인쇄에 모두 가린 이름이 나온다. 가린 글이 저장되지 않게 메모는 그동안 고치지 못한다.
+  const [masked, setMasked] = useState(false), canMemo = !!onChange && !masked;
+  const rows = useMemo(() => { const l = handRows(start, config); return masked ? maskRows(l) : l; }, [start, config, masked]), text = useMemo(() => handText(title, rows), [title, rows]);
   useEffect(() => { ref.current?.showModal(); }, []);
   const setMemo = (t: string, i: number, memo: string) => { setMsg(""); onChange?.({ ...start, slots: { ...start.slots, [t]: start.slots[t].map((p, j) => (j === i ? { ...p, memo: memo || undefined } : p)) } }); };
   const save = () => {
@@ -73,7 +75,7 @@ export default function Handover({ start, config, title, file, onChange, onClose
                       const on = c === p.type || p.tx.includes(c) || (c === "장비" && !!equip) || (c === "미실시" && !!p.missed);
                       return <td key={c} className={`pl-3 text-left font-bold text-[#0B5862] ${tone(c)}`}>{on && c === "장비" ? <span className="whitespace-nowrap font-semibold">{equip}</span> : on && <><span aria-hidden>✓</span><span className="sr-only">{c}</span></>}</td>;
                     })}
-                    <td className="px-2 py-1"><input value={p.memo ?? ""} maxLength={MEMO_MAX} readOnly={!onChange} aria-label={`${clock(t)} ${p.name.trim()} 메모`} placeholder={onChange ? "전달할 내용" : ""} onChange={e => setMemo(t, i, e.target.value)}
+                    <td className="px-2 py-1"><input value={p.memo ?? ""} maxLength={MEMO_MAX} readOnly={!canMemo} aria-label={`${clock(t)} ${p.name.trim()} 메모`} placeholder={canMemo ? "전달할 내용" : ""} onChange={e => setMemo(t, i, e.target.value)}
                       onKeyDown={e => {
                         if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
                         e.preventDefault();
@@ -90,8 +92,10 @@ export default function Handover({ start, config, title, file, onChange, onClose
           </label>
         </>}
         <div className="flex flex-wrap items-center gap-2">
-          <span aria-live="polite" className="text-[14px] text-[#0B6B4F]">{msg || (onChange && rows.length ? "메모는 적는 대로 저장돼요" : "")}</span>
+          <span aria-live="polite" className="text-[14px] text-[#0B6B4F]">{msg || (masked ? "이름 가운데를 가렸어요. 복사, 저장, 인쇄에도 그대로 나와요. 메모를 고치려면 비식별을 꺼 주세요" : onChange && rows.length ? "메모는 적는 대로 저장돼요" : "")}</span>
           <span className="ml-auto flex flex-wrap gap-2">
+            <button type="button" disabled={!rows.length} aria-pressed={masked} onClick={() => { setMsg(""); setMasked(m => !m); }} title={masked ? "이름을 다시 모두 보여요" : "환자 이름의 가운데를 *로 가려요 (김*동)"}
+              className={masked ? "rounded-md border border-[#10263A] bg-[#10263A] px-4 py-2 text-[15px] font-semibold text-white" : line}>{masked ? "✓ 비식별" : "비식별"}</button>
             <button type="button" disabled={!rows.length} onClick={async e => { const near = e.currentTarget.parentElement!; setMsg((await copy(text, near)) ? "텍스트를 복사했어요. 붙여넣기 하면 돼요" : "복사하지 못했어요. 위의 글을 직접 골라 복사해 주세요"); }} className={line}>복사</button>
             <button type="button" disabled={!rows.length} onClick={save} className={line}>텍스트 파일로 저장</button>
             <button type="button" disabled={!rows.length} onClick={() => printRows(title, handCells(rows))} className="rounded-md bg-[#0E6B78] px-6 py-2 text-[15px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">인쇄</button>

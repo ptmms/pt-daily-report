@@ -6,6 +6,7 @@ import History from "./pages/History";
 import Home from "./pages/Home";
 import Journal from "./pages/Journal";
 import LeavePage from "./pages/Leave";
+import Jobs from "./pages/Jobs";
 import Report from "./pages/Report";
 import Dashboard from "./pages/admin/Dashboard";
 
@@ -33,6 +34,7 @@ export const routes: RouteObject[] = [
       { path: "/leave", element: <LeavePage /> },
       { path: "/journal", element: <Journal />, handle: { owner: true } },
       { path: "/history", element: <History /> },
+      { path: "/jobs", element: <Jobs /> },
       { path: "/noshow", element: wait(<NoShow />), handle: { owner: true } },
       { path: "/account", element: <Account /> },
       { path: "/admin", element: <Dashboard />, handle: { owner: true } },

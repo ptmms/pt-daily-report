@@ -10,6 +10,7 @@ export default function History() {
   const [info, setInfo] = useState<{ leaves: Leave[]; halves: HalfLeave[]; worked: Set<string>; created_at?: string }>({ leaves: [], halves: [], worked: new Set() });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [att, setAtt] = useState<Record<string, number>>({});
+  const [board, setBoard] = useState<Record<string, Record<string, number>>>({});
   const [marks, setMarks] = useState(new Map<string, ActivityMark>());
   const [error, setError] = useState("");
   // 한 달치만 불러온다. day 를 고르면 그달에서 그날만 보인다.
@@ -23,10 +24,10 @@ export default function History() {
   useEffect(() => {
     let live = true;
     setError("");
-    api<{ reports: Row[]; attendance: { work_date: string; score: number }[]; leaves: Leave[]; halves: HalfLeave[]; worked: string[]; activities: ActivityMark[]; created_at?: string }>(`/api/reports/history?${query}`)
+    api<{ reports: Row[]; attendance: { work_date: string; score: number }[]; board: { work_date: string; item_id: string; value: number }[]; leaves: Leave[]; halves: HalfLeave[]; worked: string[]; activities: ActivityMark[]; created_at?: string }>(`/api/reports/history?${query}`)
       .then(r => {
         if (!live) return;
-        setInfo({ leaves: r.leaves, halves: r.halves, worked: new Set(r.worked), created_at: r.created_at }); setRows(r.reports); setMarks(new Map(r.activities.map(a => [a.work_date, a]))); setAtt(Object.fromEntries(r.attendance.map(a => [a.work_date, a.score]))); })
+        setInfo({ leaves: r.leaves, halves: r.halves, worked: new Set(r.worked), created_at: r.created_at }); setRows(r.reports); setBoard(r.board.reduce<Record<string, Record<string, number>>>((o, b) => { (o[b.work_date] ??= {})[b.item_id] = b.value; return o; }, {})); setMarks(new Map(r.activities.map(a => [a.work_date, a]))); setAtt(Object.fromEntries(r.attendance.map(a => [a.work_date, a.score]))); })
       .catch(e => { if (live) { setRows([]); setError(e.message); } });
     return () => { live = false; setRows(null); };
   }, [query]);
@@ -77,7 +78,7 @@ export default function History() {
               {days.map(d => {
                 const s = rows!.find(r => r.work_date === d && r.kind === "start");
                 const e = rows!.find(r => r.work_date === d && r.kind === "end");
-                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], activity: activityPoints(marks.get(d), e?.data), part: me?.part, leave: isLeave(d), expected: expectedOn(d), late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
+                const day = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att[d], board: board[d], activity: activityPoints(marks.get(d), e?.data), part: me?.part, leave: isLeave(d), expected: expectedOn(d), late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
                 const late = (k: "start" | "end") => !day.leave && day.expected?.[k] && day.late[k] && <span className="ml-1.5 rounded bg-[#FDECEA] px-1.5 py-0.5 text-xs text-[#A42A22]">늦음</span>;
                 // 쉬는 날이면 보고를 안 낸 것과 헷갈리지 않게 휴가라고 적고, 그래도 보낸 보고는 시각을 아래에 둔다.
                 const cell = (k: "start" | "end", r?: Row) => {

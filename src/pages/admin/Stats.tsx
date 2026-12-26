@@ -8,8 +8,11 @@ import { DIMS } from "../../lib/breakdown";
 import { EXTRA_STATS, isRate } from "../../lib/extraStats";
 import { useScreens } from "../../components/Screens";
 import Tip from "../../components/Tip";
+import { tab } from "../../components/tab";
 import { useSession } from "../../lib/session";
 import { ALL, ALL_ITEMS, type Mode, StatBody, type Unit, chooseItem, seg, statMembers, statScreens, statView } from "./StatsView";
+
+const TABS: [Unit, string, string][] = [["all", "물리치료팀 통계", "치료실끼리 견줘요"], ["part", "치료실별 통계", "고른 치료실의 팀원끼리 견줘요"], ["person", "개인별 통계", "팀원끼리 견주거나 한 명만 봐요"]];
 
 export default function Stats() {
   const { admin, can, ui, saveUi } = useSession();
@@ -44,23 +47,19 @@ export default function Stats() {
 
   return (
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
-      <h1 className="text-[26px] font-bold tracking-[-0.02em]"><Tip text="보고 항목을 골라 전체, 파트별, 개인별로 합계와 평균을 비교해요. 제목이나 항목 이름에 마우스를 대면 설명이 나와요.">통계 및 분석</Tip></h1>
-      <div className="mt-1 flex flex-wrap items-center gap-3">
-        {can("excel") && <div className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} make={make} disabled={!data || stale} /></div>}
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <h1 className="text-[26px] font-bold tracking-[-0.02em]"><Tip text="보고 항목을 골라 전체, 파트별, 개인별로 합계와 평균을 비교해요. 제목이나 항목 이름에 마우스를 대면 설명이 나와요.">통계</Tip></h1>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"><PeriodPicker p={span} /></div>
       </div>
+      <nav aria-label="통계 종류" className="mt-4 flex gap-1 overflow-x-auto border-b border-[#DCE5EA]">
+        {TABS.map(([k, l, about]) => <button key={k} type="button" aria-current={unit === k ? "page" : undefined} title={about} onClick={() => setUnit(k)} className={tab({ isActive: unit === k })}>{l}</button>)}
+      </nav>
+      {can("excel") && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} make={make} disabled={!data || stale} /></div>}
 
-      <div className="mt-5 grid gap-4 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] lg:grid-cols-[auto_auto_1fr]">
-        <div className="grid gap-2">
-          <span className="text-sm font-medium text-[#5B7180]"><Tip text="당일부터 년간까지 버튼으로 고르거나 「기간별」에서 날짜를 직접 정해요.">기간</Tip></span>
-          <PeriodPicker p={span} />
-        </div>
+      <div className="mt-5 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="grid content-start gap-2">
-          <span className="text-sm font-medium text-[#5B7180]"><Tip text="전체는 치료실끼리, 파트별은 고른 치료실의 팀원끼리, 개인별은 팀원끼리 비교해요.">단위</Tip></span>
-          <div className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-            {([["all", "전체"], ["part", "파트별"], ["person", "개인별"]] as const).map(([k, l]) => <button key={k} onClick={() => setUnit(k)} className={seg(unit === k)}>{l}</button>)}
-          </div>
-          {data?.config.leaderOn.stats !== false && <button type="button" aria-pressed={withLeader} onClick={toggleLeader} title={withLeader ? "누르면 팀장을 빼고 계산해요" : "누르면 팀장도 넣어 계산해요"}
-            className={`justify-self-start rounded-md border px-3 py-1.5 text-[15px] font-medium ${withLeader ? "border-[#0E6B78] bg-[#E3F0F2] text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#0E6B78]"}`}>{withLeader ? "✓ 팀장 포함" : "팀장 포함"}</button>}
+          <span className="text-sm font-medium text-[#5B7180]"><Tip text="전체는 치료실끼리, 파트별은 고른 치료실의 팀원끼리, 개인별은 팀원끼리 비교해요.">비교할 사람</Tip></span>
+          <div className="flex flex-wrap gap-2">
           {unit === "part" && <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={inputCls}><option value={ALL}>전체 파트</option>{PARTS.map(p => <option key={p}>{p}</option>)}</select>}
           {unit === "person" && (
             <select aria-label="팀원" value={person} onChange={e => setPerson(Number(e.target.value))} className={inputCls}>
@@ -68,8 +67,11 @@ export default function Stats() {
               {allMembers.map(m => <option key={m.id} value={m.id}>{m.name} ({m.part})</option>)}
             </select>
           )}
+          {data?.config.leaderOn.stats !== false && <button type="button" aria-pressed={withLeader} onClick={toggleLeader} title={withLeader ? "누르면 팀장을 빼고 계산해요" : "누르면 팀장도 넣어 계산해요"}
+            className={`rounded-md border px-3 py-1.5 text-[15px] font-medium ${withLeader ? "border-[#0E6B78] bg-[#E3F0F2] text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#0E6B78]"}`}>{withLeader ? "✓ 팀장 포함" : "팀장 포함"}</button>}
+          </div>
         </div>
-        <div className="grid content-start gap-2">
+        <div className="grid min-w-0 content-start gap-2">
           <span className="text-sm font-medium text-[#5B7180]"><Tip text="그래프에 그릴 항목이에요. 아래 표의 줄을 눌러도 바뀌어요. 합계는 기간 전체, 평균은 보고가 있는 날 한 사람의 하루 값이에요.">그래프 항목</Tip></span>
           <div className="flex flex-wrap gap-2">
             <select aria-label="그래프 항목" value={item} onChange={e => setItem(e.target.value)} className={`${inputCls} max-w-xs`}>

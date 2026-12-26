@@ -29,7 +29,7 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 }
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
-export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame }: {
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, busy, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame }: {
   /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
   equipment?: Equip[];
   /** 그 시간에 그 장비를 이미 쓰는 환자들(skip 자리의 환자는 뺀다). 있으면 그래도 넣을지 묻는다 */
@@ -40,7 +40,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   withMissed?: boolean;
   /** 휴가나 반차가 들어 있는 날: 반휴는 휴가 메뉴를 따르고 여기서 바꾸지 않는다 */
   halfLocked?: boolean;
-  value: StartReport; onChange: (v: StartReport) => void; config: Config; onLoadPrevious?: () => void;
+  value: StartReport; onChange: (v: StartReport) => void; config: Config; onLoadPrevious?: () => void; /** 불러오거나 내는 중 */ busy?: boolean;
   /** 오후 시간표 아래에 붙는 칸(팀장 지시사항) */
   pmFooter?: ReactNode;
 }) {
@@ -297,7 +297,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
           ))}
         </div>
         {onLoadPrevious && (
-          <button type="button" onClick={onLoadPrevious} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px] font-medium hover:border-[#0E6B78]">
+          <button type="button" disabled={busy} onClick={onLoadPrevious} title="내가 로그인해서 마지막으로 제출한 시작 전 보고를 이날의 스케줄로 넣어요. 전체스케줄에도 바로 나와요" className="disabled:opacity-50 rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px] font-medium hover:border-[#0E6B78]">
             이전 제출 스케줄 불러오기
           </button>
         )}

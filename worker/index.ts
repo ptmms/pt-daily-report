@@ -6,6 +6,8 @@ import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
+import { compRoutes } from "./comp";
+import { jobRoutes, todoRoutes } from "./job";
 
 
 const app = new Hono<Env>().basePath("/api");
@@ -193,6 +195,10 @@ app.use("/saturday/*", auth);
 app.use("/saturday", auth);
 app.route("/noshow", noshowRoutes({ readConfig, leaderOnly, grants: readEditors }));
 app.route("/saturday", saturdayRoutes({ leaderOnly, editors: db => readEditors(db, "saturday_editors"), readConfig }));
+for (const p of ["/comp", "/jobs", "/todos"]) { app.use(p, auth); app.use(`${p}/*`, auth); }
+app.route("/comp", compRoutes({ editors: db => readEditors(db, "comp_editors") }));
+app.route("/jobs", jobRoutes());
+app.route("/todos", todoRoutes());
 // 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
 app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });
 
@@ -699,7 +705,7 @@ app.get("/reports/history", async c => {
     if (!isDate(from) || !isDate(to) || from > to) return bad(c, "기간을 골라 주세요");
     if (to > addDays(from, 366)) return bad(c, "한 번에 1년까지만 볼 수 있어요");
   } else if (!ymOk(m)) return bad(c, "달을 골라 주세요");
-  const [reports, att, leaves, worked, mine, halves, marks] = await c.env.DB.batch<Record<string, unknown>>([
+  const [reports, att, leaves, worked, mine, halves, marks, board] = await c.env.DB.batch<Record<string, unknown>>([
     c.env.DB.prepare("SELECT work_date, kind, data, submitted_at, updated_at, edited_by FROM reports WHERE member_id = ? AND work_date BETWEEN ? AND ? ORDER BY work_date").bind(id, from, to),
     c.env.DB.prepare("SELECT work_date, score FROM attendance WHERE member_id = ? AND work_date BETWEEN ? AND ?").bind(id, from, to),
     c.env.DB.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE member_id = ? AND start_date <= ? AND end_date >= ?").bind(id, to, from),
@@ -707,8 +713,9 @@ app.get("/reports/history", async c => {
     c.env.DB.prepare("SELECT created_at FROM members WHERE id = ?").bind(id),
     c.env.DB.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE member_id = ? AND day BETWEEN ? AND ?").bind(id, from, to),
     c.env.DB.prepare(MARKS + " AND member_id = ?").bind(from, to, id),
+    c.env.DB.prepare("SELECT work_date, member_id, item_id, value FROM board_scores WHERE member_id = ? AND work_date BETWEEN ? AND ?").bind(id, from, to),
   ]);
-  return c.json({ reports: reports.results.map(parseRow), attendance: att.results, leaves: leaves.results, halves: halves.results, activities: marks.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
+  return c.json({ reports: reports.results.map(parseRow), attendance: att.results, board: board.results, leaves: leaves.results, halves: halves.results, activities: marks.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
 });
 
 /** 전체스케줄·현황판에서 고칠 때의 사본. 본인이 고친 것은 이미 낸 날의 사본에 반영하고, 다른 사람이 고친 것은 반영하지 않고 잠근다. */
@@ -884,7 +891,7 @@ app.put("/schedule", async c => {
 app.get("/admin/range", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const [m, r, a, i, l, h, k] = await c.env.DB.batch([
+  const [m, r, a, i, l, h, k, s] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT id, name, part, role, sort, active, created_at FROM members ORDER BY sort, id"),
     c.env.DB.prepare("SELECT * FROM reports WHERE work_date BETWEEN ? AND ? ORDER BY work_date").bind(from, to),
     c.env.DB.prepare("SELECT * FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
@@ -893,9 +900,10 @@ app.get("/admin/range", async c => {
     c.env.DB.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(addDays(to, 1), from),
     c.env.DB.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day BETWEEN ? AND ?").bind(from, to),
     c.env.DB.prepare(MARKS).bind(from, to),
+    c.env.DB.prepare("SELECT work_date, member_id, item_id, value FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
   ]);
   return c.json({
-    activities: k.results as ActivityMark[], members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
+    board: s.results, activities: k.results as ActivityMark[], members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
     config: await readConfig(c.env.DB), version: await rangeVersion(c.env.DB, from, to),
   });
 });
@@ -905,6 +913,7 @@ async function rangeVersion(db: D1Database, from: string, to: string) {
   const rows = await db.batch([
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM activity_marks WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM app_config"),
@@ -941,6 +950,19 @@ app.get("/admin/news", leaderOnly, async c => {
   ]);
   const items = [...r.results, ...i.results, ...l.results, ...h.results, ...e.results] as { at: string }[];
   return c.json({ at, items: items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50) });
+});
+
+// 새해 첫 로그인 안내. 그해에 한 번 「확인」하면 어느 PC 에서도 다시 뜨지 않는다. 지난해에 쓴 기록이 없으면(올해 처음 쓰기 시작) 묻지 않는다.
+app.get("/admin/new-year", leaderOnly, async c => {
+  const year = todayKst().slice(0, 4), [a, b] = await c.env.DB.batch<{ value?: string }>([
+    c.env.DB.prepare("SELECT value FROM app_config WHERE key = 'new_year_seen'"),
+    c.env.DB.prepare("SELECT 1 FROM reports WHERE updated_at < ? LIMIT 1").bind(new Date(`${year}-01-01T00:00:00+09:00`).toISOString()),
+  ]);
+  return c.json({ year, show: b.results.length > 0 && a.results[0]?.value !== JSON.stringify(year) });
+});
+app.post("/admin/new-year", leaderOnly, async c => {
+  await writeSetting(c.env.DB, "new_year_seen", todayKst().slice(0, 4));
+  return c.json({ ok: true });
 });
 
 // --- 팀장 지시사항 ---
@@ -990,6 +1012,24 @@ app.put("/admin/attendance/:memberId/:date", async c => {
   if (!Number.isFinite(score) || Math.abs(score) > 1000) return bad(c, "근태 점수는 숫자로 적어 주세요");
   await c.env.DB.prepare("INSERT INTO attendance (work_date, member_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(work_date, member_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at")
     .bind(date, memberId, score, now()).run();
+  return c.json({ ok: true });
+});
+
+// 현황판 추가 항목의 값 한 칸. 비우면 지운다.
+app.put("/admin/board-score/:memberId/:date/:item", async c => {
+  const { date, item } = c.req.param(), memberId = Number(c.req.param("memberId")), db = c.env.DB;
+  if (!isDate(date)) return bad(c, "날짜가 잘못됐어요");
+  const b = await body(c);
+  if (b.value === null || b.value === "") {
+    await db.prepare("DELETE FROM board_scores WHERE work_date = ? AND member_id = ? AND item_id = ?").bind(date, memberId, item).run();
+    return c.json({ ok: true });
+  }
+  const value = Number(b.value);
+  if (typeof b.value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1000) return bad(c, "숫자로 적어 주세요(−1000~1000)");
+  if (!(await readConfig(db)).boardItems.some(x => x.id === item)) return bad(c, "설정에서 지운 항목이에요", 404);
+  if (!(await db.prepare("SELECT 1 FROM members WHERE id = ?").bind(memberId).first())) return bad(c, "없는 팀원이에요", 404);
+  await db.prepare("INSERT INTO board_scores (work_date, member_id, item_id, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(work_date, member_id, item_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(date, memberId, item, value, now()).run();
   return c.json({ ok: true });
 });
 
@@ -1094,7 +1134,10 @@ app.put("/admin/config", leaderOnly, async c => {
   // 일지 항목, 이름 색, 적용인원은 다른 단추로 따로 저장한다. 설정 화면이 들고 있던 옛 값으로 덮지 않는다.
   // 화면은 바꾼 칸만 보낸다. 보내지 않은 칸은 저장돼 있던 값을 그대로 둔다(다른 PC 에서 바꾼 설정을 옛 값으로 덮지 않는다).
   const old = await readConfig(c.env.DB), { journalItems, journalEmojis, personColors, boardCounts } = old;
-  const cfg = { ...mergeConfig({ ...old, ...((await body(c)).config as object) }), journalItems, journalEmojis, personColors, boardCounts };
+  const next = mergeConfig({ ...old, ...((await body(c)).config as object) });
+  // 수가표의 「최종반영일」은 수가가 정말 달라졌을 때 서버가 적는다.
+  const feesAt = JSON.stringify(next.fees) === JSON.stringify(old.fees) ? old.feesAt : todayKst();
+  const cfg = { ...next, journalItems, journalEmojis, personColors, boardCounts, feesAt };
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

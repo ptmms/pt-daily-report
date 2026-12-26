@@ -1,5 +1,5 @@
 // 분석 화면의 모든 내용을 엑셀 한 파일로. 앞쪽 시트는 계산 결과, 「상세내역」은 고쳐서 다시 올릴 수 있는 원본이다.
-import { MAIN_TX, type Member, PARTS, itemLabel, ITEM_KEYS } from "../domain";
+import { MAIN_TX, boardKey, type Member, PARTS, itemLabel, ITEM_KEYS } from "../domain";
 import { voiceEntries } from "../components/VoicePopup";
 import type { Sheet } from "./xl/book";
 import type { Ctx } from "../pages/analysis/Layout";
@@ -89,7 +89,7 @@ export function analysisWorkbook(ctx: Omit<Ctx, "act">, today: string, screens: 
   addSheet(wb, "개인 항목·점수", [
     ["치료실", "이름", "구분", "항목", "합계", "하루 평균", "팀 1인 하루 평균"],
     ...active.flatMap(x => [
-      ...[...ITEM_KEYS.filter(k => k !== "attendance").map(k => [k, itemLabel(cfg, k)]), ...cfg.items.map(i => [`custom:${i.id}`, i.label])]
+      ...[...ITEM_KEYS.filter(k => k !== "attendance").map(k => [k, itemLabel(cfg, k)]), ...cfg.items.map(i => [`custom:${i.id}`, i.label]), ...cfg.boardItems.map(i => [boardKey(i.id), i.label])]
         .map(([k, l]) => [x.m.part, x.m.name, "건수", l, x.a.m[k] ?? 0, r1((x.a.m[k] ?? 0) / x.a.pd), team.pd ? r1((team.m[k] ?? 0) / team.pd) : 0]),
       ...pointRows(x.a, cfg).map(([l, v]) => [x.m.part, x.m.name, "점수", l, r1(v), "", ""]),
       [x.m.part, x.m.name, "점수", "합계", r1(x.a.score), "", ""],

@@ -4,6 +4,7 @@ import AccessNews from "./components/AccessNews";
 import { useLeaveGuard } from "./components/ActivityGate";
 import MenuColor, { inkOn } from "./components/MenuColor";
 import LeaderNews from "./components/LeaderNews";
+import NewYear from "./components/NewYear";
 import SaturdayAlert from "./components/SaturdayAlert";
 import { content } from "./content";
 import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
@@ -27,9 +28,9 @@ export default function App() {
 }
 
 const link = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-2.5 py-1.5 text-[15px] font-medium max-[1500px]:px-1.5 max-[1500px]:text-[14px] max-[1380px]:px-1 transition-colors ${isActive ? "bg-[#10263A] text-white" : "text-[#3B5566] hover:bg-[#EEF3F6] hover:text-[#10263A]"}`;
+  `rounded-md px-2.5 py-1.5 text-[15px] font-medium max-[1500px]:px-1.5 max-[1500px]:text-[14px] max-[1380px]:px-1 transition-colors ${isActive ? "bg-[#10263A] text-white" : "text-[#3B5566] hover:bg-white hover:text-[#10263A]"}`;
 
-const PATH: Record<Menu, string> = { report: "/report", schedule: "/schedule", leave: "/leave", journal: "/journal", history: "/history", noshow: "/noshow", admin: "/admin", stats: "/admin/stats", analysis: "/admin/analysis", excel: "/admin/excel", settings: "/admin/settings" };
+const PATH: Record<Menu, string> = { report: "/report", schedule: "/schedule", leave: "/leave", journal: "/journal", history: "/history", jobs: "/jobs", noshow: "/noshow", admin: "/admin", stats: "/admin/stats", analysis: "/admin/analysis", excel: "/admin/excel", settings: "/admin/settings" };
 const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).filter(k => p === PATH[k] || p.startsWith(`${PATH[k]}/`)).sort((a, b) => PATH[b].length - PATH[a].length)[0];
 
 /** 위쪽 메뉴. 모두에게 다 보이고, 권한이 없는 것은 흐리게 한다. 끌어서(또는 Shift+←→) 순서를 바꾸면 이 사람의 순서로 저장된다. 두 번 누르거나 F2 로 색을 정한다. */
@@ -41,7 +42,8 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
   const closePaint = useCallback(() => setPaint(null), []);
   const tip = "끌어서 순서를 바꾸고, 두 번 눌러 색을 정할 수 있어요";
   return (
-    <nav {...box} className="flex flex-wrap gap-x-0.5 gap-y-0.5" aria-label="메뉴">
+    <div className="min-w-0">
+    <nav {...box} className="flex flex-wrap gap-0.5 rounded-lg bg-[#EFF5FA] px-1 py-[3px]" aria-label="메뉴">
       {order.map((k, i) => (
         <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n${tip}` : tip} draggable={false}
           className={s => `relative touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
@@ -53,9 +55,10 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
             if (to) { e.preventDefault(); saveMenu(moveTo(menu, k, to)); }
           }}>{MENU_LABEL[k]}{allowed(k) && given(k).length > 0 && <span className="pointer-events-none absolute -top-2 right-0 rounded bg-[#FFE3A3] px-1 text-[10px] font-bold leading-[14px] text-[#7A5200] shadow-[0_0_0_1px_#E3BE62]">권한자</span>}</NavLink>
       ))}
-      <span className="self-center whitespace-nowrap pl-1.5 text-[11px] leading-tight tracking-[-0.03em] text-[#7C93A2]">드래그해서 메뉴의 <br className="hidden min-[901px]:inline" />위치를 옮길 수 있습니다</span>
       {paint && <MenuColor key={paint.k} menu={paint.k} color={menuColors[paint.k] ?? ""} left={paint.left} top={paint.top} onPick={c => saveMenuColor(paint.k, c)} onClose={closePaint} />}
     </nav>
+    <p className="mt-0.5 truncate pl-2 text-[11px] leading-[13px] text-[#7C93A2]">드래그해서 메뉴의 위치를 옮길 수 있습니다</p>
+    </div>
   );
 }
 
@@ -78,7 +81,7 @@ function Shell() {
   const p = loc.pathname;
   if (loading) return <div className="min-h-screen bg-[#F2F6F8]" />;
   if (!me) return p === "/" ? <Outlet /> : <Navigate to="/" replace />;
-  const allowed = (k: Menu) => k === "history" || can(k);
+  const allowed = (k: Menu) => k === "history" || k === "jobs" || can(k);
   // 처음 여는 화면. 일일 보고를 뺀 사람은 볼 수 있는 첫 메뉴로 간다.
   const home = PATH[leader ? "admin" : (Object.keys(PATH) as Menu[]).find(allowed) ?? "history"];
   if (p === "/") return <Navigate to={home} replace />;
@@ -90,10 +93,10 @@ function Shell() {
     <div className="min-h-screen bg-[#F2F6F8] text-[#10263A]">
       <header className="sticky top-0 z-30 border-b border-[#DCE5EA] bg-white print:hidden">
         <div className="h-[3px] bg-[linear-gradient(90deg,#C8102E,#E5487A_45%,#10263A)]" />
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 max-[1380px]:gap-x-2.5">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-1 pt-2 max-[1380px]:gap-x-2.5">
           <NavLink to={home} className="flex shrink-0 items-center gap-3 border-r border-[#C9D6DE] pr-5 mr-2 max-[1380px]:mr-1 max-[1380px]:gap-2 max-[1380px]:pr-3 max-[1320px]:pr-2" aria-label={content.title}>
-            <img src="/hallym-logo.png" alt="한림대학교춘천성심병원" width={185} height={23} className="h-[23px] w-auto max-[1320px]:h-[18px]" />
-            <span className="whitespace-nowrap text-[16px] font-bold leading-[23px] tracking-[-0.02em] max-[1320px]:text-[14px] max-[1320px]:tracking-[-0.04em]">{content.team}</span>
+            <img src="/hallym-mark.png" alt="" width={57} height={28} className="h-[26px] w-auto max-[1320px]:h-[20px]" />
+            <span className="whitespace-nowrap text-[16px] font-bold leading-[23px] tracking-[-0.02em] max-[1320px]:text-[14px] max-[1320px]:tracking-[-0.04em]">{content.head}</span>
           </NavLink>
           <MenuBar allowed={allowed} />
           <div className="ml-auto flex items-center gap-3 text-sm">
@@ -109,7 +112,7 @@ function Shell() {
       </header>
       {denied ? <NoAccess menu={here} /> : <Outlet />}
       {dialog}
-      {leader ? <><LeaderNews key={me.id} memberId={me.id} /><SaturdayAlert /></> : <AccessNews key={me.id} />}
+      {leader ? <><LeaderNews key={me.id} memberId={me.id} /><SaturdayAlert /><NewYear /></> : <AccessNews key={me.id} />}
     </div>
   );
 }

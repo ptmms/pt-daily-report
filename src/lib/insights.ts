@@ -1,5 +1,5 @@
 // 분석 화면의 「한눈에 보기」 문장과 비교 계산. 화면과 엑셀 내려받기가 같이 쓴다.
-import { type Config, ITEM_KEYS, type Member, activityBasis, activityProposal, itemLabel, normalizeEnd, num } from "../domain";
+import { type Config, boardKey, ITEM_KEYS, type Member, activityBasis, activityProposal, itemLabel, normalizeEnd, num } from "../domain";
 import type { RangeData } from "./adminData";
 import { type Agg, DOW, KPI, fmtU, josa, top } from "./analysis";
 
@@ -82,7 +82,7 @@ export const weekdaysOf = (dates: string[], today: string) => dates.filter(d => 
 
 /** 평가 점수 구성(0점은 뺌) */
 export const pointRows = (a: Agg, cfg: Config): [string, number][] => ([
-  ...ITEM_KEYS.map(k => [itemLabel(cfg, k), a.points[k] ?? 0]), ...cfg.items.map(it => [it.label, a.points[`custom:${it.id}`] ?? 0]),
+  ...ITEM_KEYS.map(k => [itemLabel(cfg, k), a.points[k] ?? 0]), ...cfg.items.map(it => [it.label, a.points[`custom:${it.id}`] ?? 0]), ...cfg.boardItems.map(it => [it.label, a.points[boardKey(it.id)] ?? 0]),
   ["시작 전 보고 안 보냄·늦음", a.points.noStart ?? 0], ["마감 보고 안 보냄·늦음", a.points.noEnd ?? 0], ["미실시 없음", a.points.noMissed ?? 0],
 ] as [string, number][]).filter(([, v]) => v);
 

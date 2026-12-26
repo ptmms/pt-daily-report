@@ -36,6 +36,19 @@ export type Member = { id: number; name: string; part: Part; role: "leader" | "m
 export const INCIDENT_KINDS = ["근접오류", "무해사건", "위해사건", "적신호사건"] as const;
 export const SEVERE_INCIDENTS = ["위해사건", "적신호사건"];
 
+export type BoardItem = { id: string; label: string; weight: number };
+/** 현황판 추가 항목의 metrics 열쇠 */
+export const boardKey = (id: string) => `board:${id}`;
+export const MAX_BOARD_ITEMS = 30;
+const cleanBoardItems = (v: unknown): BoardItem[] => {
+  const seen = new Set<string>();
+  return (Array.isArray(v) ? v : []).flatMap(x => {
+    const id = String(x?.id ?? ""), label = String(x?.label ?? "").trim().slice(0, 40), w = Number(x?.weight);
+    if (!/^[\w-]{1,60}$/.test(id) || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, label: label || "새 항목", weight: Number.isFinite(w) ? Math.max(-1000, Math.min(1000, w)) : 1 }];
+  }).slice(0, MAX_BOARD_ITEMS);
+};
 export type CustomItem = { id: string; label: string; type: "ox" | "number" | "list"; weight: number };
 /** 치료항목 수가. group 은 rxGroups 의 치료 구분이고, 비어 있으면 「기타」로 직접 적은 이름처럼 구분 없이 쓰는 항목이다. */
 /** 장비와 그것을 쓸 치료사. 한 장비에 여러 명, 한 사람이 여러 장비를 쓸 수 있다. */
@@ -109,6 +122,8 @@ export type Config = {
   personColors: Record<string, string>;
   /** 현황판 평균을 나누는 적용인원. "*" 는 모든 줄, 항목 키는 그 줄만. 없으면 표에 나온 사람 수. */
   boardCounts: Record<string, number>;
+  /** 현황판 맨 아래에 더 넣는 항목. 팀원이 적는 items 와 달리 팀장이 현황판에서 사람마다 값을 넣고, 값 × weight 를 총 평가 점수에 더한다. */
+  boardItems: BoardItem[];
   /** 금요일에 환자가 적으면 팀장에게 토요일 근무자를 조정할지 묻는 알림 */
   satAlert: SatAlert;
   /** 시작 전 보고의 동명이인 이름 뒤에 붙이는 표시 */
@@ -119,6 +134,12 @@ export type Config = {
   stayMode: "visits" | "discharge";
   /** 추가처방 후 퇴원일까지의 평균(src/stay.ts). stayAuto 처럼 서버가 채운다. 0 이면 아직 퇴원한 환자가 없다. */
   stayRx: number;
+  /** 팀장이 적은 「추가처방 후 퇴원일까지의 평균」. 기록이 없을 때 적은 값은 계산한 평균이 나오면 그것으로 바뀐다. */
+  stayRxDays: number;
+  /** 계산한 평균이 있는데도 팀장이 고친 값(stayRxDays)을 쓴다 */
+  stayRxFix: boolean;
+  /** 수가표를 마지막으로 바꿔 저장한 날. 서버가 적는다. */
+  feesAt: string;
   /** 시작 전 보고로 계산한 평균(src/stay.ts). 서버가 읽을 때마다 새로 채운다(저장된 값은 쓰지 않는다). 0 이면 아직 계산할 기록이 없다. */
   stayAuto: number;
 };
@@ -192,11 +213,15 @@ export const DEFAULT_CONFIG: Config = {
   equipment: ["TTS(전)", "TTS1", "TTS2", "TTS3"].map((name, i) => ({ id: `tts${i}`, name, users: [] })),
   personColors: {},
   boardCounts: {},
+  boardItems: [],
   satAlert: { on: true, time: "15:00", min: { move: 20, pain: 20, work: 10 }, by: "fri" },
   sameMark: "☆",
   stayDays: 0,
   stayMode: "visits",
   stayRx: 0,
+  stayRxDays: 0,
+  stayRxFix: false,
+  feesAt: "",
   stayAuto: 0,
 };
 function cleanEquipment(raw: unknown): Equip[] | null {
@@ -217,7 +242,9 @@ export function fitEquip({ equip, ...p }: Patient, cfg: Pick<Config, "equipment"
   return to ? { ...p, equip: to } : p;
 }
 /** 분석에서 입원환자 추가처방 금액에 곱하는 날수. 고른 방식의 값이 아직 없으면 평균 치료일수(고친 값, 계산한 값), 그것도 없으면 1일. */
-export const stayOf = (cfg: Config) => (cfg.stayMode === "discharge" && cfg.stayRx) || cfg.stayDays || cfg.stayAuto || 1;
+/** 추가처방 후 퇴원일까지의 평균으로 쓸 날수. 0 이면 기록이 없다. */
+export const rxDaysOf = (cfg: Pick<Config, "stayRx" | "stayRxDays" | "stayRxFix">) => (cfg.stayRxFix && cfg.stayRxDays) || cfg.stayRx || cfg.stayRxDays;
+export const stayOf = (cfg: Config) => (cfg.stayMode === "discharge" && rxDaysOf(cfg)) || cfg.stayDays || cfg.stayAuto || 1;
 /** 파트에 맞는 처방 묶음 이름(처음 고를 때). */
 export const PART_RX: Record<string, string> = { 운동치료실: "운동치료", 작업치료실: "작업치료", 통증물리실: "통증물리" };
 
@@ -319,11 +346,15 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     equipment: cleanEquipment(c.equipment) ?? DEFAULT_CONFIG.equipment,
     personColors: cleanColors(c.personColors),
     boardCounts: cleanCounts(c.boardCounts),
+    boardItems: cleanBoardItems(c.boardItems),
     satAlert: cleanSatAlert(c.satAlert),
     sameMark: cleanMark(c.sameMark) || DEFAULT_CONFIG.sameMark,
     stayDays: days1(c.stayDays),
     stayMode: c.stayMode === "discharge" ? "discharge" : "visits",
     stayRx: days1(c.stayRx),
+    stayRxDays: days1(c.stayRxDays),
+    stayRxFix: c.stayRxFix === true && days1(c.stayRxDays) > 0,
+    feesAt: /^\d{4}-\d{2}-\d{2}$/.test(String(c.feesAt)) ? String(c.feesAt) : "",
     stayAuto: days1(c.stayAuto),
   };
 }
@@ -584,6 +615,8 @@ export type DayInput = {
   start?: StartReport | null; end?: EndReport | null; attendance?: number | null;
   /** 팀장이 수락한 기타 활동 점수. 근태확인 점수에 더한다. */
   activity?: number;
+  /** 현황판 추가 항목(설정 boardItems)에 팀장이 넣은 값. 보고가 없는 날에도 점수에 더한다. */
+  board?: Record<string, number>;
   /** 휴가인 날 */
   leave?: boolean;
   /** 치료실. 치료실별로 감춘 항목의 점수를 매기지 않는 데 쓴다. */
@@ -628,8 +661,11 @@ export function metrics(day: DayInput, cfg: Config): Metrics {
     const v = e?.custom[it.id];
     m[`custom:${it.id}`] = it.type === "ox" ? (v === "O" ? 1 : 0) : it.type === "number" ? Number(v) || 0 : Array.isArray(v) ? v.filter(x => x.trim()).length : 0;
   }
+  for (const it of cfg.boardItems) m[boardKey(it.id)] = day.board?.[it.id] ?? 0;
   return m;
 }
+/** 현황판 추가 항목의 점수: 항목 열쇠마다 값 × 배율 */
+export const boardPoints = (day: DayInput, cfg: Config): [string, number][] => (day.board ? cfg.boardItems.flatMap(it => { const v = day.board![it.id]; return v ? [[boardKey(it.id), v * it.weight] as [string, number]] : []; }) : []);
 
 /** 보고를 안 냈거나 늦게 냈거나 미실시가 없어서 붙는 점수. 휴가인 날은 미제출을 보지 않는다. */
 export function dutyPoints(day: DayInput, cfg: Config) {
@@ -650,6 +686,7 @@ export function score(day: DayInput, cfg: Config) {
   if (e?.am830 === "X") s += w.am830X;
   for (const i of e?.incidents ?? []) s += w.incident[i.kind] ?? 0;
   for (const it of cfg.items) s += (m[`custom:${it.id}`] ?? 0) * it.weight;
+  for (const [, v] of boardPoints(day, cfg)) s += v;
   const d = dutyPoints(day, cfg);
   s += d.noStart + d.noEnd + d.noMissed;
   return Math.round(s * 10) / 10;
@@ -810,16 +847,17 @@ export function toggleDay(list: DateRange[], d: string): DateRange[] {
 export const rangeDates = (list: DateRange[]) => list.flatMap(r => datesBetween(r.start, r.end));
 
 /** 위쪽 메뉴. 순서는 사람마다 끌어서 바꾼다. */
-export const MENUS = ["report", "schedule", "leave", "journal", "history", "noshow", "admin", "stats", "analysis", "excel", "settings"] as const;
+export const MENUS = ["report", "schedule", "leave", "journal", "history", "jobs", "noshow", "admin", "stats", "analysis", "excel", "settings"] as const;
 export type Menu = (typeof MENUS)[number];
-export const MENU_LABEL: Record<Menu, string> = { report: "일일 보고", schedule: "전체스케줄", leave: "휴가", journal: "팀장일지", history: "내 이력", noshow: "부도율관리", admin: "현황판", stats: "통계", analysis: "분석", excel: "엑셀", settings: "설정" };
+export const MENU_LABEL: Record<Menu, string> = { report: "일일 보고", schedule: "전체스케줄", leave: "휴가", journal: "팀장일지", history: "내 이력", jobs: "직무관리", noshow: "부도율관리", admin: "현황판", stats: "통계", analysis: "분석", excel: "엑셀", settings: "설정" };
 /** 메뉴마다 무엇을 하는 곳인지. 설정 > 보기 권한에서 가리키면 보인다. */
 export const MENU_HELP: Record<Menu, string> = {
   report: "업무 시작 전 보고와 업무 마감 보고를 적어 내는 곳이에요. 팀장 지시사항도 여기서 받고 회신해요.",
   schedule: "모든 치료사의 하루 환자 스케줄을 한 표로 보여요. 팀원은 자기 환자만 고칠 수 있어요.",
-  leave: "휴가, 반차, 행사, 메모, 토요근무를 달력으로 보고 자기 휴가를 넣어요.",
+  leave: "휴가, 반차, 대체휴가, 행사, 메모, 토요근무를 달력으로 보고 자기 휴가를 넣어요.",
   journal: "팀장이 날짜별로 적은 일지와 월별 중점사항을 봐요. 팀원은 읽기만 해요.",
   history: "자기가 낸 보고와 점수를 날짜별로 봐요.",
+  jobs: "자기 주업무와 보조업무를 적고, 오늘할일을 체크해요. 팀장은 모두의 업무를 봐요(오늘할일은 본인만 봐요).",
   noshow: "미실시(부도) 환자를 모아 횟수와 부도율을 보고, 주시환자에게 문자나 카카오톡을 보내요.",
   admin: "모두의 하루 보고를 한 표로 모아 봐요. 팀원은 보기만 하고 고칠 수 없어요.",
   stats: "기간과 치료실, 치료사를 골라 항목별 그래프와 표를 봐요.",
@@ -832,6 +870,7 @@ export const GRANTS = [
   { key: "schedule_editors", label: "모두의 스케줄 고치기", menu: "schedule", help: "전체스케줄에서 다른 치료사의 환자도 넣고, 고치고, 옮길 수 있어요." },
   { key: "memo_editors", label: "휴가 메모 고치기", menu: "leave", help: "휴가 달력에서 다른 사람이 쓴 「전체보기」 메모를 고치고 지울 수 있어요." },
   { key: "saturday_editors", label: "토요근무표 고치기", menu: "leave", help: "휴가 달력의 토요근무를 추가하고, 지우고, 다른 토요일로 옮길 수 있어요. 자동으로 작성하는 것은 팀장만 해요." },
+  { key: "comp_editors", label: "대체휴가 입력하기", menu: "leave", help: "모든 팀원의 대체휴가(발생·소요 시간)를 보고, 넣고, 고치고, 지울 수 있어요. 받지 않은 팀원은 자기 것을 보기만 해요." },
   { key: "watch_editors", label: "주시 기준 정하기", menu: "noshow", help: "부도율관리에서 주시환자로 볼 횟수와 부도율 기준을 바꿀 수 있어요." },
 ] as const satisfies readonly { key: string; label: string; menu: Menu; help: string }[];
 export type Grant = (typeof GRANTS)[number]["key"];

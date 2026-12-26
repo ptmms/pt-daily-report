@@ -297,7 +297,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
             render={(r, put) => (
               <Line>
                 <Boxes label="기타 활동 구분" options={["긍정", "부정"]} value={r.kind} chips={ACTIVITY_CHIPS} tone={r.kind === "부정" ? "red" : "green"} onChange={x => put({ kind: (x[0] ?? "") as ActivityRow["kind"] })} compact />
-                <input aria-label="기타 활동 사유" placeholder="근태확인 점수에 반영될 수 있습니다" value={r.reason} maxLength={500} onChange={e => put({ reason: e.target.value })} className={`${inputCls} min-w-52 flex-1 py-1`} />
+                <input aria-label="기타 활동 사유" placeholder="외부교육, 자격증 습득 등 자기개발 활동 등 (근태확인 점수에 반영될 수 있습니다)" title="외부교육, 자격증 습득 등 자기개발 활동 등 (근태확인 점수에 반영될 수 있습니다)" value={r.reason} maxLength={500} onChange={e => put({ reason: e.target.value })} className={`${inputCls} min-w-52 flex-1 py-1`} />
               </Line>
             )} />
         </Section>

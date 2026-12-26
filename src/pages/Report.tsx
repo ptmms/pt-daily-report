@@ -6,6 +6,7 @@ import ScheduleEditor from "../components/ScheduleEditor";
 import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
+import { fromLast, readLast } from "../lib/lastStart";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
 
@@ -38,7 +39,7 @@ const ROW = (r: Row): Remote => ({ at: r.updated_at, data: normalizeStart(r.data
 const writeDraft = (key: string, v: unknown) => { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch { /* 저장소가 막힌 브라우저 */ } };
 
 export default function Report() {
-  const { me, today, config, admin } = useSession();
+  const { me, today, config, admin, can } = useSession();
   const equipment = useMemo(() => equipOf(config, me?.id ?? 0), [config, me?.id]);
   // 마감 보고에는 내 치료실에서 쓰는 항목만 나온다.
   const endConfig = useMemo(() => configFor(config, me?.part ?? ""), [config, me?.part]);
@@ -313,13 +314,24 @@ export default function Report() {
     if (saved.end && !ahead) setMsg({ ok: "마감 보고의 미실시 환자도 바뀌었어요. 이미 낸 마감 보고는 다시 제출해 주세요" });
   };
 
+  /** 전체스케줄의 같은 단추와 똑같이: 물어본 뒤 바꾸고, 바로 저장해 전체스케줄에도 나오게 한다. 안 낸 날이면 낸 것으로 치지 않는다. */
   async function loadPrevious() {
-    const r = await api<{ report: (Row & { work_date: string; saved_at: string }) | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
-    const prev = r.report;
-    if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
-    // 보고 있는 날에 낸 것이면 그날의 미실시와 메모까지 그대로 되돌린다.
-    changeStart({ ...(prev.work_date === date ? normalizeStart(prev.data) : carryStart(prev.data)), halfAm: start.halfAm, halfPm: start.halfPm });
-    setNote(`내가 마지막으로 제출한 스케줄(${dateKo(prev.work_date)} 보고, ${timeKo(prev.saved_at)} 제출)을 불러왔어요.`);
+    setMsg({}); setBusy(true);
+    try {
+      const { report: prev } = await readLast(date);
+      if (!prev) { setMsg({ error: "아직 제출한 시작 전 보고가 없어 불러올 수 없어요" }); return; }
+      const when = `${dateKo(prev.work_date)} 보고, ${timeKo(prev.saved_at)} 제출`, mine = now.current.start;
+      if (schedulePatients(mine, config.lunch).length && !confirm(`${dateKo(date)}의 스케줄을 내가 마지막으로 제출한 스케줄(${when})로 바꿀까요? 지금 적힌 환자는 지워져요.`)) return;
+      if (can("schedule")) {
+        const old = await readServer(), next = fromLast(prev, date, mine, !!old?.row);
+        await api("/api/schedule", { method: "PUT", json: { date, changes: [{ memberId: me!.id, data: next, ...(old?.row ? { base: old.at } : { draft: true, base: old?.at ?? "" }) }] } });
+        const r = await readServer();
+        if (day.current !== date) return;
+        if (r) take(r);
+      } else changeStart(fromLast(prev, date, mine, true));
+      setNote(`내가 마지막으로 제출한 스케줄(${when})을 불러왔어요.${saved.start ? "" : " 확인하고 제출해 주세요."}`);
+    } catch (e) { setMsg({ error: (e as Error).message }); }
+    finally { setBusy(false); }
   }
 
   async function submit() {
@@ -375,7 +387,7 @@ export default function Report() {
       <div className="flex flex-wrap items-start gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-[-0.02em]">{dateKo(date)}</h1>
-          <p className="mt-1 text-[15px] text-[#5B7180]">{me.part} {me.name}</p>
+          <p className="mt-1 text-[15px] text-[#5B7180]">{me.part} <b className="ml-0.5 text-[22.5px] font-bold leading-tight text-[#10263A]">{me.name}</b></p>
         </div>
         <div className="order-last w-full min-w-0 md:order-none md:w-auto md:flex-1">
           <div className="md:ml-auto md:w-[70%]"><InstructionBox date={date} canReply={editable} /></div>
@@ -425,7 +437,7 @@ export default function Report() {
       )}
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
+          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} busy={busy} halfLocked={leave || !!half} /></div>
           : <EndReportForm value={end} onChange={update("end", setEnd)} config={endConfig} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 

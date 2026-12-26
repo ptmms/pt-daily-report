@@ -5,7 +5,7 @@ import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, activityProposal, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
   type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, score, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
@@ -62,8 +62,12 @@ export default function Dashboard() {
       for (const { day } of days) {
         if (day.startRow) started++;
         if (day.endRow) ended++;
-        // 보고가 없는 날은 미제출 점수만 더한다.
-        if (!day.start && !day.end && day.attendance == null) { s += score(day, data.config); continue; }
+        // 보고가 없는 날은 미제출 점수와 팀장이 아래쪽 추가 항목에 넣은 것만 더한다.
+        if (!day.start && !day.end && day.attendance == null) {
+          s += score(day, data.config);
+          for (const it of day.board ? data.config.boardItems : []) sum[boardKey(it.id)] = (sum[boardKey(it.id)] ?? 0) + (day.board![it.id] ?? 0);
+          continue;
+        }
         for (const [k, v] of Object.entries(metrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
         addBase(base, baseCounts(day, data.config));
         f += fee(day, data.config); s += score(day, data.config);
@@ -81,6 +85,14 @@ export default function Dashboard() {
 
   async function saveAttendance(memberId: number, raw: string) {
     await api(`/api/admin/attendance/${memberId}/${from}`, { method: "PUT", json: { score: raw === "" ? null : Number(raw) } });
+    reload();
+  }
+  async function saveBoard(memberId: number, item: string, raw: string) {
+    const v = raw.replace(/^[−–]/, "-");
+    try {
+      if (v !== "" && !Number.isFinite(Number(v))) throw new Error("추가 항목에는 숫자만 적어 주세요");
+      await api(`/api/admin/board-score/${memberId}/${from}/${encodeURIComponent(item)}`, { method: "PUT", json: { value: v === "" ? null : Number(v) } }); setCountError("");
+    } catch (e) { setCountError((e as Error).message); }
     reload();
   }
 
@@ -257,6 +269,26 @@ export default function Dashboard() {
                 })}
                 {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / people("attendance"))}</td>{countCell("attendance", "근태확인")}</>; })()}
               </tr>
+              {view.config.boardItems.map(it => {
+                const key = boardKey(it.id), vals = view.ordered.map(m => view.per.get(m.id)!.m[key] ?? 0), s = vals.reduce((a, b) => a + b, 0);
+                return (
+                  <tr key={key} className="border-t border-[#E6ECF0] bg-[#FBF8EF]">
+                    <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5" />{it.label} <span className="text-sm text-[#8A7A4A]">{it.weight === 1 ? "" : `× ${num(it.weight)}점`}</span></th>
+                    {view.ordered.map((m, i) => {
+                      const v = view.per.get(m.id)!.days[0]?.day.board?.[it.id];
+                      return single && admin ? (
+                        <td key={m.id} className="border-l border-[#E6ECF0] px-2 py-1">
+                          <input key={`${from}-${m.id}-${v ?? ""}`} aria-label={`${m.name} ${it.label}`} inputMode="decimal" defaultValue={v ?? ""} placeholder="점수" maxLength={8}
+                            onBlur={e => { if (e.target.value.trim() !== String(v ?? "")) saveBoard(m.id, it.id, e.target.value.trim()); }}
+                            onKeyDown={e => e.key === "Enter" && e.currentTarget.blur()}
+                            className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
+                        </td>
+                      ) : <td key={m.id} className={td}>{vals[i] ? num(vals[i]) : muted}</td>;
+                    })}
+                    <td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / people(key))}</td>{countCell(key, it.label)}
+                  </tr>
+                );
+              })}
             </tbody>
             {more && (
               <tbody>

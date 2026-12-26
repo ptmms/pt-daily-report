@@ -3,7 +3,7 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import type { Screen } from "../../components/Screens";
 import Tip from "../../components/Tip";
-import { type Config, addDays, ITEM_KEYS, ITEM_UNIT, dateKo, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, personColors, score, won } from "../../domain";
+import { type Config, addDays, boardKey, ITEM_KEYS, ITEM_UNIT, dateKo, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, personColors, score, won } from "../../domain";
 import { type RangeData, dayIndex } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
@@ -18,6 +18,7 @@ export function itemList(cfg: Config) {
   return [
     ...ITEM_KEYS.map(k => ({ key: k as string, label: itemLabel(cfg, k), unit: ITEM_UNIT[k] })),
     ...cfg.items.map(i => ({ key: `custom:${i.id}`, label: i.label, unit: i.type === "number" ? "건" : i.type === "ox" ? "회" : "건" })),
+    ...cfg.boardItems.map(i => ({ key: boardKey(i.id), label: i.label, unit: "점" })),
   ].filter(r => !isHidden(cfg, r.key)).concat([
     { key: "fee", label: "환산 수가", unit: "원" },
     { key: "score", label: "평가 점수", unit: "점" },
@@ -64,7 +65,7 @@ export function statView(data: RangeData, from: string, to: string, { unit, part
       return { sum: v, avg: isRate(key) ? v : days ? v / days : 0, days };
     }
     let sum = 0, days = 0;
-    for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score") sum += score(day, cfg); continue; } sum += val(day, key); days++; }
+    for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score" || key.startsWith("board:")) sum += val(day, key); continue; } sum += val(day, key); days++; }
     return { sum, avg: days ? sum / days : 0, days };
   };
   const total = { label: unit === "part" && part !== ALL ? `${part} 전체` : "전체", color: "#10263A", members: groups.flatMap(g => g.members) };
@@ -314,7 +315,7 @@ export function statScreens(data: RangeData, from: string, to: string, withLeade
   const out: Screen[] = [];
   if (now) {
     const v = statView(data, from, to, now.pick), c = chooseItem(v, now.item);
-    if (c) out.push(page("지금 화면", "통계 및 분석", now.about, <StatBody view={v} chosen={c} mode={now.mode} />));
+    if (c) out.push(page("지금 화면", "통계", now.about, <StatBody view={v} chosen={c} mode={now.mode} />));
   }
   return [...out,
     page("치료실 비교", "치료실 비교", "모든 항목의 합계와 평균", both(parts)), page("개인 비교", "개인 비교", "모든 항목의 합계와 평균", both(people)),
