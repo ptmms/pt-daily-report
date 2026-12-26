@@ -49,9 +49,9 @@ const KINDS = [["", "전체보기"], ["외래", "외래환자만 보기"], ["입
 const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#C8662F] bg-[#F6B48C]" : "border-[#D3DEE5] bg-white");
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
-export default function Schedule() {
+export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해진 날만 그릴 때 */ fixed?: string }) {
   const { me, today, config, can, ui, saveUi } = useSession(), canReport = can("report");
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(fixed ?? today);
   const [data, setData] = useState<{ date: string; d: DayData } | null>(null);
   const [part, setPart] = useState("");
   // 외래나 입원 환자만 본다. 인원도 보이는 환자만 센다.

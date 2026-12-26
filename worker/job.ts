@@ -21,6 +21,16 @@ export function jobRoutes() {
     await c.env.DB.prepare("INSERT INTO job_duties (member_id, kind, text, updated_at) VALUES (?, ?, ?, ?)").bind(c.get("me").id, b.kind, text, now()).run();
     return c.json({ ok: true }, 201);
   });
+  /** 엑셀에서 고친 줄(id 있음)과 새 줄. 고치는 것도 본인 것만 바뀐다. */
+  app.post("/import", async c => {
+    const b = await body(c), list = (Array.isArray(b.jobs) ? b.jobs : []) as Record<string, unknown>[], db = c.env.DB, me = c.get("me").id, t = now();
+    if (!list.length || list.length > 500) return bad(c, list.length ? "한 번에 500건까지만 넣을 수 있어요" : "반영할 내용이 없어요");
+    const rows = list.map(x => ({ id: x.id === undefined ? 0 : Number(x.id), kind: x.kind, text: clean(x.text, 1000) }));
+    if (rows.some(x => (x.kind !== "main" && x.kind !== "sub") || !x.text || !Number.isInteger(x.id))) return bad(c, "구분과 내용을 확인해 주세요");
+    await db.batch(rows.map(x => x.id ? db.prepare("UPDATE job_duties SET kind = ?, text = ?, updated_at = ? WHERE id = ? AND member_id = ?").bind(x.kind, x.text, t, x.id, me)
+      : db.prepare("INSERT INTO job_duties (member_id, kind, text, updated_at) VALUES (?, ?, ?, ?)").bind(me, x.kind, x.text, t)));
+    return c.json({ saved: rows.length }, 201);
+  });
   app.put("/:id", async c => {
     const text = clean((await body(c)).text, 1000);
     if (!text) return bad(c, "내용을 적어 주세요");

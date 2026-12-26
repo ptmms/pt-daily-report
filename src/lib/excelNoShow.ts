@@ -3,31 +3,40 @@ import * as XLSX from "xlsx";
 import { addDays, nameKey, todayKst } from "../domain";
 import { type Booked, type Limit, type NoShow, type NoShowPatient, type NoShowRow, WATCH_LABEL, type Watch, kindsText, mobile, phoneText } from "../noshow";
 import { addSheet, cellDate, download, newBook } from "./excel";
+import { type Plan, type Source, readBook, str } from "./excelPlan";
+import { api } from "./api";
 import type { Sheet } from "./xl/book";
 
 const PATIENTS = "부도환자", RECORDS = "부도기록";
 export type NoShowData = { list: NoShow[]; booked: Booked; patients: NoShowPatient[]; limit: Limit; canLimit: boolean; smsReady: boolean; /** 등록해 둔 알림톡 템플릿. 없으면 null */ kakao: string | null };
 
+const P_HEAD = ["환자 이름", "입원/외래", "부도횟수", "스케줄 횟수", "부도율(%)", "치료실", "담당치료사", "부도사유", "주시환자", "주시 설정", "전화번호", "마지막 부도"], P_WIDTH = [14, 16, 10, 12, 10, 16, 18, 34, 10, 12, 16, 13];
+const R_HEAD = ["날짜", "환자 이름", "외래/입원", "횟수", "치료실", "담당치료사", "부도사유"], R_WIDTH = [13, 14, 10, 8, 14, 14, 24];
 /** screen: 보고 있는 화면을 옮긴 시트. 맨 앞에 두고, 올릴 때는 읽지 않는다. */
-export function downloadNoShow(rows: NoShowRow[], from: string, to: string, screen?: Sheet) {
+export function noShowSheets(rows: NoShowRow[], screen?: Sheet): Sheet[] {
   const wb = screen ? [screen] : newBook();
-  addSheet(wb, PATIENTS, [["환자 이름", "입원/외래", "부도횟수", "스케줄 횟수", "부도율(%)", "치료실", "담당치료사", "부도사유", "주시환자", "주시 설정", "전화번호", "마지막 부도"],
-    ...rows.map(r => [r.name, kindsText(r), r.count, r.booked, Math.round(r.rate * 10) / 10, r.parts.join(", "), r.staff.join(", "), r.reasons.map(([k, n]) => `${k} ${n}`).join(", "), r.watch ? "O" : "", WATCH_LABEL[r.mode], r.phone && phoneText(r.phone), r.last])],
-  [14, 16, 10, 12, 10, 16, 18, 34, 10, 12, 16, 13]);
-  addSheet(wb, RECORDS, [["날짜", "환자 이름", "외래/입원", "횟수", "치료실", "담당치료사", "부도사유"],
-    ...rows.flatMap(r => r.items).sort((a, b) => a.date.localeCompare(b.date)).map(x => [x.date, x.name, x.type, x.times, x.part, x.staff, x.reason])], [13, 14, 10, 8, 14, 14, 24]);
-  download(wb, `부도율관리_${from}_${to}.xlsx`);
+  addSheet(wb, PATIENTS, [P_HEAD, ...rows.map(r => [r.name, kindsText(r), r.count, r.booked, Math.round(r.rate * 10) / 10, r.parts.join(", "), r.staff.join(", "), r.reasons.map(([k, n]) => `${k} ${n}`).join(", "), r.watch ? "O" : "", WATCH_LABEL[r.mode], r.phone && phoneText(r.phone), r.last])], P_WIDTH);
+  addSheet(wb, RECORDS, [R_HEAD, ...rows.flatMap(r => r.items).sort((a, b) => a.date.localeCompare(b.date)).map(x => [x.date, x.name, x.type, x.times, x.part, x.staff, x.reason])], R_WIDTH);
+  return wb;
 }
+export const downloadNoShow = (rows: NoShowRow[], from: string, to: string, screen?: Sheet) => download(noShowSheets(rows, screen), `부도율관리_${from}_${to}.xlsx`);
+export const noShowBlank = (): Sheet[] => {
+  const wb = newBook();
+  addSheet(wb, PATIENTS, [P_HEAD], P_WIDTH); addSheet(wb, RECORDS, [R_HEAD], R_WIDTH);
+  addSheet(wb, "작성법", [
+    ["시트", "칸", "적는 법"], [RECORDS, "날짜, 환자 이름", "꼭 적어요. 날짜는 2026-12-24 처럼 오늘까지만 돼요"], [RECORDS, "외래/입원", "외래, 입원 또는 빈 칸"], [RECORDS, "횟수", "비우면 1회. BID 는 2"], [RECORDS, "치료실, 담당치료사, 부도사유", "비워도 돼요"],
+    [PATIENTS, "환자 이름", "전화번호나 주시 설정을 적을 환자"], [PATIENTS, "전화번호", "010-1234-5678 처럼 휴대전화 번호"], [PATIENTS, "주시 설정", `${Object.values(WATCH_LABEL).join(", ")} 가운데 하나. 비우면 그대로 둬요`], [PATIENTS, "나머지 칸", "저절로 셈하는 칸이라 읽지 않아요"], [],
+    ["주의", "이미 있는 부도기록은 넘기고 새 기록만 더해요. 지워지는 것은 없어요."],
+  ], [14, 30, 70]);
+  return wb;
+};
 
 export type NoShowRecord = Omit<NoShow, "id" | "listed">;
 export type NoShowPlan = { patients: NoShowPatient[]; records: NoShowRecord[]; same: number; problems: string[] };
 
 /** 파일에서 지금과 달라지는 것만 고른다. 저장은 하지 않는다. load 는 그 기간에 이미 있는 부도를 읽는다. */
-export async function planNoShow(file: File, load: (from: string, to: string) => Promise<NoShowData>): Promise<NoShowPlan> {
-  if (file.size > 5_000_000) throw new Error("파일이 너무 커요. 5MB 까지만 올릴 수 있어요");
-  let wb: XLSX.WorkBook;
-  try { wb = XLSX.read(await file.arrayBuffer()); } catch { throw new Error("엑셀 파일을 읽을 수 없어요. .xlsx 파일인지 확인해 주세요"); }
-  const str = (v: unknown) => String(v ?? "").trim(), problems: string[] = [];
+export async function planNoShow(src: Source, load: (from: string, to: string) => Promise<NoShowData>): Promise<NoShowPlan | null> {
+  const wb = await readBook(src), problems: string[] = [];
   const read = (name: string) => {
     const ws = wb.Sheets[name];
     if (!ws) return null;
@@ -36,7 +45,7 @@ export async function planNoShow(file: File, load: (from: string, to: string) =>
     return { rows: rows.slice(1), col, has: (x: string) => head.some(h => h.startsWith(x)) };
   };
   const p = read(PATIENTS), r = read(RECORDS);
-  if (!p && !r) throw new Error(`「${PATIENTS}」나 「${RECORDS}」 시트가 있어야 해요. 엑셀 다운로드로 받은 파일의 모양대로 적어 주세요`);
+  if (!p && !r) return null;
 
   const records: NoShowRecord[] = [];
   if (r) {
@@ -76,4 +85,14 @@ export async function planNoShow(file: File, load: (from: string, to: string) =>
     });
   }
   return { patients: [...patients.values()], records: fresh, same, problems };
+}
+
+/** 부도율관리와 엑셀 메뉴가 같이 쓰는 올리기 */
+export async function noShowPlan(src: Source): Promise<Plan | null> {
+  const p = await planNoShow(src, (a, b) => api<NoShowData>(`/api/noshow?from=${a}&to=${b}`));
+  return p && {
+    title: "부도율관리", problems: p.problems, skipped: [], same: p.same, note: "이미 있는 부도기록은 넘기고 새 기록만 더해요. 환자 정보의 빈 칸은 그대로 둬요.",
+    lines: [...p.records.map(x => ({ kind: "추가" as const, text: `부도기록 ${x.date} ${x.name}${x.reason && ` (${x.reason})`}` })), ...p.patients.map(x => ({ kind: "수정" as const, text: `환자 ${x.name} ${[x.phone && phoneText(x.phone), x.watch && WATCH_LABEL[x.watch]].filter(Boolean).join(", ")}` }))],
+    save: async () => { await api("/api/noshow/import", { method: "POST", json: { patients: p.patients, records: p.records } }); return `환자 ${p.patients.length}명, 부도기록 ${p.records.length}건을 저장했어요`; },
+  };
 }

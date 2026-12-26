@@ -19,7 +19,7 @@ export default function NoShowYear({ stats, now, was, dates, wasDates, unfinishe
   return (
     <section aria-label="전년과 비교" className="mt-3 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
       <h2 className="font-semibold">전년과 비교 <span className="ml-1 text-[13px] font-normal text-[#7C93A2]">{y}과 {py} 같은 기간</span></h2>
-      {!was.length && <p className="mt-2 text-[15px] text-[#7C93A2]">작년 같은 기간에는 부도 기록이 없어요. 엑셀 업로드로 지난 기록을 넣으면 비교할 수 있어요.</p>}
+      {!was.length && <p className="mt-2 text-[15px] text-[#7C93A2]">작년 같은 기간에는 부도 기록이 없어요. 엑셀 올리기로 지난 기록을 넣으면 비교할 수 있어요.</p>}
       <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <table className="w-full self-start text-[15px]">
           <thead className="bg-[#F5F8FA] text-[13px] text-[#5B7180]"><tr><th className="px-2 py-1.5 text-left font-medium">지표</th><th className="px-2 text-right font-medium">{py}</th><th className="px-2 text-right font-medium">{y}</th><th className="px-2 text-right font-medium">변화</th></tr></thead>

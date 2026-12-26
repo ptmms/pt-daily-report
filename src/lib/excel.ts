@@ -113,24 +113,26 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   return wb;
 }
 
-/** 빈 양식: 머리글과 예시 몇 줄, 작성법 시트. */
+/** 빈양식의 예시 줄에 적는 이름. 올릴 때 읽지 않는다. */
+const EXAMPLE = "예시";
+/** 빈양식: 머리글과 예시 몇 줄, 작성법 시트. */
 export function templateWorkbook(cfg: Config) {
   const rx0 = cfg.rxGroups[0], rooms = cfg.rxGroups.map(g => g.name).join("·");
   const ex: Cell[][] = [
-    ["2026-12-01", "이영민", L.startFlag, "", "", "30분 텀", "", "오후반휴", "", "", ""],
-    ["2026-12-01", "이영민", L.schedule, "", "08:30", "30분 텀", "홍*동", "", "입원", "NDT,SO", ""],
-    ["2026-12-01", "이영민", L.am830, "", "", "", "", "O", "", "", ""],
-    ["2026-12-01", "이영민", L.missed, "김*수", "", "", "", "", "외래", cfg.missedReasons[0] ?? "", ""],
-    ["2026-12-01", "이영민", L.extra, "박*희", "", rx0?.name ?? "", "", 3, "외래", rx0?.items[0] ?? "", ""],
-    ["2026-12-01", "이영민", L.d3, "", "", "", "", 3, "", "", ""],
-    ["2026-12-01", "이영민", L.tetrax, "", "", "", "", 1, "", "", ""],
-    ["2026-12-01", "이영민", L.feedback, "최*영", "칭찬", "", "302호, 친절한 설명", "", "입원", "", ""],
-    ["2026-12-01", "이영민", L.incident, "", INCIDENT_KINDS[0], "보고서 O", "보행 중 미끄러질 뻔함", "", "입원", cfg.incidentItems[0] ?? "", ""],
-    ["2026-12-01", "이영민", L.saturday, "정*호", "", rx0?.name ?? "", "", "", "", rx0?.items[0] ?? "", ""],
-    ["2026-12-01", "이영민", L.lunch, "한*진", "교직원", rx0?.name ?? "", "", "", "외래", (rx0?.items.slice(0, 2) ?? []).join(","), ""],
-    ["2026-12-01", "이영민", L.consult, "윤*아", "", "", "", "", "입원", cfg.consultTopics[0] ?? "", "O"],
-    ["2026-12-01", "이영민", L.activity, "", "긍정", "", "신입 치료사 교육을 도움", "", "", "", ""],
-    ["2026-12-01", "이영민", L.attendance, "", "", "", "", 5, "", "", ""],
+    ["2026-12-01", EXAMPLE, L.startFlag, "", "", "30분 텀", "", "오후반휴", "", "", ""],
+    ["2026-12-01", EXAMPLE, L.schedule, "", "08:30", "30분 텀", "홍*동", "", "입원", "NDT,SO", ""],
+    ["2026-12-01", EXAMPLE, L.am830, "", "", "", "", "O", "", "", ""],
+    ["2026-12-01", EXAMPLE, L.missed, "김*수", "", "", "", "", "외래", cfg.missedReasons[0] ?? "", ""],
+    ["2026-12-01", EXAMPLE, L.extra, "박*희", "", rx0?.name ?? "", "", 3, "외래", rx0?.items[0] ?? "", ""],
+    ["2026-12-01", EXAMPLE, L.d3, "", "", "", "", 3, "", "", ""],
+    ["2026-12-01", EXAMPLE, L.tetrax, "", "", "", "", 1, "", "", ""],
+    ["2026-12-01", EXAMPLE, L.feedback, "최*영", "칭찬", "", "302호, 친절한 설명", "", "입원", "", ""],
+    ["2026-12-01", EXAMPLE, L.incident, "", INCIDENT_KINDS[0], "보고서 O", "보행 중 미끄러질 뻔함", "", "입원", cfg.incidentItems[0] ?? "", ""],
+    ["2026-12-01", EXAMPLE, L.saturday, "정*호", "", rx0?.name ?? "", "", "", "", rx0?.items[0] ?? "", ""],
+    ["2026-12-01", EXAMPLE, L.lunch, "한*진", "교직원", rx0?.name ?? "", "", "", "외래", (rx0?.items.slice(0, 2) ?? []).join(","), ""],
+    ["2026-12-01", EXAMPLE, L.consult, "윤*아", "", "", "", "", "입원", cfg.consultTopics[0] ?? "", "O"],
+    ["2026-12-01", EXAMPLE, L.activity, "", "긍정", "", "신입 치료사 교육을 도움", "", "", "", ""],
+    ["2026-12-01", EXAMPLE, L.attendance, "", "", "", "", 5, "", "", ""],
   ];
   const wb = newBook();
   addSheet(wb, "상세내역", [DETAIL_HEAD, ...ex], WIDTHS);
@@ -145,7 +147,7 @@ export function templateWorkbook(cfg: Config) {
     [L.lunch, `환자명, 구분=교직원/일반, 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
     [L.consult, "환자명, 외래/입원, 선택항목=상담내용 쉼표로(기타면 내용에 적기), 환자경험=O"],
     [L.activity, "구분=긍정/부정, 내용=사유. 점수는 팀장이 현황판에서 수락해야 반영돼요"], [L.attendance, "값=근태 점수(기타 활동 점수는 빼고)"], ["추가 항목", "항목=설정에서 만든 이름, 값 또는 내용"],
-    [], ["주의", "올리면 파일에 있는 날짜·이름의 보고는 파일 내용으로 바뀌어요."],
+    ["예시 줄", `이름이 「${EXAMPLE}」인 줄은 읽지 않아요. 고쳐 적거나 지워 주세요`], [], ["주의", "올리면 파일에 있는 날짜·이름의 보고는 파일 내용으로 바뀌어요."],
   ], [16, 100]);
   return wb;
 }
@@ -163,10 +165,10 @@ export const cellDate = (v: unknown) => {
   return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
 };
 
-export async function parseWorkbook(file: File, members: Member[], cfg: Config): Promise<ImportResult> {
-  const wb = XLSX.read(await file.arrayBuffer());
+export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[], cfg: Config): Promise<ImportResult> {
+  const wb = src instanceof Blob ? XLSX.read(await src.arrayBuffer()) : src;
   const ws = wb.Sheets["상세내역"];
-  if (!ws) throw new Error("「상세내역」 시트가 없어요. 빈 양식을 내려받아 그 모양대로 채워 주세요");
+  if (!ws) throw new Error("「상세내역」 시트가 없어요. 빈양식을 내려받아 그 모양대로 채워 주세요");
   const all = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: false });
   const head = (all[0] ?? []).map(h => String(h ?? "").trim());
   const col = (name: string) => { const i = head.indexOf(name); return i >= 0 ? i : DETAIL_HEAD.indexOf(name) < 8 ? DETAIL_HEAD.indexOf(name) : -1; };
@@ -180,6 +182,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
   const pt = (x: unknown) => (s(x) === "입원" ? "입원" : s(x) === "외래" ? "외래" : "") as "" | "입원" | "외래";
   all.slice(1).forEach((r, i) => {
     const [d, name, item, patient, kind, sub, text, value, type, pick, exp] = at.map(j => (j >= 0 ? r[j] : ""));
+    if (s(name) === EXAMPLE) return;
     const date = cellDate(d);
     const id = byName.get(s(name));
     if (!date || !id) { problems.push(`${i + 2}행: ${!date ? "날짜" : `이름 「${s(name)}」`}을 알 수 없어요`); return; }

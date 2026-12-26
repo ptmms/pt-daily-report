@@ -4,35 +4,33 @@ import Calendar from "../components/Calendar";
 import LeaveUsage from "../components/LeaveUsage";
 import CompPanel, { CompSumText } from "../components/CompPanel";
 import { type DutyData, DutyCount, DutyMaker } from "../components/SaturdayPanel";
+import ExcelBar from "../components/ExcelBar";
 import { inputCls } from "../components/fields";
-import { type DateRange, HALF_COLOR, HALF_LABEL, type Half, type HalfLeave, type Leave, type LeaveMemo, type Member, type TeamEvent, WEEKDAYS, addDays, datesBetween, inRanges, isSaturday, personColors, rangeDates, shiftRange } from "../domain";
-import { COMP_LABEL, COMP_MAX, type CompData, type CompKind, type CompRow, hoursText } from "../comp";
+import { type DateRange, HALF_COLOR, type Half, type Member, WEEKDAYS, addDays, datesBetween, inRanges, isSaturday, periodRange, personColors, rangeDates, shiftRange } from "../domain";
+import { COMP_LABEL, COMP_MAX, type CompData, type CompKind, hoursText } from "../comp";
 import { holidayOf } from "../holidays";
-import { type BirthDate, type Birthday, LUNAR_YEARS, birthText, birthdayIn, birthdaysIn, monthDays, solarToLunar } from "../lunar";
+import { type BirthDate, type Birthday, LUNAR_YEARS, birthText, birthdayIn, monthDays, solarToLunar } from "../lunar";
 import { api } from "../lib/api";
 import { useDraft } from "../lib/draft";
+import { type Kind, KIND_LABEL, type LeaveData, NOTE_COLOR, type Row, type Type, birthRowsOf, compRows, dutyRows, inCell, leaveRows, loadLeaves, noteOf } from "../lib/leaveRows";
 import { useSession } from "../lib/session";
 
-type Kind = "leave" | Half | "comp" | "event" | "memo" | "duty" | "birthday";
-type Type = "leave" | "half" | "event" | "memo" | "duty" | "birthday" | "comp";
-/** 휴가·반차·대체휴가·행사·메모·토요근무(duty)를 달력과 목록에서 같은 모양으로 다룬다. key 는 달력에서 끌 때 쓰는 번호다. */
-type Row = { key: number; type: Type; id: number; kind: Kind; member_id: number; name: string; part: string; start_date: string; end_date: string; text: string; /** 메모: 0 이면 나만 본다 */ shared?: number; bday?: Birthday; comp?: CompRow };
 /** 고치는 중인 일정. day 가 있으면 이어진 휴가에서 그날만 고른 것이다. */
 type From = { type: Type; id: number; day?: string };
 const KIND_ON: Record<Kind, string> = { leave: "bg-[#10263A] text-white", am: "bg-[#B45309] text-white", pm: "bg-[#4648A8] text-white", comp: "bg-[#2F6B3A] text-white", event: "bg-[#5B3FA0] text-white", memo: "bg-[#8A6A00] text-white", duty: "bg-[#1D4E89] text-white", birthday: "bg-[#B4236B] text-white" };
-const KIND_LABEL: Record<Kind, string> = { leave: "휴가", am: HALF_LABEL.am, pm: HALF_LABEL.pm, comp: "대체휴가", event: "행사", memo: "메모", duty: "토요근무", birthday: "생일" };
 /** 이름 대신 글을 보이는 일정(행사, 메모, 생일)의 색 */
 const NOTE: Record<"event" | "memo" | "birthday", { cls: string; color: string }> = {
-  event: { cls: "border-[#B7A6DE] bg-[#EFE9FB] text-[#46307A]", color: "#5B3FA0" },
-  memo: { cls: "border-[#E3CC73] bg-[#FFF9DB] text-[#5E4700]", color: "#8A6A00" },
-  birthday: { cls: "border-[#EBA9C7] bg-[#FDEFF6] text-[#8C1850]", color: "#B4236B" },
+  event: { cls: "border-[#E0D9F1] bg-[#F9F7FD] text-[#6E5E99]", color: NOTE_COLOR.event },
+  memo: { cls: "border-[#F0E5BC] bg-[#FFFDF3] text-[#7F6B2C]", color: NOTE_COLOR.memo },
+  birthday: { cls: "border-[#F4D7E4] bg-[#FEF8FB] text-[#A04C73]", color: NOTE_COLOR.birthday },
 };
-const noteOf = (l: Pick<Row, "type">) => (l.type === "event" || l.type === "memo" || l.type === "birthday" ? l.type : undefined);
+/** 달력과 목록의 이름 색. 사람마다 다른 색은 남기되 회색을 섞어 눈이 편하게 한다. */
+const soft = (color: string) => `color-mix(in srgb, ${color} 62%, #56646F)`;
+/** 달력 칸 안의 작은 표시(오전·오후, 대체휴가 시간, 나만)를 옅게 */
+const tag = (color: string) => ({ color: `color-mix(in srgb, ${color} 80%, #56646F)`, background: `color-mix(in srgb, ${color} 11%, white)` });
 const MEMO = "휴가자는 휴가를 기입해야만, 보고 누락에 대한 패널티를 받지 않습니다.";
-const TYPES: Type[] = ["leave", "half", "event", "memo", "duty", "birthday", "comp"];
 /** 고치는 중에 서로 바꿀 수 있는 종류끼리 묶는다. 휴가와 반차만 서로 바뀐다. */
 const groupOf = (k: Kind) => (k === "am" || k === "pm" ? "leave" : k);
-const toRow = (type: Type, x: Pick<Row, "id" | "member_id" | "name" | "part" | "start_date" | "end_date"> & { kind: Kind; text?: string; shared?: number; bday?: Birthday; comp?: CompRow }): Row => ({ ...x, text: x.text ?? "", type, key: x.id * TYPES.length + TYPES.indexOf(type) });
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px] hover:border-[#0E6B78]";
 const short = (d: string) => `${Number(d.slice(0, 4))}.${Number(d.slice(5, 7))}.${Number(d.slice(8))} (${WEEKDAYS[new Date(`${d}T00:00:00Z`).getUTCDay()]})`;
 
@@ -52,20 +50,18 @@ export default function LeavePage() {
   const [onlyMine, setOnlyMine] = useState(false);
   /** 「선택한 항목만 보기」: 달력과 목록에 위에서 고른 종류만 */
   const [onlyKind, setOnlyKind] = useState(false);
+  /** 「선택한 항목만 보기」에서 고른 사람. 0 은 전체 */
+  const [whoOnly, setWhoOnly] = useState(0);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [span, setSpan] = useState({ from: addDays(today, -365), to: addDays(today, 730) });
   const [busy, setBusy] = useState(false);
+  /** 엑셀에 담을 기간 */
+  const [xlSpan, setXlSpan] = useState<"month" | "year">("month");
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
 
   const load = useCallback(async () => {
-    type Who = { name: string; part: string };
-    const r = await api<{ leaves: (Leave & Who)[]; halves: (HalfLeave & Who)[]; events: TeamEvent[]; memos: LeaveMemo[]; birthdays: Birthday[]; memoEditor: boolean }>(`/api/leaves?from=${span.from}&to=${span.to}`);
-    setMemoEditor(r.memoEditor); setBirths(r.birthdays);
-    setRows([
-      ...r.memos.map(e => toRow("memo", { ...e, kind: "memo", part: "" })),
-      ...r.events.map(e => toRow("event", { ...e, kind: "event", part: "" })), ...r.leaves.map(l => toRow("leave", { ...l, kind: "leave" })),
-      ...r.halves.map(h => toRow("half", { ...h, kind: h.half, start_date: h.day, end_date: h.day })),
-    ]);
+    const r = await api<LeaveData>(`/api/leaves?from=${span.from}&to=${span.to}`);
+    setMemoEditor(r.memoEditor); setBirths(r.birthdays); setRows(leaveRows(r));
   }, [span]);
   // 토요근무. 횟수는 보고 있는 해의 것이다.
   const year = month.slice(0, 4);
@@ -90,18 +86,18 @@ export default function LeavePage() {
 
   // 토요근무는 설정의 명단 순서(선임부터)로 늘어놓는다.
   const order = useMemo(() => new Map(members.map((m, i) => [m.id, i])), [members]);
-  const birthRows = useMemo(() => births.flatMap(b => birthdaysIn(b, span.from, span.to).map(d => toRow("birthday", { id: b.id, member_id: b.member_id, name: b.by, part: "", text: b.name, kind: "birthday", start_date: d, end_date: d, bday: b }))), [births, span]);
-  const everyRow = useMemo(() => [...(rows ?? []), ...birthRows, ...(duty?.duties ?? []).map(d => toRow("duty", { ...d, kind: "duty", start_date: d.day, end_date: d.day })),
-    ...(comp?.entries ?? []).map(x => toRow("comp", { ...x, kind: "comp", text: x.reason, start_date: x.day, end_date: x.day, comp: x }))], [rows, birthRows, duty, comp]);
+  const birthRows = useMemo(() => birthRowsOf(births, span.from, span.to), [births, span]);
+  const everyRow = useMemo(() => [...(rows ?? []), ...birthRows, ...dutyRows(duty), ...compRows(comp)], [rows, birthRows, duty, comp]);
+  /** 「선택한 항목만 보기」로 고른 종류와 사람의 것인가. 행사·메모·생일은 사람으로 나누지 않는다. */
+  const seen = useCallback((l: Row) => !onlyKind || (l.kind === form.kind && (!whoOnly || !!noteOf(l) || l.member_id === whoOnly)), [onlyKind, form.kind, whoOnly]);
   // 날짜마다 보일 일정. 달력 칸마다 전체를 훑지 않게 한 번만 나눠 둔다.
   const byDay = useMemo(() => {
     const out = new Map<string, Row[]>();
-    for (const l of everyRow) if ((!onlyKind || l.kind === form.kind) && (!onlyMine || (!noteOf(l) && l.type !== "duty" && l.member_id === me?.id))) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
-    // 칸 안의 순서: 행사, 메모, 토요근무(명단 순서), 팀장, 먼저 넣은 휴가(번호 순), 대체휴가, 반차. 고친 휴가도 처음 넣은 번호를 이어받는다.
-    const rank = (l: Row) => (l.type === "event" ? 0 : l.type === "birthday" ? 0.2 : l.type === "memo" ? 0.5 : l.type === "duty" ? 0.7 : leads.has(l.member_id) ? 1 : l.type === "leave" ? 2 : l.type === "comp" ? 2.5 : 3);
-    for (const x of out.values()) x.sort((a, b) => rank(a) - rank(b) || (a.type === "duty" ? (order.get(a.member_id) ?? 999) - (order.get(b.member_id) ?? 999) : 0) || a.id - b.id);
+    for (const l of everyRow) if (seen(l) && (!onlyMine || (!noteOf(l) && l.type !== "duty" && l.member_id === me?.id))) for (const d of datesBetween(l.start_date, l.end_date)) { const x = out.get(d); if (x) x.push(l); else out.set(d, [l]); }
+    const by = inCell(leads, order);
+    for (const x of out.values()) x.sort(by);
     return out;
-  }, [everyRow, onlyMine, onlyKind, onlyKind && form.kind, me?.id, leads, order]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [everyRow, onlyMine, seen, me?.id, leads, order]);
 
   // 토요일 환자 부족 알림에서 「예」를 누르고 왔으면(?duty=날짜) 그 토요일을 골라 토요근무를 바로 고칠 수 있게 한다.
   const [query, setQuery] = useSearchParams(), dutyDay = query.get("duty") ?? "";
@@ -113,9 +109,26 @@ export default function LeavePage() {
     setQuery({}, { replace: true });
   }, [dutyDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 「전체」를 고른 채 나갔다가 돌아오면 다시 내 이름부터.
+  useEffect(() => { setForm(f => (f.memberId ? f : { ...f, memberId: me?.id ?? 0 })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!me) return null;
 
-  const reset = () => setForm({ ...blank, memberId: form.memberId, kind: form.kind });
+  const reset = () => setForm({ ...blank, memberId: onlyKind ? whoOnly : form.memberId, kind: form.kind });
+  /** 켜면 고른 종류의 모두를 보이고, 이름을 고르면 그 사람만 보인다. */
+  const toggleKind = () => {
+    const kind = onlyKind && !form.from && viewOnly && isDuty ? "leave" : form.kind;
+    setWhoOnly(0); setOnlyKind(!onlyKind);
+    setForm({ ...form, kind, memberId: form.from ? form.memberId : onlyKind ? form.memberId || me.id : 0 });
+  };
+  const pickWho = (id: number) => { setForm({ ...form, memberId: id }); if (onlyKind && !form.from) setWhoOnly(id); };
+  const nameSelect = (canAll: boolean) => (
+    <select value={canAll || onlyKind ? form.memberId : me.id} onChange={e => pickWho(Number(e.target.value))} title={onlyKind ? "고른 사람의 것만 보여요" : undefined} className={`${inputCls} w-40`}>
+      <option value={0}>전체</option>
+      {!members.some(m => m.id === me.id) && <option value={me.id}>{me.name}</option>}
+      {members.map(m => <option key={m.id} value={m.id}>{m.name}{m.part === "관리" ? "" : ` (${m.part})`}</option>)}
+    </select>
+  );
   const picked = (l: Row, day?: string) => form.from?.type === l.type && form.from.id === l.id && (!day || form.from.day === day);
   /** day 를 주면 여러 날 휴가에서 그날만 고른다. */
   const edit = (l: Row, day?: string) => {
@@ -151,7 +164,9 @@ export default function LeavePage() {
   const putComp = (l: { memberId: number; day: string; kind: CompKind; minutes: number; reason: string; id?: number }) => () => api("/api/comp", { method: "POST", json: l });
   /** 고른 종류를 볼 수만 있고 넣을 수는 없는가 */
   const viewOnly = (isComp && !comp?.canEdit) || (isDuty && !duty?.canEdit);
-  const ready = viewOnly ? false : isComp ? !!form.text.trim() && minutes > 0 && minutes <= COMP_MAX && form.ranges.length === 1 && !!form.ranges[0].start : isBirth ? !!form.text.trim() && !!bdate : form.ranges.length > 0 && form.ranges.every(r => r.start && r.end) && (!isNote || !!form.text.trim());
+  /** 넣을 사람을 정했는가. 「전체」로는 볼 수만 있고, 팀원은 자기 이름으로만 넣는다. */
+  const personOk = isNote || isBirth || (admin || isDuty || isComp ? form.memberId > 0 : !onlyKind || form.memberId === me.id);
+  const ready = viewOnly || !personOk ? false : isComp ? !!form.text.trim() && minutes > 0 && minutes <= COMP_MAX && form.ranges.length === 1 && !!form.ranges[0].start : isBirth ? !!form.text.trim() && !!bdate : form.ranges.length > 0 && form.ranges.every(r => r.start && r.end) && (!isNote || !!form.text.trim());
   /** keep: 입력하던 날짜를 그대로 둔다 */
   async function run(fn: () => Promise<unknown>, ok: string, keep = false) {
     setBusy(true); setMsg({});
@@ -192,12 +207,20 @@ export default function LeavePage() {
   // 매년 돌아오는 생일은 다음 한 번만 목록에 넣는다.
   const coming = new Map<number, string>();
   for (const l of birthRows) if (l.bday!.yearly && l.start_date >= today && l.start_date < (coming.get(l.id) ?? "9")) coming.set(l.id, l.start_date);
-  const list = [...everyRow.filter(l => l.type !== "birthday" && (l.type !== "duty" || (onlyKind && isDuty))), ...birthRows.filter(l => !l.bday!.yearly || coming.get(l.id) === l.start_date)].filter(l => (!onlyKind || l.kind === form.kind) && (past ? l.end_date < today : l.end_date >= today) && (!onlyMine || (!noteOf(l) && l.member_id === me.id)));
+  const list = [...everyRow.filter(l => l.type !== "birthday" && (l.type !== "duty" || (onlyKind && isDuty))), ...birthRows.filter(l => !l.bday!.yearly || coming.get(l.id) === l.start_date)].filter(l => seen(l) && (past ? l.end_date < today : l.end_date >= today) && (!onlyMine || (!noteOf(l) && l.member_id === me.id)));
   list.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.key - b.key);
   if (past) list.reverse();
 
   // 관리자는 모두의 소진율을, 팀원은 자기 것만 본다.
   const people = admin ? [...members].sort((a, b) => Number(b.role === "leader") - Number(a.role === "leader")) : [me];
+
+  // 엑셀: 보고 있는 달(또는 그 해)을 화면의 조건대로. 소진율은 그 해의 휴가로 센다.
+  const down = async () => {
+    const y = month.slice(0, 4), [from, to] = xlSpan === "year" ? [`${y}-01-01`, `${y}-12-31`] : periodRange("month", `${month}-01`, "", "");
+    const [x, all, { totals }] = await Promise.all([import("../lib/excelLeave"), loadLeaves(`${y}-01-01`, `${y}-12-31`), api<{ totals: Record<string, number> }>("/api/leaves/totals")]);
+    const about = [onlyMine && "내 휴가만", onlyKind && `${whoOnly ? `${members.find(m => m.id === whoOnly)?.name ?? me.name} ` : ""}${KIND_LABEL[form.kind]}만`].filter(Boolean).join(", ");
+    x.downloadLeave({ rows: all.rows, seen: l => seen(l) && (!onlyMine || (!noteOf(l) && l.type !== "duty" && l.member_id === me.id)), from, to, members, colorOf, me: me.id, about, people: admin ? members : [me], totals, sums: all.comp.sums, duty: all.duty.counts });
+  };
 
   return (
     <main className="mx-auto grid max-w-[1500px] grid-cols-[minmax(0,1fr)] gap-2.5 px-4 py-3 sm:px-6">
@@ -207,12 +230,13 @@ export default function LeavePage() {
           className={`rounded-md border px-3 py-1 text-[14px] font-semibold ${onlyMine ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyMine ? "모두 보기" : "내 휴가만 보기"}</button>
         {leader && duty && <button type="button" onClick={() => setMaking(true)} title={`${Number(month.slice(5))}월 토요일의 근무자를 공평하게 채워요`} className="rounded-md bg-[#1D4E89] px-3.5 py-1 text-[14px] font-semibold text-white hover:brightness-110">토요근무표 작성하기</button>}
         <span aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
+        <ExcelBar className="ml-auto" down={down} disabled={!rows || !members.length} side={<select aria-label="엑셀에 담을 기간" value={xlSpan} onChange={e => setXlSpan(e.target.value as "month" | "year")} className={`${inputCls} h-9 py-1 text-[14px]`}><option value="month">{Number(month.slice(5))}월</option><option value="year">{month.slice(0, 4)}년 전체</option></select>} />
       </div>
 
       <form onSubmit={e => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-lg bg-white px-4 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="grid min-w-0 justify-items-start gap-1.5">
-        <button type="button" aria-pressed={onlyKind} onClick={() => { if (onlyKind && !form.from && viewOnly && isDuty) setForm({ ...form, kind: "leave" }); setOnlyKind(v => !v); }} title={onlyKind ? "모든 종류를 다시 보여요" : "달력과 목록에 아래에서 고른 종류만 보여요"}
-          className={`rounded-md border px-3 py-0.5 text-[14px] font-semibold ${onlyKind ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyKind ? `✓ ${KIND_LABEL[form.kind]}만 보는 중` : "선택한 항목만 보기"}</button>
+        <button type="button" aria-pressed={onlyKind} onClick={toggleKind} title={onlyKind ? "모든 종류를 다시 보여요" : "달력과 목록에 아래에서 고른 종류만 보여요. 이름을 고르면 그 사람 것만 보여요"}
+          className={`rounded-md border px-3 py-0.5 text-[14px] font-semibold ${onlyKind ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyKind ? `✓ ${whoOnly && !isNote && !isBirth ? `${members.find(m => m.id === whoOnly)?.name ?? me.name} ` : ""}${KIND_LABEL[form.kind]}만 보는 중` : "선택한 항목만 보기"}</button>
         <div role="radiogroup" aria-label="종류" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE]">
           {([...(["leave", "am", "pm", "comp", "event", "birthday", "memo"] as Kind[]), ...(duty?.canEdit || onlyKind || isDuty ? ["duty" as const] : [])]).map(k => (
             // 고치는 중에는 휴가, 행사, 생일, 메모를 서로 바꾸지 않는다.
@@ -223,10 +247,7 @@ export default function LeavePage() {
         </div>
         {isComp ? <>
           <label className="grid gap-1 text-sm font-medium">이름
-            {comp?.canEdit ? <select value={form.memberId} onChange={e => setForm({ ...form, memberId: Number(e.target.value) })} className={`${inputCls} w-40`}>
-              {!members.some(m => m.id === form.memberId) && <option value={form.memberId}>{me.name}</option>}
-              {members.map(m => <option key={m.id} value={m.id}>{m.name}{m.part === "관리" ? "" : ` (${m.part})`}</option>)}
-            </select> : <span className="py-1.5 text-[15px] font-semibold">{me.name}</span>}
+            {comp?.canEdit ? nameSelect(true) : <span className="py-1.5 text-[15px] font-semibold">{me.name}</span>}
           </label>
           {comp?.canEdit && <>
             <div className="grid gap-1 text-sm font-medium">구분
@@ -287,12 +308,8 @@ export default function LeavePage() {
             </div>
           </div>
         </> : <label className="grid gap-1 text-sm font-medium">이름
-          {admin || (isDuty && duty?.canEdit) ? (
-            <select value={form.memberId} onChange={e => setForm({ ...form, memberId: Number(e.target.value) })} className={`${inputCls} w-40`}>
-              {!members.some(m => m.id === me.id) && <option value={me.id}>{me.name}</option>}
-              {members.map(m => <option key={m.id} value={m.id}>{m.name}{m.part === "관리" ? "" : ` (${m.part})`}</option>)}
-            </select>
-          ) : <span className="py-1.5 text-[15px] font-semibold">{me.name}</span>}
+          {admin || onlyKind || (isDuty && duty?.canEdit) ? nameSelect(admin || (isDuty && !!duty?.canEdit))
+          : <span className="py-1.5 text-[15px] font-semibold">{me.name}</span>}
         </label>}
         {isBirth || isComp || viewOnly ? null : one ? <>
           <label className="grid gap-1 text-sm font-medium">시작일
@@ -306,7 +323,7 @@ export default function LeavePage() {
             </ul>
           </div>
         )}
-        {!viewOnly && <button disabled={busy || !ready} className="rounded-md bg-[#0E6B78] px-4 py-2 text-[15px] font-semibold text-white disabled:opacity-50">{form.from ? "고친 내용 저장" : `${KIND_LABEL[form.kind]} 넣기`}</button>}
+        {!viewOnly && <button disabled={busy || !ready} title={personOk ? undefined : admin || isDuty || isComp ? "이름을 골라야 넣을 수 있어요" : "내 이름을 골라야 넣을 수 있어요"} className="rounded-md bg-[#0E6B78] px-4 py-2 text-[15px] font-semibold text-white disabled:opacity-50">{form.from ? "고친 내용 저장" : `${KIND_LABEL[form.kind]} 넣기`}</button>}
         {isComp ? comp && <CompSumText sum={comp.sums[who]} name={comp.canEdit ? members.find(m => m.id === who)?.name : undefined} /> : <p className="min-w-56 max-w-md flex-1 rounded-md border-l-4 border-[#D9962B] bg-[#FFF7E3] px-3 py-1.5 text-[14px] font-medium leading-snug text-[#6B4A00] [word-break:keep-all]">{MEMO}</p>}
         {form.from && <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-2 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => { const l = everyRow.find(x => picked(x)); if (l) remove(l, form.from?.day); }}>{form.from.day ? "이날만 지우기" : "지우기"}</button>}
         {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className={`${btn} py-2`}>취소</button>}
@@ -315,7 +332,7 @@ export default function LeavePage() {
       <div className="grid items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_13.5rem]">
       <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={ranges => { setMsg({}); if (isBirth) { const d = ranges[ranges.length - 1]?.start; if (d) birthOn(d); return; } if (isComp) { const d = ranges[ranges.length - 1]?.start; setForm(f => ({ ...f, ranges: d ? [{ start: d, end: d }] : [] })); return; } setForm(f => ({ ...f, ranges })); }} onRange={onRange} holiday={holidayOf}
         onMove={move} preview={(key, from, to) => { const l = everyRow.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
-        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border-2 border-[#F08C2E] bg-white" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#B7A6DE] bg-[#EFE9FB]" />행사</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#EBA9C7] bg-[#FDEFF6]" />생일</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#E3CC73] bg-[#FFF9DB]" />메모</span>{!!duty?.duties.length && <span className="inline-flex items-center gap-1.5"><span className="rounded border border-[#8FA9CC] bg-[#EAF0F8] px-1 text-[11px] font-semibold leading-4 text-[#1D4E89]">근무 이름</span>토요근무</span>}</>}>
+        extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#EDB27C] bg-[#FFF9F2]" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#E0D9F1] bg-[#F9F7FD]" />행사</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F4D7E4] bg-[#FEF8FB]" />생일</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F0E5BC] bg-[#FFFDF3]" />메모</span>{!!duty?.duties.length && <span className="inline-flex items-center gap-1.5"><span className="rounded border border-[#D3DEEC] bg-[#F7F9FC] px-1 text-[11px] leading-4 text-[#567195]">근무 이름</span>토요근무</span>}</>}>
         {d => {
           const all = byDay.get(d) ?? [], at = all.findIndex(l => l.type === "half" && !leads.has(l.member_id));
           // 반차는 칸의 아래쪽에 모은다.
@@ -323,11 +340,11 @@ export default function LeavePage() {
           return <div className="flex min-h-full flex-col justify-between gap-1">{parts.map((list, p) => <div key={p} className={`flex flex-wrap ${list[0]?.type === "duty" ? "gap-x-[3px] gap-y-1" : "gap-1"}`}>
             {list.map(l => {
               const own = l.member_id === me.id, can = canEdit(l), event = noteOf(l), on = picked(l) && inRanges(form.ranges, d);
-              const cls = `inline-flex max-w-full items-center gap-1 rounded border ${l.type === "duty" ? "min-w-[67px] justify-center px-[3px] text-[13px]" : "px-1.5 py-0.5 text-[14px]"} leading-tight ${event ? `w-full ${NOTE[event].cls}` : own ? (l.type === "duty" ? "border-[#F08C2E] font-semibold shadow-[inset_0_0_0_1px_#F08C2E]" : "!border-2 border-[#F08C2E] !px-[5px] !py-px font-bold") : "font-semibold"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
-              // 이름마다 통계와 같은 색. 옅은 바탕에서도 읽히게 글자만 조금 짙게 한다.
-              const color = colorOf(l), style = event ? undefined : { color: `color-mix(in srgb, ${color} 82%, black)`, background: `color-mix(in srgb, ${color} 13%, white)`, ...(own ? {} : { borderColor: `color-mix(in srgb, ${color} 45%, white)` }) };
-              const inside = event ? <><b className="shrink-0 text-[12px]">{KIND_LABEL[l.kind]}</b>{event === "memo" && !l.shared && <span className="shrink-0 rounded bg-[#8A6A00] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}{!!l.bday?.hidden && <span className="shrink-0 rounded bg-[#B4236B] px-1 text-[11px] font-semibold leading-4 text-white">나만</span>}<span className="truncate">{l.text}</span>{l.bday?.cal === "lunar" && <span className="shrink-0 text-[11px] font-normal">(음)</span>}</>
-                : <>{l.type !== "duty" && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} />}{l.type === "duty" ? <span className="whitespace-nowrap tracking-[-0.03em]"><span className="mr-[2px] text-[10px] font-medium opacity-80">근무</span>{l.name}</span> : <span className="min-w-[3em] text-center">{l.name}</span>}{l.comp && <span className="whitespace-nowrap rounded px-1 text-[11px] font-semibold leading-4 text-white tabular-nums" style={{ background: l.comp.kind === "earn" ? "#2F6B3A" : "#A8481F" }}>{l.comp.kind === "earn" ? "+" : "−"}{hoursText(l.comp.minutes)}</span>}{l.type === "half" && <span className="rounded px-1 text-[11px] font-semibold leading-4 text-white" style={{ background: HALF_COLOR[l.kind as Half] }}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
+              const cls = `inline-flex max-w-full items-center gap-1 rounded border ${l.type === "duty" ? "min-w-[67px] justify-center px-[3px] text-[13px]" : "px-1.5 py-0.5 text-[14px]"} leading-tight ${event ? `w-full ${NOTE[event].cls}` : own ? "border-[#EDB27C] font-medium" : "font-normal"} ${on ? "outline-2 outline-[#0E6B78]" : ""}`;
+              // 이름마다 통계와 같은 색을 회색과 섞어 옅게.
+              const color = colorOf(l), style = event ? undefined : { color: soft(color), background: `color-mix(in srgb, ${color} 5%, white)`, ...(own ? {} : { borderColor: `color-mix(in srgb, ${color} 20%, white)` }) };
+              const inside = event ? <><b className="shrink-0 text-[12px] font-medium">{KIND_LABEL[l.kind]}</b>{event === "memo" && !l.shared && <span className="shrink-0 rounded px-1 text-[11px] leading-4" style={tag("#8A6A00")}>나만</span>}{!!l.bday?.hidden && <span className="shrink-0 rounded px-1 text-[11px] leading-4" style={tag("#B4236B")}>나만</span>}<span className="truncate">{l.text}</span>{l.bday?.cal === "lunar" && <span className="shrink-0 text-[11px] font-normal">(음)</span>}</>
+                : <>{l.type !== "duty" && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: `color-mix(in srgb, ${color} 55%, white)` }} />}{l.type === "duty" ? <span className="whitespace-nowrap tracking-[-0.03em]"><span className="mr-[2px] text-[10px]">근무</span>{l.name}</span> : <span className="min-w-[3em] text-center">{l.name}</span>}{l.comp && <span className="whitespace-nowrap rounded px-1 text-[11px] leading-4 tabular-nums" style={tag(l.comp.kind === "earn" ? "#2F6B3A" : "#A8481F")}>{l.comp.kind === "earn" ? "+" : "−"}{hoursText(l.comp.minutes)}</span>}{l.type === "half" && <span className="rounded px-1 text-[11px] leading-4" style={tag(HALF_COLOR[l.kind as Half])}>{l.kind === "am" ? "오전" : "오후"}</span>}</>;
               const long = l.type === "leave" && l.start_date !== l.end_date, what = l.bday ? `생일 ${l.text} (${birthText(l.bday)}${l.bday.yearly ? ", 매년" : ""}${l.bday.hidden ? ", 나만보기" : ""})` : event ? `${KIND_LABEL[l.kind]} ${l.text} (${event === "memo" && !l.shared ? "나만 보기" : l.name})` : `${l.name} ${KIND_LABEL[l.kind]}${l.comp ? ` ${COMP_LABEL[l.comp.kind]} ${hoursText(l.comp.minutes)} · ${l.text}` : ""}`;
               return can
                 ? <button key={l.key} type="button" data-entry={l.bday ? undefined : l.key} title={`${what}\n누르면 고치기${l.bday ? "" : `${long ? ", 한 번 더 누르면 이날만" : ""}, 끌면 옮기기, Ctrl+끌면 복사`}`} aria-label={`${what} 고치기`} onClick={e => { e.stopPropagation(); press(l, d); }} style={style} className={`${cls} hover:brightness-95`}>{inside}</button>

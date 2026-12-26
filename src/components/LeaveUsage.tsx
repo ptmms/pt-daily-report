@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Member, datesBetween, num } from "../domain";
-import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
+import { workday } from "../lib/leaveRows";
 
 type Item = { type: string; member_id: number; start_date: string; end_date: string };
-/** 휴가로 세는 날인가. 주말과 공휴일은 쉬는 날이라 세지 않는다. */
-const workday = (d: string) => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w > 0 && w < 6 && !holidayOf(d); };
 
 /** 올해 휴가 소진율. 처음에는 오늘까지 쓴 것만, 「예정일 포함」을 누르면 올해 안에 넣어 둔 휴가까지 센다. */
 export default function LeaveUsage({ rows, people, today, colorOf }: { rows: Item[]; people: Pick<Member, "id" | "name">[]; today: string; colorOf: (id: number) => string }) {

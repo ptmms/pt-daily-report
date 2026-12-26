@@ -1,28 +1,36 @@
 // 치료항목 수가 엑셀(.xlsx). 올릴 때는 「치료항목 수가」 시트(없으면 첫 시트)를 읽는다. 치료 구분이 없는 예전 파일(치료항목·단가)도 읽는다.
 import * as XLSX from "xlsx";
-import { type Config, type Fee, feeKey, todayKst } from "../domain";
+import { type Config, type Fee, feeKey, mergeConfig, todayKst, won } from "../domain";
 import { feeRows } from "../components/FeeTable";
+import { api } from "./api";
 import { addSheet, download, newBook } from "./excel";
+import { type Plan, type Source, readBook, readRows, str } from "./excelPlan";
+import type { Sheet } from "./xl/book";
 
 const SHEET = "치료항목 수가";
 type Src = Pick<Config, "fees" | "rxGroups">;
 
-export function downloadFees(cfg: Src) {
+const HEAD = ["치료 구분", "치료항목", "풀네임", "코드", "금액(원)"], WIDTHS = [14, 18, 36, 16, 14];
+export function feeSheets(cfg: Src): Sheet[] {
   const wb = newBook(), { fees, rest } = feeRows(cfg);
-  addSheet(wb, SHEET, [["치료 구분", "치료항목", "풀네임", "코드", "금액(원)"], ...[...fees, ...rest].map(f => [f.group, f.name, f.full, f.code, f.price])], [14, 18, 36, 16, 14]);
-  download(wb, `치료항목수가_${todayKst()}.xlsx`);
+  addSheet(wb, SHEET, [HEAD, ...[...fees, ...rest].map(f => [f.group, f.name, f.full, f.code, f.price])], WIDTHS);
+  return wb;
 }
+export const downloadFees = (cfg: Src) => download(feeSheets(cfg), `치료항목수가_${todayKst()}.xlsx`);
+export const feeBlank = (cfg: Src): Sheet[] => {
+  const wb = newBook();
+  addSheet(wb, SHEET, [HEAD], WIDTHS);
+  addSheet(wb, "작성법", [["칸", "적는 법"], ["치료 구분", `${cfg.rxGroups.map(g => g.name).join(", ")} 가운데 하나. 비우면 이름이 같은 항목이 있는 구분 모두에 들어가요`], ["치료항목", "치료항목 이름"], ["풀네임, 코드", "비워도 돼요"], ["금액(원)", "숫자만. 비우면 0원이 돼요"], [], ["주의", "같은 항목은 금액·풀네임·코드가 파일 내용으로 바뀌고, 파일에 없는 항목은 그대로 둬요. 팀장만 올릴 수 있어요."]], [16, 90]);
+  return wb;
+};
 
 export type FeePlan = { /** 파일대로 고치고 더한 목록. 파일에 없는 항목은 그대로 있다. */ fees: Fee[]; added: Fee[]; changed: { from: Fee; to: Fee }[]; missing: Fee[]; same: number; problems: string[] };
 
 /** 파일을 읽어 지금 목록과 달라지는 것을 고른다. 저장은 하지 않는다. */
-export async function planFees(file: File, cfg: Src): Promise<FeePlan> {
-  if (file.size > 2_000_000) throw new Error("파일이 너무 커요. 2MB 까지만 불러올 수 있어요");
-  let wb: XLSX.WorkBook;
-  try { wb = XLSX.read(await file.arrayBuffer()); } catch { throw new Error("엑셀 파일을 읽을 수 없어요. .xlsx 파일인지 확인해 주세요"); }
-  const ws = wb.Sheets[SHEET] ?? wb.Sheets[wb.SheetNames[0]];
+export async function planFees(src: Source, cfg: Src): Promise<FeePlan> {
+  const wb = await readBook(src), ws = wb.Sheets[SHEET] ?? wb.Sheets[wb.SheetNames[0]];
   const rows = ws ? XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: true }) : [];
-  const str = (v: unknown) => String(v ?? "").trim(), head = (rows[0] ?? []).map(x => str(x).replace(/\s/g, "")), find = (...l: string[]) => head.findIndex(h => l.some(x => h.startsWith(x)));
+  const head = (rows[0] ?? []).map(x => str(x).replace(/\s/g, "")), find = (...l: string[]) => head.findIndex(h => l.some(x => h.startsWith(x)));
   const g = find("치료구분"), n = find("치료항목", "항목"), full = find("풀네임"), code = find("코드"), p = find("금액", "단가");
   if (n < 0 || p < 0) throw new Error("첫 줄에 「치료항목」과 「금액(원)」 칸이 있어야 해요. 내보내기로 받은 파일의 모양대로 적어 주세요");
 
@@ -56,4 +64,17 @@ export async function planFees(file: File, cfg: Src): Promise<FeePlan> {
   plan.added = [...got].filter(([k]) => !keys.has(k)).map(([, f]) => f);
   plan.fees.push(...plan.added);
   return plan;
+}
+
+/** 엑셀 메뉴의 올리기. 설정 화면과 달리 확인하면 바로 저장한다. 파일에 없는 항목은 지우지 않는다. */
+export async function feePlan(src: Source, onSaved: (c: Config) => void): Promise<Plan | null> {
+  const wb = await readBook(src), rows = readRows(wb, SHEET, []);
+  if (!rows) return null;
+  const cfg = mergeConfig((await api<{ config: Config }>("/api/config")).config), say = (f: Fee) => `${f.group ? `${f.group} ` : ""}${f.name} ${won(f.price)}${f.full ? ` · ${f.full}` : ""}${f.code ? ` · ${f.code}` : ""}`;
+  const p = rows.length ? await planFees(wb, cfg) : { fees: cfg.fees, added: [], changed: [], same: 0, problems: [] };
+  return {
+    title: SHEET, problems: p.problems, skipped: [], same: p.same, note: "설정의 치료항목 수가에 바로 저장돼요. 파일에 없는 항목은 그대로 둬요.",
+    lines: [...p.changed.map(c => ({ kind: "수정" as const, text: `${say(c.to)} (전: ${won(c.from.price)})` })), ...p.added.map(f => ({ kind: "추가" as const, text: say(f) }))],
+    save: async () => { onSaved(mergeConfig((await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: { fees: p.fees } } })).config)); return `치료항목 수가 ${p.changed.length + p.added.length}건을 저장했어요`; },
+  };
 }

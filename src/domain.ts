@@ -99,6 +99,8 @@ export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | 
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 export type Config = {
   journalItems: JournalItem[];
+  /** 팀장일지 처음 항목의 판(JOURNAL_V) */
+  journalV: number;
   journalEmojis: string[];
   items: CustomItem[]; fees: Fee[]; weights: Weights; lunch: { from: string; to: string };
   missedReasons: string[]; lunchItems: string[]; consultTopics: string[]; incidentItems: string[];
@@ -163,12 +165,20 @@ const fixMain = (x: string) => (x === "OS" ? "SO" : x === "CPT" ? "SP" : x);
 const fixTx = (x: string) => (x === "SE" ? "SP" : x);
 export const fixIncident = (x: string) => (x === "아차사고" ? "근접오류" : x);
 
-const JOURNAL_DEFAULT: [string, string, string, JournalRepeat?][] = [
-  ["memo", "메모필독", "#E03131"], ["holiday", "휴일근무", "#F59F00"], ["weekly", "주간반복", "#2F9E44", "week"], ["monthly", "월간반복", "#0CA678", "month"],
-  ["yearly", "년간반복", "#0B7285", "year"], ["notice", "공지", "#1C7ED6"], ["consult", "상담", "#D6336C"], ["edu", "교육", "#7048E8"], ["training", "훈련", "#AE3EC9"],
-  ["meeting", "회의", "#364FC7"], ["repair", "장비수리", "#A0522D"], ["stock", "장비입고", "#74B816"], ["discard", "장비폐기", "#868E96"], ["approve", "결제승인", "#E8590C"],
-  ["support", "지원", "#22B8CF"], ["academy", "산학", "#9775FA"], ["work", "업무", "#5C7080"], ["condolence", "조문", "#212529"], ["visit", "병문안", "#F783AC"],
+/** 팀장일지 「새로 적기」의 처음 항목. 안쪽 배열 하나가 화면의 한 줄이다. */
+const JOURNAL_DEFAULT: [string, string, string, JournalRepeat?][][] = [
+  [["holiday", "휴일근무", "#F59F00"], ["weekly", "주간반복", "#2F9E44", "week"], ["monthly", "월간반복", "#0CA678", "month"], ["yearly", "년간반복", "#0B7285", "year"], ["safety", "환자안전", "#E03131"]],
+  [["repair", "장비수리", "#A0522D"], ["stock", "장비입고", "#74B816"], ["discard", "장비폐기", "#868E96"], ["supply", "물품신청", "#C2871B"]],
+  [["dept", "부서관리", "#3B5BDB"], ["improve", "업무개선", "#1098AD"], ["facility", "시설개선", "#5F7A8C"], ["environ", "환경개선", "#37B24D"], ["assist", "부서지원", "#22B8CF"]],
+  [["plan", "기획업무", "#4263EB"], ["record", "실적관리", "#E8590C"], ["review", "실적분석", "#D9480F"], ["count", "통계작업", "#7950F2"]],
+  [["eduup", "교육△", "#7048E8"], ["edudown", "교육▽", "#9C6ADE"], ["consult", "상담", "#D6336C"], ["interview", "면담", "#C2255C"], ["payment", "결제", "#E67700"], ["complaint", "민원", "#C92A2A"]],
+  [["notice", "공지", "#1C7ED6"], ["training", "훈련", "#AE3EC9"], ["evaluate", "평가", "#0C8599"], ["meeting", "회의", "#364FC7"], ["workshop", "워크숍", "#66A80F"], ["academy", "산학", "#9775FA"], ["intern", "실습생", "#20A27A"], ["temp", "임시직", "#8D6E63"]],
+  [["work", "업무", "#5C7080"], ["trip", "출장", "#1971C2"], ["personal", "개인", "#A61E4D"], ["condolence", "조문", "#212529"], ["visit", "병문안", "#F783AC"], ["dues", "과비", "#B08900"], ["chief", "부서장", "#0B4F6C"]],
 ];
+/** 처음 항목에서 빠진 것(id → [이름, 색]). 예전에 이 항목으로 적은 일지는 이름과 색을 그대로 보인다. */
+export const JOURNAL_RETIRED: Record<string, [string, string]> = { memo: ["메모필독", "#E03131"], edu: ["교육", "#7048E8"], approve: ["결제승인", "#E8590C"], support: ["지원", "#22B8CF"] };
+/** 처음 항목의 판. 이 숫자보다 낮은 설정은 읽을 때 새 배치로 한 번 옮긴다. */
+const JOURNAL_V = 2;
 
 /** 줄이 정해지지 않은 항목은 앞에서부터 한 줄 너비만큼 채워 넣고, 빈 줄은 없앤다. 항목은 늘 줄 순서대로 둔다. */
 function withRows(list: (Omit<JournalItem, "row"> & { row?: unknown })[]): JournalItem[] {
@@ -185,7 +195,8 @@ function withRows(list: (Omit<JournalItem, "row"> & { row?: unknown })[]): Journ
 }
 
 export const DEFAULT_CONFIG: Config = {
-  journalItems: withRows(JOURNAL_DEFAULT.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "" }))),
+  journalItems: JOURNAL_DEFAULT.flatMap((l, row) => l.map(([id, name, color, repeat]) => ({ id, name, color, repeat: repeat ?? "", row }))),
+  journalV: JOURNAL_V,
   journalEmojis: EMOJI_DEFAULT,
   items: [],
   fees: [],
@@ -311,6 +322,16 @@ const journalItems = (v: unknown): JournalItem[] => {
     .filter(x => x.id && x.name && !seen.has(x.id) && !!seen.add(x.id)).slice(0, 100));
 };
 
+/** 새 배치로 한 번 옮긴다. 이름이 같은 항목은 쓰던 색과 반복을 이어받고, 빠진 처음 항목은 치우고, 직접 만들거나 이름을 바꾼 항목은 맨 아랫줄에 남긴다. */
+function moveJournal(old: JournalItem[]): JournalItem[] {
+  const byName = new Map(old.map(x => [x.name, x])), used = new Set<string>();
+  const base = DEFAULT_CONFIG.journalItems.map(x => { const o = byName.get(x.name); if (o) used.add(o.id); return o ? { ...o, row: x.row } : x; });
+  const rest = old.filter(x => !used.has(x.id) && JOURNAL_RETIRED[x.id]?.[0] !== x.name).map(x => ({ ...x, row: JOURNAL_DEFAULT.length }));
+  // 이름을 바꿔 쓰던 처음 항목은 번호를 그대로 지키고, 같은 번호의 새 항목에는 다른 번호를 준다.
+  const kept = new Set([...used, ...rest.map(x => x.id)]);
+  return [...base.map(x => (!used.has(x.id) && kept.has(x.id) ? { ...x, id: `${x.id}-2` } : x)), ...rest];
+}
+
 const journalEmojis = (v: unknown): string[] =>
   Array.isArray(v) ? [...new Set(v.map(x => String(x).trim()))].filter(x => x.length <= 24 && /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3)/u.test(x)).slice(0, 60) : EMOJI_DEFAULT;
 
@@ -324,7 +345,8 @@ const days1 = (v: unknown) => Math.min(999, Math.max(0, Math.round((Number(v) ||
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
   const c = raw ?? {}, rx = groups(c.rxGroups);
   return {
-    journalItems: journalItems(c.journalItems),
+    journalItems: Array.isArray(c.journalItems) && (Number(c.journalV) || 0) < JOURNAL_V ? moveJournal(journalItems(c.journalItems)) : journalItems(c.journalItems),
+    journalV: JOURNAL_V,
     journalEmojis: journalEmojis(c.journalEmojis),
     items: Array.isArray(c.items) ? c.items : DEFAULT_CONFIG.items,
     fees: cleanFees(c.fees, rx),
@@ -862,7 +884,7 @@ export const MENU_HELP: Record<Menu, string> = {
   admin: "모두의 하루 보고를 한 표로 모아 봐요. 팀원은 보기만 하고 고칠 수 없어요.",
   stats: "기간과 치료실, 치료사를 골라 항목별 그래프와 표를 봐요.",
   analysis: "팀, 파트, 개인별로 지난 기간이나 전년과 견주어 분석해요.",
-  excel: "보고 자료를 엑셀 파일로 내려받아요. 올리기는 팀장과 위임 관리자만 할 수 있어요.",
+  excel: "메뉴마다의 엑셀을 한곳에서 내려받고 올려요. 볼 수 있는 메뉴의 자료만 나오고, 올리기는 그 메뉴를 고칠 수 있는 만큼만 돼요.",
   settings: "팀원, 권한, 치료항목, 수가, 점수 기준을 봐요. 팀원은 읽기만 하고 바꾸기는 팀장만 해요.",
 };
 /** 설정에서 따로 켜 주는 고치기 권한. 처음에는 아무도 없다. menu 는 그 메뉴에 권한자임을 표시하는 곳. */

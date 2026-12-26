@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -499,27 +499,55 @@ app.get("/journal/stamp", async c => {
   ]);
   return c.json({ stamp: r.map(x => { const v = (x.results[0] ?? {}) as { n?: number; t?: number | string }; return `${v.n ?? 0}:${v.t ?? ""}`; }).join("|") });
 });
-async function checkJournal(c: Context<Env>) {
+type JournalValues = [string, string, string, string, JournalRepeat, string | null, string];
+/** 저장할 값들. 잘못됐으면 까닭을 글로 돌려준다. */
+function journalRows(b: Record<string, unknown>): JournalValues[] | string {
   // 새로 적을 때는 여러 날(dates)을 한꺼번에 보낼 수 있다. 날마다 따로 저장해 하나씩 고치고 지울 수 있게 한다.
-  const b = await body(c), dates = Array.isArray(b.dates) ? [...new Set(b.dates)] : [b.date], repeat = cleanRepeat(b.repeat), until = repeat && b.until ? b.until : null;
+  const dates = Array.isArray(b.dates) ? [...new Set(b.dates)] : [b.date], repeat = cleanRepeat(b.repeat), until = repeat && b.until ? b.until : null;
   const item = clean(b.item, 40), itemName = clean(b.itemName, 20), text = clean(b.text, 4000);
-  if (!dates.length || !dates.every(realDate)) return { res: bad(c, "날짜를 골라 주세요") };
-  if (dates.length > 366) return { res: bad(c, "일지는 한 번에 366일까지만 넣을 수 있어요") };
-  if (!item || !itemName) return { res: bad(c, "항목을 골라 주세요") };
-  if (until !== null && (!realDate(until) || dates.some(d => until < d))) return { res: bad(c, "반복이 끝나는 날을 확인해 주세요") };
+  if (!dates.length || !dates.every(realDate)) return "날짜를 골라 주세요";
+  if (dates.length > 366) return "일지는 한 번에 366일까지만 넣을 수 있어요";
+  if (!item || !itemName) return "항목을 골라 주세요";
+  if (until !== null && (!realDate(until) || dates.some(d => until < d))) return "반복이 끝나는 날을 확인해 주세요";
   const t = now();
-  return { rows: dates.map(d => [d, item, itemName, text, repeat, until, t]) };
+  return dates.map(d => [d, item, itemName, text, repeat, until, t]);
 }
+async function checkJournal(c: Context<Env>): Promise<{ res: Response; rows?: undefined } | { res?: undefined; rows: JournalValues[] }> {
+  const rows = journalRows(await body(c));
+  return typeof rows === "string" ? { res: bad(c, rows) } : { rows };
+}
+const addJournal = (db: D1Database, v: JournalValues) => db.prepare("INSERT INTO journal (work_date, item, item_name, text, repeat, repeat_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...v);
+const PUT_JOURNAL = "UPDATE journal SET work_date = ?, item = ?, item_name = ?, text = ?, repeat = ?, repeat_until = ?, updated_at = ? WHERE id = ?";
 app.post("/journal", async c => {
   const x = await checkJournal(c);
   if (x.res) return x.res;
-  await c.env.DB.batch(x.rows.map(v => c.env.DB.prepare("INSERT INTO journal (work_date, item, item_name, text, repeat, repeat_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...v)));
+  await c.env.DB.batch(x.rows.map(v => addJournal(c.env.DB, v)));
   return c.json({ ok: true }, 201);
+});
+/** 엑셀에서 고친 줄(id 있음)과 새 줄을 한꺼번에 저장한다. 하나라도 잘못되면 아무것도 저장하지 않는다. */
+app.post("/journal/import", async c => {
+  const b = await body(c), db = c.env.DB, t = now(), entries = (Array.isArray(b.entries) ? b.entries : []) as Record<string, unknown>[], goals = (Array.isArray(b.goals) ? b.goals : []) as Record<string, unknown>[];
+  if (!entries.length && !goals.length) return bad(c, "반영할 내용이 없어요");
+  if (entries.length > 500 || goals.length > 500) return bad(c, "한 번에 500건까지만 넣을 수 있어요");
+  const stmts: D1PreparedStatement[] = [];
+  for (const x of entries) {
+    const v = journalRows(x);
+    if (typeof v === "string") return bad(c, v);
+    stmts.push(x.id === undefined ? addJournal(db, v[0]) : db.prepare(PUT_JOURNAL).bind(...v[0], Number(x.id)));
+  }
+  for (const g of goals) {
+    const text = clean(g.text, 200);
+    if (!ymOk(g.month) || !text) return bad(c, "중점사항의 달과 내용을 확인해 주세요");
+    stmts.push(g.id === undefined ? db.prepare("INSERT INTO goals (month, text, yearly, updated_at) VALUES (?, ?, ?, ?)").bind(g.month, text, g.yearly ? 1 : 0, t)
+      : db.prepare("UPDATE goals SET text = ?, yearly = ?, updated_at = ? WHERE id = ?").bind(text, g.yearly ? 1 : 0, t, Number(g.id)));
+  }
+  await db.batch(stmts);
+  return c.json({ saved: stmts.length }, 201);
 });
 app.put("/journal/:id", async c => {
   const x = await checkJournal(c);
   if (x.res) return x.res;
-  const r = await c.env.DB.prepare("UPDATE journal SET work_date = ?, item = ?, item_name = ?, text = ?, repeat = ?, repeat_until = ?, updated_at = ? WHERE id = ?").bind(...x.rows[0], Number(c.req.param("id"))).run();
+  const r = await c.env.DB.prepare(PUT_JOURNAL).bind(...x.rows[0], Number(c.req.param("id"))).run();
   return r.meta.changes ? c.json({ ok: true }) : bad(c, "이미 지워진 일지예요", 404);
 });
 app.delete("/journal/:id", async c => {

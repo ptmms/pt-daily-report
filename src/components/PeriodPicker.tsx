@@ -11,18 +11,18 @@ const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] fo
  * 날짜를 고르지 않으면 오늘이 든 주(월~일)·달·분기·해이고, 날짜를 고르면 그날부터 7일·한 달·석 달·1년이다.
  * 「오늘까지」는 고른 날짜를 그대로 두고 끝만 오늘로 바꾼다.
  */
-export function usePeriod(first: Period = "month", days = 30, date = "") {
+export function usePeriod(first: Period = "month", days = 30, date = "", /** 엑셀에 옮기려고 정해진 기간만 그릴 때 */ fixed?: { from: string; to: string }) {
   const { today } = useSession();
   const [period, setPeriod] = useState<Period>(first);
   // date: 날짜 칸, picked: 직접 고른 날짜인가(아니면 달력의 주·달·분기·해), open: 끝을 오늘로
   const [at, setAt] = useState({ date, picked: !!date, open: false });
   const [custom, setCustom] = useState({ from: addDays(today, 1 - days), to: today });
   const base = at.date || today, open = at.open && at.picked && base <= today && period !== "custom";
-  const [from, to]: [string, string] = open ? [base, today] : at.picked ? spanOf(period, base, custom.from, custom.to) : periodRange(period, base, custom.from, custom.to);
+  const [from, to]: [string, string] = fixed ? [fixed.from, fixed.to] : open ? [base, today] : at.picked ? spanOf(period, base, custom.from, custom.to) : periodRange(period, base, custom.from, custom.to);
   return {
     period, base, picked: at.picked, open, custom, setCustom, from, to,
     /** 앞 기간을 셈할 때의 단위. 끝을 오늘로 바꾼 기간은 직접 정한 기간처럼 같은 길이로 견준다. */
-    unit: open ? "custom" as const : period,
+    unit: open || fixed ? "custom" as const : period,
     /** 고른 날짜는 그대로 두고, 고르지 않았으면 오늘로 돌아온다. */
     choose: (k: Period) => { setPeriod(k); setAt(a => (a.picked ? { ...a, open: false } : { date: "", picked: false, open: false })); },
     pick: (d: string) => setAt({ date: d, picked: true, open: false }),

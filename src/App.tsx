@@ -42,8 +42,7 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
   const closePaint = useCallback(() => setPaint(null), []);
   const tip = "끌어서 순서를 바꾸고, 두 번 눌러 글씨 색을 정할 수 있어요";
   return (
-    <div className="flex min-w-0 items-center gap-x-2 max-[1460px]:flex-col max-[1460px]:items-end">
-    <nav {...box} className="flex flex-wrap gap-0.5 rounded-lg bg-[#EFF5FA] px-1 py-[3px]" aria-label="메뉴">
+    <nav {...box} className="flex flex-wrap gap-x-[22px] gap-y-0.5 rounded-lg max-[1860px]:gap-x-[14px] max-[1560px]:gap-x-[10px] bg-[#EFF5FA] px-1 py-[3px]" aria-label="메뉴">
       {order.map((k, i) => (
         <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n${tip}` : tip} draggable={false}
           className={s => `relative touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
@@ -57,8 +56,6 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
       ))}
       {paint && <MenuColor key={paint.k} menu={paint.k} color={menuColors[paint.k] ?? ""} left={paint.left} top={paint.top} onPick={c => saveMenuColor(paint.k, c)} onClose={closePaint} />}
     </nav>
-    <p className="w-[5.2rem] shrink-0 text-[11px] leading-[13px] text-[#7C93A2] [word-break:keep-all] max-[1560px]:w-[4.8rem] max-[1560px]:text-[10px] max-[1560px]:leading-[12px] max-[1460px]:mt-0.5 max-[1460px]:w-auto max-[1460px]:text-[11px] min-[1860px]:w-auto">드래그해서 메뉴의 위치를 옮길 수 있습니다</p>
-    </div>
   );
 }
 

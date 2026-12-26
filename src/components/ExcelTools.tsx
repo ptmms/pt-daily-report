@@ -7,7 +7,7 @@ import type { ImportDiff, ImportResult } from "../lib/excel";
 const excel = () => import("../lib/excel");
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 
-/** 엑셀 내려받기·빈 양식·올리기 버튼 묶음. 현황판·통계·엑셀 화면이 같이 쓴다.
+/** 엑셀 내려받기·올리기·빈양식 버튼 묶음. 현황판·통계·엑셀 화면이 같이 쓴다.
  * 분석 화면은 make 로 만든 파일(분석 시트 + 상세내역)을 내려받는다. 올리면 지금 기록과 달라진 것만 보여 주고 반영한다. */
 export default function ExcelTools({ from, to, canUpload, onImported, large, make, disabled }: {
   from: string; to: string; canUpload: boolean; onImported?: () => void; large?: boolean; make?: () => Promise<void>; disabled?: boolean;
@@ -76,7 +76,7 @@ export default function ExcelTools({ from, to, canUpload, onImported, large, mak
             <input type="file" accept=".xlsx,.xls" className="sr-only" onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
         )}
-        <button onClick={template} disabled={!!busy} className={cls}>빈 양식</button>
+        <button onClick={template} disabled={!!busy} className={cls}>빈양식</button>
         {busy === "down" && make && <span role="status" className="text-[14px] text-[#5B7180]">화면과 그래프를 엑셀로 옮기는 중이에요. 긴 기간은 20초쯤 걸려요</span>}
         {msg.ok && <span className="text-[14px] text-[#0B6B4F]">{msg.ok}</span>}
         {msg.error && <span role="alert" className="text-[14px] text-[#A42A22]">{msg.error}</span>}

@@ -157,7 +157,7 @@ export function download(b: Book, name: string) {
 // --- 표 시트 ------------------------------------------------------------------------------------
 const LINE: Edge = { color: "DCE5EA", w: "thin" }, BOX = { top: LINE, right: LINE, bottom: LINE, left: LINE };
 const isHead = (row: Cell[]) => row.length > 1 && row.every(v => typeof v === "string") && row.filter(v => v !== "").length > 1;
-const lines = (v: Cell, wch: number) => String(v).split("\n").reduce((n, l) => n + Math.max(1, Math.ceil([...l].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x1100 ? 1.9 : 1.05), 0) / Math.max(1, wch - 1))), 0);
+export const lines = (v: Cell, wch: number) => String(v).split("\n").reduce((n, l) => n + Math.max(1, Math.ceil([...l].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x1100 ? 1.9 : 1.05), 0) / Math.max(1, wch - 1))), 0);
 /**
  * 줄 목록을 보기 좋은 표로. 첫 줄은 머리글이고, 빈 줄 뒤에는 새 표가 시작된다(글자뿐인 줄은 머리글, 한 칸뿐인 줄은 제목).
  * 올릴 때 읽는 시트도 이 함수로 만든다. 첫 줄과 칸의 자리는 바꾸지 않는다.

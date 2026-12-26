@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { type ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import ExcelTools from "../../components/ExcelTools";
 import { tab } from "../../components/tab";
@@ -24,6 +24,22 @@ const Shared = createContext<Ctx | null>(null);
 export const useAnalysis = () => useContext(Shared)!;
 
 
+/** 분석 화면들이 함께 쓰는 계산. 엑셀 메뉴도 같은 것으로 화면을 그린다. */
+export function analysisCtx(data: RangeData, prev: RangeData | null, d: { from: string; to: string; pf: string; pt: string; yearly: boolean; today: string; error?: string }): Omit<Ctx, "act"> {
+  const { from, to, pf, pt, yearly, today } = d;
+  return {
+    yearly, was: yearly ? "작년 같은 기간" : "지난 기간", unfinished: to > today, ready: true, error: d.error ?? "", cfg: data.config, data,
+    members: reportingMembers(data.members, data.reports).filter(m => m.role !== "leader" || data.config.leaderOn.analysis),
+    cur: { idx: dayIndex(data, from === to), dates: datesOf(from, to), from, to },
+    prev: prev ? { idx: dayIndex(prev, pf === pt), dates: datesOf(pf, pt), from: pf, to: pt } : null,
+  };
+}
+/** 정해진 기간의 분석을 엑셀에 옮길 때 쓰는 틀. 기타 활동도 같은 기간으로 보인다. */
+export function FixedAnalysis({ ctx, children }: { ctx: Omit<Ctx, "act">; children: ReactNode }) {
+  const span = usePeriod("custom", 30, "", ctx.cur);
+  return <Shared.Provider value={{ ...ctx, act: { span, data: ctx.data, error: "", reload: () => {} } }}>{children}</Shared.Provider>;
+}
+
 export default function AnalysisLayout() {
   const { today, admin, can } = useSession();
   const span = usePeriod("month", 30), { unit, from, to } = span;
@@ -33,16 +49,7 @@ export default function AnalysisLayout() {
   const prev = useRange(pf, pt);
   const actSpan = usePeriod("year", 30), act = useRange(actSpan.from, actSpan.to);
 
-  const ctx = useMemo<Omit<Ctx, "act"> | null>(() => {
-    if (!cur.data) return null;
-    const members = reportingMembers(cur.data.members, cur.data.reports).filter(m => m.role !== "leader" || cur.data!.config.leaderOn.analysis);
-    return {
-      yearly, was: yearly ? "작년 같은 기간" : "지난 기간", unfinished: to > today,
-      ready: true, error: cur.error, cfg: cur.data.config, members, data: cur.data,
-      cur: { idx: dayIndex(cur.data, from === to), dates: datesOf(from, to), from, to },
-      prev: prev.data ? { idx: dayIndex(prev.data, pf === pt), dates: datesOf(pf, pt), from: pf, to: pt } : null,
-    };
-  }, [cur.data, cur.error, prev.data, from, to, pf, pt, yearly, today]);
+  const ctx = useMemo(() => (cur.data ? analysisCtx(cur.data, prev.data, { from, to, pf, pt, yearly, today, error: cur.error }) : null), [cur.data, cur.error, prev.data, from, to, pf, pt, yearly, today]);
 
   const { draw, holder } = useScreens();
   // 모든 분석 화면과 그래프, 계산한 표를 담은 엑셀. 비교 기간까지 다 읽은 뒤에만 만든다.

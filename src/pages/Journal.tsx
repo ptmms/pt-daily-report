@@ -4,8 +4,9 @@ import GoogleSync from "../components/GoogleSync";
 import EmojiPicker from "../components/EmojiPicker";
 import JournalItemEditor from "../components/JournalItemEditor";
 import MonthGoals from "../components/MonthGoals";
+import ExcelBar from "../components/ExcelBar";
 import { inputCls } from "../components/fields";
-import { EMOJI, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
+import { EMOJI, JOURNAL_RETIRED, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
 import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
 import { readKeep, useDraft } from "../lib/draft";
@@ -26,6 +27,13 @@ const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
 const facesIn = (text: string) => (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(text) ? [...graphemes.segment(text)].map(s => s.segment).filter(s => /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(s)) : []);
 /** 항목 색을 옅게 깐 표시. 글자는 늘 짙은 색이라 어떤 색을 골라도 읽힌다. */
 const tint = (color: string, strong = false) => ({ background: `color-mix(in srgb, ${color} ${strong ? 26 : 13}%, white)`, borderColor: color });
+/** 달력 칸의 항목 이름. 세 글자부터는 작은 글자로 두 줄에 나눠, 줄 높이는 그대로 두고 자리를 적게 차지한다. */
+function CellName({ name }: { name: string }) {
+  const g = [...graphemes.segment(name)].map(s => s.segment);
+  if (g.length < 3) return <span>{name}</span>;
+  const at = Math.ceil(g.length / 2);
+  return <span aria-label={name} className="inline-block text-center align-middle text-[9.5px] leading-[9.5px] tracking-[-0.02em]">{g.slice(0, at).join("")}<br />{g.slice(at).join("")}</span>;
+}
 /** 저장할 항목과 글. */
 function written(f: { item: string; face: string[]; text: string }) {
   const rest = f.item ? f.face : f.face.slice(1);
@@ -62,6 +70,8 @@ export default function Journal() {
   const [notice, setNotice] = useState("");
   const [goalsKey, setGoalsKey] = useState(0);
   const [exportMsg, setExportMsg] = useState("");
+  /** 엑셀에 담을 기간 */
+  const [xlSpan, setXlSpan] = useState<"month" | "year">("month");
   // 마지막으로 읽은 변경 표식. 다른 곳에서 바뀌었는지 알 때 쓴다.
   const stampRef = useRef<string | null>(null);
   const [stamp, setStamp] = useState("");
@@ -143,7 +153,7 @@ export default function Journal() {
   const shownOnly = filtering ? only.filter(id => emojiOf(id) || items.some(x => x.id === id)) : [];
   const nameOf = (id: string) => emojiOf(id) || (items.find(x => x.id === id)?.name ?? "");
 
-  const look = (e: JournalEntry): JournalItem => emojiOf(e.item) ? { id: e.item, name: emojiOf(e.item), color: "#F0B429", repeat: "", row: 0 } : items.find(x => x.id === e.item) ?? { id: e.item, name: e.item_name, color: GONE, repeat: "", row: 0 };
+  const look = (e: JournalEntry): JournalItem => emojiOf(e.item) ? { id: e.item, name: emojiOf(e.item), color: "#F0B429", repeat: "", row: 0 } : items.find(x => x.id === e.item) ?? { id: e.item, name: e.item_name, color: JOURNAL_RETIRED[e.item]?.[1] ?? GONE, repeat: "", row: 0 };
   const on = (d: string) => { const l = byDay.get(d) ?? []; return shownOnly.length ? l.filter(e => shownOnly.includes(e.item) || faceMap.get(e.id)?.some(x => shownOnly.includes(EMOJI + x))) : l; };
   // 여러 날을 골랐으면 날짜 순서로 보이고, 반복 일지는 처음 나오는 날에 한 번만 보인다.
   const many = dates.length > 1, title = many ? `${dates.length}일 고름` : dateKo(date);
@@ -259,11 +269,18 @@ export default function Journal() {
 
   if (!allowed) return null;
 
+  const excel = () => import("../lib/excelJournal"), year = month.slice(0, 4);
+  const down = async () => (await excel()).downloadJournal(xlSpan === "year" ? `${year}-01-01` : `${month}-01`, xlSpan === "year" ? `${year}-12-31` : `${month}-01`, config);
+  const up = async (file: File) => { const p = await (await excel()).planJournal(file, config); if (!p) throw new Error("「팀장일지」나 「월별중점사항」 시트가 없어요. 엑셀을 내려받거나 빈양식을 받아 그 모양대로 적어 주세요"); return p; };
+  const blankFile = async () => { const [x, b] = await Promise.all([excel(), import("../lib/excel")]); b.download(x.journalBlank(config), "팀장일지_빈양식.xlsx"); };
+  const saved = async () => { setGoalsKey(k => k + 1); try { setEntries(await load()); await syncStamp(); } catch (e) { setMsg({ error: (e as Error).message }); } };
+
   return (
     <main className="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
       <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">팀장일지</h1>
       <p className="text-[14px] text-[#5B7180]">{leader ? "날짜를 누르거나 끌고(떨어진 날은 Ctrl) 항목을 골라 적어요. 팀장과 보기 권한을 준 사람만 볼 수 있어요. 항목을 두 번 누르면 이름과 색을 바꿔요." : "날짜를 누르면 그날 일지가 보여요. 읽기만 할 수 있어요."}</p>
+      <ExcelBar className="ml-auto self-center" down={down} up={leader ? up : undefined} blank={leader ? blankFile : undefined} onSaved={saved} side={<select aria-label="엑셀에 담을 기간" value={xlSpan} onChange={e => setXlSpan(e.target.value as "month" | "year")} className={`${inputCls} h-9 py-1 text-[14px]`}><option value="month">{Number(month.slice(5))}월</option><option value="year">{year}년 전체</option></select>} />
       </div>
       {notice && <p role="status" className="mt-2 rounded-md bg-[#E3F0F2] px-3 py-1.5 text-[14px] text-[#0B4F59]">{notice}</p>}
 
@@ -287,7 +304,7 @@ export default function Journal() {
                   const it = look(e);
                   return (
                     <li key={e.id} data-entry={e.id} title={`${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`truncate rounded-r border-l-[3px] px-1.5 py-px text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
-                      <b className={emojiOf(e.item) ? "emoji text-[15px]" : "font-semibold"}>{it.name}</b>{e.text && <span className="text-[#3B5566]"> {e.text}</span>}
+                      {emojiOf(e.item) ? <b className="emoji text-[15px]">{it.name}</b> : <CellName name={it.name} />}{e.text && <span className="text-[#3B5566]"> {e.text}</span>}
                     </li>
                   );
                 })}

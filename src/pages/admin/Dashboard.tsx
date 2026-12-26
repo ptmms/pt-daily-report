@@ -26,16 +26,16 @@ function TwoLines({ good, bad }: { good: number | string; bad: number | string }
 }
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
-export default function Dashboard() {
+export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해진 기간만 그릴 때 */ fixed?: { from: string; to: string } }) {
   const { me, today, admin, leader, can } = useSession();
   // 고치다 만 칸이 있으면(창이 꺼졌거나 다른 메뉴에 다녀온 경우) 그날 그 칸을 다시 펴 준다.
-  const [left] = useState(() => (admin && me ? readKeep<{ date: string; key: string; memberId: number }>(me.id, "board-open") : null));
-  const span = usePeriod("day", 30, left && left.date !== today ? left.date : ""), { from, to } = span;
+  const [left] = useState(() => (admin && me && !fixed ? readKeep<{ date: string; key: string; memberId: number }>(me.id, "board-open") : null));
+  const span = usePeriod("day", 30, left && left.date !== today ? left.date : "", fixed), { from, to } = span;
   const single = from === to;
   const { data, error, reload, busy, stale } = useRange(from, to, 20);
   const [open, setOpen] = useState<{ key: string; memberId: number } | null>(left);
   const [picked, setPicked] = useState<number[]>([]);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(!!fixed);
   const [countError, setCountError] = useState("");
   const page = useRef<HTMLElement>(null);
   // 지시사항은 하루 단위: 일별이면 그날, 기간이면 오늘로 보낸다.
