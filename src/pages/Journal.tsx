@@ -29,13 +29,16 @@ const facesIn = (text: string) => (/\p{Extended_Pictographic}|\p{Regional_Indica
 const tint = (color: string, strong = false) => ({ background: `color-mix(in srgb, ${color} ${strong ? 26 : 13}%, white)`, borderColor: color });
 /** 달력 칸에서 항목 이름이 놓이는 자리. 내용보다 아주 약간 진하고, 내용이 있으면 사이에 세로줄을 긋는다. */
 const tag = (color: string, line: boolean) => ({ background: `color-mix(in srgb, ${color} 21%, white)`, borderRight: line ? `1px solid color-mix(in srgb, ${color} 45%, white)` : undefined });
-/** 달력 칸의 항목 자리 너비(px). 네 글자(두 자씩 두 줄)가 기준이고 두 글자, 세 글자, 이모티콘도 모두 같다. */
+/** 달력 칸의 항목 자리 너비(px). 두 글자, 세 글자, 이모티콘이 모두 같다. */
 const TAG_WIDTH = 28;
-/** 달력 칸의 항목 이름. 세 글자까지 한 줄, 네 글자부터 두 줄로 나누고, 정해진 너비에 들어가게 글자 크기를 맞춘다. */
+/** 네 글자 항목을 달력에서만 줄여 쓰는 두 글자. 여기에 없는 네 글자 이름은 앞 두 글자를 쓴다(휴일근무 → 휴일). */
+const SHORT = new Map(Object.entries({ 장비수리: "수리", 장비입고: "입고", 장비폐기: "폐기", 업무개선: "개선", 부서지원: "지원", 실적분석: "분석" }));
+/** 달력 칸의 항목 이름. 네 글자는 두 글자로 줄이고, 다섯 글자부터는 두 줄로 나눈다. 정해진 너비에 들어가게 글자 크기를 맞춘다. */
 function CellName({ name }: { name: string }) {
-  const g = [...graphemes.segment(name)].map(s => s.segment), two = g.length > 3, row = two ? Math.ceil(g.length / 2) : g.length;
+  const full = [...graphemes.segment(name)].map(s => s.segment), g = full.length !== 4 ? full : SHORT.has(name) ? [...SHORT.get(name)!] : full.slice(0, 2);
+  const two = g.length > 3, row = two ? Math.ceil(g.length / 2) : g.length;
   const size = Math.min(two ? 9.5 : 12, Math.floor((TAG_WIDTH - 2) / (Math.max(row, 1) * 0.95) * 10) / 10);
-  return <span aria-label={name} className="text-center tracking-[-0.05em]" style={{ fontSize: size, lineHeight: two ? "9.5px" : undefined }}>{two ? <>{g.slice(0, row).join("")}<br />{g.slice(row).join("")}</> : name}</span>;
+  return <span aria-label={name} className="text-center tracking-[-0.05em]" style={{ fontSize: size, lineHeight: two ? "9.5px" : undefined }}>{two ? <>{g.slice(0, row).join("")}<br />{g.slice(row).join("")}</> : g.join("")}</span>;
 }
 /** 저장할 항목과 글. */
 function written(f: { item: string; face: string[]; text: string }) {
