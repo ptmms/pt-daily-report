@@ -11,10 +11,6 @@ import { itemHelp } from "../../lib/help";
 import { useCap } from "../../lib/xl/cap";
 
 export type Unit = "all" | "part" | "person";
-const LEADER_KEY = "pt.stats.leader";
-/** 「팀장 포함」을 켜 두었는가 */
-export const savedLeader = () => { try { return localStorage.getItem(LEADER_KEY) !== "0"; } catch { return true; } };
-export const keepLeader = (on: boolean) => { try { localStorage.setItem(LEADER_KEY, on ? "1" : "0"); } catch { /* 막힌 저장소 */ } };
 /** 통계에 나오는 사람. 팀장은 설정에서 보이기로 했고 「팀장 포함」을 켰을 때만 넣는다. */
 export const statMembers = (d: RangeData, withLeader: boolean) => d.members.filter(m => m.active !== 0 && ((withLeader && d.config.leaderOn.stats) || m.role !== "leader"));
 

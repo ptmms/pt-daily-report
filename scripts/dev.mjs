@@ -8,11 +8,12 @@ if (!ensureInstalled()) process.exit(1);
 
 mkdirSync("dist", { recursive: true });
 const procs = [];
-const run = (cmd, args) => { const p = spawn(cmd, args, { stdio: "inherit" }); procs.push(p); return p; };
+const run = (cmd, args, stdin = "inherit") => { const p = spawn(cmd, args, { stdio: [stdin, "inherit", "inherit"] }); procs.push(p); return p; };
 run(process.execPath, ["node_modules/vite/bin/vite.js", "--strictPort"]);
 run(process.execPath, ["scripts/db-init.mjs"]).on("exit", code => {
   if (code) console.error(`db-init exited ${code}; starting the API anyway`);
-  run(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "0.0.0.0", "--port", "8787"]);
+  // wrangler 가 키보드를 잡으면 Ctrl+C 가 wrangler 만 끄고 나머지는 켜진 채 남으므로 키보드를 주지 않는다.
+  run(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "0.0.0.0", "--port", "8787"], "ignore");
 });
 // 자동 문자: 켜져 있는 동안 1분마다 서버에 시각을 확인하게 한다. 서버가 아직 안 떴거나 실패하면 다음 번에 다시 한다.
 const tick = setInterval(() => { fetch("http://127.0.0.1:8787/api/sms-tick", { method: "POST", signal: AbortSignal.timeout(50_000) }).catch(() => {}); }, 60_000);

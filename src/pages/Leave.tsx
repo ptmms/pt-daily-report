@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import Calendar from "../components/Calendar";
 import LeaveUsage from "../components/LeaveUsage";
 import { type DutyData, DutyCount, DutyMaker } from "../components/SaturdayPanel";
@@ -93,6 +94,16 @@ export default function LeavePage() {
     for (const x of out.values()) x.sort((a, b) => rank(a) - rank(b) || (a.type === "duty" ? (order.get(a.member_id) ?? 999) - (order.get(b.member_id) ?? 999) : 0) || a.id - b.id);
     return out;
   }, [everyRow, onlyMine, me?.id, leads, order]);
+
+  // 토요일 환자 부족 알림에서 「예」를 누르고 왔으면(?duty=날짜) 그 토요일을 골라 토요근무를 바로 고칠 수 있게 한다.
+  const [query, setQuery] = useSearchParams(), dutyDay = query.get("duty") ?? "";
+  useEffect(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dutyDay) || !isSaturday(dutyDay)) return;
+    setOnlyMine(false); setMonth(dutyDay.slice(0, 7));
+    setForm(f => ({ ...f, from: null, kind: "duty", text: "", ranges: [{ start: dutyDay, end: dutyDay }] }));
+    setMsg({ ok: `${short(dutyDay)} 근무자를 조정해 주세요. 달력의 「근무」 이름을 누르면 바꾸거나 지울 수 있고, 이름을 골라 「토요근무 넣기」로 더해요` });
+    setQuery({}, { replace: true });
+  }, [dutyDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!me) return null;
 

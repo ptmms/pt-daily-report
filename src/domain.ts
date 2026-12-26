@@ -67,6 +67,12 @@ const EMOJI_DEFAULT = ["⭐", "❗", "✅", "📌", "📢", "📞", "📅", "⏰
 /** 팀장을 보일지 따로 정하는 메뉴 */
 export const LEADER_MENUS = { schedule: "전체스케줄", noshow: "부도율관리", stats: "통계", analysis: "분석" } as const;
 export type LeaderMenu = keyof typeof LEADER_MENUS;
+/**
+ * 토요일 환자 부족 알림. 금요일 time 이 되면 환자수가 count 명과 같거나 적을 때 팀장에게 묻는다.
+ * by: 세는 환자. fri 는 그 금요일의 스케줄, sat 은 다음 날 토요일의 스케줄.
+ */
+export type SatAlert = { on: boolean; time: string; count: number; by: "fri" | "sat" };
+export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 export type Config = {
   journalItems: JournalItem[];
   journalEmojis: string[];
@@ -92,6 +98,8 @@ export type Config = {
   personColors: Record<string, string>;
   /** 현황판 평균을 나누는 적용인원. "*" 는 모든 줄, 항목 키는 그 줄만. 없으면 표에 나온 사람 수. */
   boardCounts: Record<string, number>;
+  /** 금요일에 환자가 적으면 팀장에게 토요일 근무자를 조정할지 묻는 알림 */
+  satAlert: SatAlert;
   /** 팀장이 고친 입원환자 평균 치료일수. 0 이면 고치지 않은 것이고, 시작 전 보고로 계산한 stayAuto 를 쓴다(stayOf). */
   stayDays: number;
   /** 분석 금액에 곱할 날수: visits 는 입원환자 평균 치료일수, discharge 는 추가처방 후 퇴원일까지의 평균 */
@@ -171,6 +179,7 @@ export const DEFAULT_CONFIG: Config = {
   equipment: ["TTS(전)", "TTS1", "TTS2", "TTS3"].map((name, i) => ({ id: `tts${i}`, name, users: [] })),
   personColors: {},
   boardCounts: {},
+  satAlert: { on: true, time: "15:00", count: 50, by: "fri" },
   stayDays: 0,
   stayMode: "visits",
   stayRx: 0,
@@ -264,6 +273,10 @@ const journalItems = (v: unknown): JournalItem[] => {
 const journalEmojis = (v: unknown): string[] =>
   Array.isArray(v) ? [...new Set(v.map(x => String(x).trim()))].filter(x => x.length <= 24 && /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3)/u.test(x)).slice(0, 60) : EMOJI_DEFAULT;
 
+const cleanSatAlert = (v: Partial<SatAlert> | undefined): SatAlert => {
+  const d = DEFAULT_CONFIG.satAlert, n = Math.floor(Number(v?.count ?? d.count));
+  return { on: v?.on !== false, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.time)) ? String(v!.time) : d.time, count: Number.isFinite(n) ? Math.min(999, Math.max(0, n)) : d.count, by: v?.by === "sat" ? "sat" : "fri" };
+};
 const days1 = (v: unknown) => Math.min(999, Math.max(0, Math.round((Number(v) || 0) * 10) / 10));
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
   const c = raw ?? {}, rx = groups(c.rxGroups);
@@ -290,6 +303,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     equipment: cleanEquipment(c.equipment) ?? DEFAULT_CONFIG.equipment,
     personColors: cleanColors(c.personColors),
     boardCounts: cleanCounts(c.boardCounts),
+    satAlert: cleanSatAlert(c.satAlert),
     stayDays: days1(c.stayDays),
     stayMode: c.stayMode === "discharge" ? "discharge" : "visits",
     stayRx: days1(c.stayRx),
@@ -300,7 +314,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -330,6 +344,8 @@ export const emptyEnd = (): EndReport => ({
   am830: "", missed: [], extra: [], d3: 0, tetrax: 0, feedback: [], incidents: [], saturday: [], lunch: [], consults: [], activities: [], custom: {},
 });
 export const emptyStart = (): StartReport => ({ interval: 30, halfAm: false, halfPm: false, lunchOn: false, slots: {} });
+/** 인수인계 메모의 길이 */
+export const MEMO_MAX = 300;
 export const blankPatient = (): Patient => ({ name: "", type: "", tx: [] });
 export const blankRx = (group = ""): RxRow => ({ name: "", type: "", days: 0, bid: false, group, items: [], etc: "" });
 export const MAX_DAYS = 365;
@@ -344,7 +360,7 @@ export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -407,10 +423,10 @@ export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
 /** 같은 시간에 그 장비를 쓰는 환자들 */
 export const sameTime = <T extends { equip: string; from: number; to: number }>(l: T[], equip: string, from: number, to: number) => l.filter(u => u.equip === equip && u.from < to && from < u.to);
 
-/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시는 그날 것이라 버린다. */
+/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모는 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
-  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, ...p }) => p)])) };
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, ...p }) => p)])) };
 };
 
 /**
@@ -898,6 +914,21 @@ export type RxPrefs = { bundles: (RxBundle | null)[] };
 /** 맨 위 값은 추가처방, 토요외래와 점심시간 치료는 따로 저장한다. */
 export type Prefs = RxPrefs & { saturday: RxPrefs; lunch: RxPrefs };
 export const BUNDLES = 5;
+/** 화면에서 고른 것 가운데 어느 PC 에서 로그인해도 따라오는 것. 고른 적이 없으면 비어 있다. */
+export type UiPrefs = {
+  /** 전체스케줄의 장비사용 창 */ gear?: boolean;
+  /** 통계의 「팀장 포함」 */ statsLeader?: boolean;
+  /** 설정에서 펴 둔 칸 */ settingsOpen?: string[];
+  /** 문자·카카오톡에 적어 둔 내용 */ smsText?: string;
+};
+export function cleanUi(raw: unknown): UiPrefs {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof r.gear === "boolean" ? { gear: r.gear } : {}), ...(typeof r.statsLeader === "boolean" ? { statsLeader: r.statsLeader } : {}),
+    ...(Array.isArray(r.settingsOpen) ? { settingsOpen: [...new Set(r.settingsOpen.map(x => str(x).slice(0, 40)))].slice(0, 40) } : {}),
+    ...(typeof r.smsText === "string" ? { smsText: r.smsText.slice(0, 2000) } : {}),
+  };
+}
 export function cleanPrefs(raw: unknown): Prefs {
   const r = (raw ?? {}) as Record<string, unknown>;
   return { ...rxPrefs(r), saturday: rxPrefs(r.saturday), lunch: rxPrefs(r.lunch) };

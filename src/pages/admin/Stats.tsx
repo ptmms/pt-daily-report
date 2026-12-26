@@ -9,20 +9,19 @@ import { EXTRA_STATS, isRate } from "../../lib/extraStats";
 import { useScreens } from "../../components/Screens";
 import Tip from "../../components/Tip";
 import { useSession } from "../../lib/session";
-import { ALL, ALL_ITEMS, type Mode, StatBody, type Unit, chooseItem, keepLeader, savedLeader, seg, statMembers, statScreens, statView } from "./StatsView";
+import { ALL, ALL_ITEMS, type Mode, StatBody, type Unit, chooseItem, seg, statMembers, statScreens, statView } from "./StatsView";
 
 export default function Stats() {
-  const { admin, can } = useSession();
+  const { admin, can, ui, saveUi } = useSession();
   const [unit, setUnit] = useState<Unit>("all");
   const [part, setPart] = useState<string>(ALL);
   const [person, setPerson] = useState<number>(-1);
   const [item, setItem] = useState("extra");
-  const [withLeader, setWithLeader] = useState(savedLeader);
+  const withLeader = ui.statsLeader !== false;
   const toggleLeader = () => {
     const on = !withLeader;
-    setWithLeader(on);
     if (!on && data?.members.some(m => m.id === person && m.role === "leader")) setPerson(-1);
-    keepLeader(on);
+    saveUi({ statsLeader: on });
   };
   const [mode, setMode] = useState<Mode>("sum");
   const [dimSel, setDimSel] = useState("");

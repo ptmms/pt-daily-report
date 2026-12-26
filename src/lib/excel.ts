@@ -24,6 +24,8 @@ const IN_OFF = "쉬는 시간에 넣음";
 const MISSED = "미실시";
 /** 쓸 장비(값 칸). 「장비: TTS1」 */
 const EQUIP = /장비:\s*([^,]+)/;
+/** 인수인계 메모(값 칸의 맨 끝). 「메모: …」 */
+const MEMO = /(?:^|,\s*)메모:\s*([\s\S]*)$/;
 const equipIn = (v: string, cfg: Config) => { const name = EQUIP.exec(v)?.[1].trim(), id = name && cfg.equipment.find(e => e.name === name)?.id; return id ? { equip: id } : {}; };
 
 export function detailRows(date: string, name: string, startRaw: StartReport | undefined, endRaw: EndReport | undefined, att: number | undefined, cfg: Config): Cell[][] {
@@ -34,7 +36,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     const s = normalizeStart(startRaw);
     for (const [k, label] of Object.entries(FLAGS)) if (s[k as keyof typeof FLAGS]) out.push(row(L.startFlag, { value: label, sub: `${s.interval}분 텀` }));
     for (const [t, list] of Object.entries(s.slots).sort())
-      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx, value: [p.inOff && IN_OFF, p.missed && MISSED, p.equip && cfg.equipment.some(e => e.id === p.equip) && `장비: ${cfg.equipment.find(e => e.id === p.equip)!.name}`].filter(Boolean).join(", ") }));
+      for (const p of list) if (p.name.trim()) out.push(row(L.schedule, { kind: t, sub: `${s.interval}분 텀`, text: p.name, type: p.type, pick: p.tx, value: [p.inOff && IN_OFF, p.missed && MISSED, p.equip && cfg.equipment.some(e => e.id === p.equip) && `장비: ${cfg.equipment.find(e => e.id === p.equip)!.name}`, p.memo && `메모: ${p.memo}`].filter(Boolean).join(", ") }));
   }
   if (endRaw) {
     const e = normalizeEnd(endRaw);
@@ -204,8 +206,8 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
         break;
       }
       case L.schedule: {
-        const st = start();
-        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick), ...(s(value).includes(IN_OFF) ? { inOff: true as const } : {}), ...(s(value).includes(MISSED) ? { missed: true as const } : {}), ...equipIn(s(value), cfg) });
+        const st = start(), all = s(value), memo = MEMO.exec(all)?.[1].trim(), marks = all.replace(MEMO, "");
+        (st.slots[s(kind)] ??= []).push({ name: s(text), type: pt(type), tx: list(pick), ...(marks.includes(IN_OFF) ? { inOff: true as const } : {}), ...(marks.includes(MISSED) ? { missed: true as const } : {}), ...(memo ? { memo } : {}), ...equipIn(marks, cfg) });
         break;
       }
       case L.am830: end().am830 = s(value).toUpperCase() === "O" ? "O" : s(value).toUpperCase() === "X" ? "X" : ""; break;
@@ -261,7 +263,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
 function canon(kind: "start" | "end", data: unknown) {
   if (kind === "start") {
     const s = normalizeStart(data);
-    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx, !!p.inOff, !!p.missed, p.equip ?? ""])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
+    const slots = Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => p.name.trim()).map(p => [p.name.trim(), p.type, p.tx, !!p.inOff, !!p.missed, p.equip ?? "", p.memo?.trim() ?? ""])] as const).filter(([, l]) => l.length).sort(([a], [b]) => a.localeCompare(b));
     return JSON.stringify([slots.length || s.halfAm || s.halfPm || s.lunchOn ? s.interval : 0, s.halfAm, s.halfPm, s.lunchOn, slots]);
   }
   const e = normalizeEnd(data as Partial<EndReport>);

@@ -1,14 +1,14 @@
 // 토요근무표: 휴가 달력에 보이는 토요일 근무자. 만들기는 팀장, 추가·삭제·이동은 팀장과 설정에서 권한을 받은 팀원.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type Leave, type Member, addDays, addMonths, isSaturday } from "../src/domain";
+import { type Config, type Leave, type Member, addDays, addMonths, isSaturday, normalizeStart, schedulePatients, todayKst } from "../src/domain";
 import { holidayOf } from "../src/holidays";
 import { type Duty, LEADER_MAX, cleanSaturday, planSaturdays, saturdaysOf } from "../src/saturday";
 import { type Env, bad, clean, isDate, now, realDate, writeSetting } from "./lib";
 
-const SETTING = "saturday";
+const SETTING = "saturday", ANSWERED = "saturday_alert_answered";
 const monthOk = (v: string) => /^20\d\d-(0[1-9]|1[0-2])$/.test(v);
 
-export function saturdayRoutes({ leaderOnly, editors }: { leaderOnly: MiddlewareHandler<Env>; editors: (db: D1Database) => Promise<number[]> }) {
+export function saturdayRoutes({ leaderOnly, editors, readConfig }: { readConfig: (db: D1Database) => Promise<Config>; leaderOnly: MiddlewareHandler<Env>; editors: (db: D1Database) => Promise<number[]> }) {
   const app = new Hono<Env>();
   app.use("*", async (c, next) => (c.get("views").includes("leave") ? next() : bad(c, "휴가 보기 권한이 없어요", 403)));
   const canEdit = async (c: Context<Env>) => c.get("leader") || (await editors(c.env.DB)).includes(c.get("me").id);
@@ -28,6 +28,32 @@ export function saturdayRoutes({ leaderOnly, editors }: { leaderOnly: Middleware
       db.prepare(`SELECT member_id, COUNT(*) n FROM saturday_duty WHERE day BETWEEN ? AND ? ${leader ? "" : "AND member_id = ?"} GROUP BY member_id`).bind(`${year}-01-01`, `${year}-12-31`, ...(leader ? [] : [me])),
     ]);
     return c.json({ duties: d.results, counts: Object.fromEntries((n.results as { member_id: number; n: number }[]).map(x => [x.member_id, x.n])), canEdit: await canEdit(c), setting: leader ? await readSetting(db) : null });
+  });
+
+  // 금요일의 토요일 환자 부족 알림. 정한 시각이 지났고, 환자가 정한 수와 같거나 적고, 팀장이 아직 답하지 않았을 때만 show 가 참이다.
+  // preview 는 설정의 「미리 보기」: 시각·환자수와 상관없이 가장 가까운 지난 금요일(오늘 포함)의 숫자를 준다.
+  app.get("/alert", leaderOnly, async c => {
+    const db = c.env.DB, preview = c.req.query("preview") === "1", today = todayKst(), dow = new Date(`${today}T00:00:00Z`).getUTCDay(), off = (dow + 2) % 7;
+    if (off && !preview) return c.json({ show: false });
+    const cfg = await readConfig(db), a = cfg.satAlert, clock = new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16), day = addDays(today, -off), sat = addDays(day, 1);
+    if (!preview && (!a.on || clock < a.time)) return c.json({ show: false });
+    const [r, d, w] = await db.batch<Record<string, string>>([
+      db.prepare("SELECT r.work_date, r.data FROM reports r JOIN members m ON m.id = r.member_id AND m.active = 1 WHERE r.kind = 'start' AND r.work_date IN (?, ?) AND (m.role <> 'leader' OR ?)").bind(day, sat, cfg.leaderOn.schedule ? 1 : 0),
+      db.prepare("SELECT value FROM app_config WHERE key = ?").bind(ANSWERED),
+      db.prepare("SELECT m.name FROM saturday_duty s JOIN members m ON m.id = s.member_id AND m.active = 1 WHERE s.day = ? ORDER BY m.sort, m.id").bind(sat),
+    ]);
+    const count = (x: string) => { const l = r.results.filter(y => y.work_date === x); return { reports: l.length, patients: l.reduce((n, y) => { try { return n + schedulePatients(normalizeStart(JSON.parse(y.data)), cfg.lunch).length; } catch { return n; } }, 0) }; };
+    const fri = count(day), next = count(sat), n = a.by === "sat" ? next.patients : fri.patients, duty = w.results.map(x => x.name);
+    // 쉬는 금요일(스케줄을 낸 사람이 없음)과, 근무자가 없는 공휴일 토요일에는 묻지 않는다.
+    const show = n <= a.count && (a.by === "sat" || fri.reports > 0) && (duty.length > 0 || !holidayOf(sat)) && d.results[0]?.value !== JSON.stringify(day);
+    return c.json({ show: preview || show, day, sat, fri, next, duty, by: a.by, count: a.count });
+  });
+  // 「예」「아니오」 어느 쪽이든 답하면 그 금요일에는 다른 PC 에서도 다시 묻지 않는다.
+  app.post("/alert", leaderOnly, async c => {
+    const day = (await body(c)).day;
+    if (!realDate(day)) return bad(c, "날짜를 확인해 주세요");
+    await writeSetting(c.env.DB, ANSWERED, day);
+    return c.json({ ok: true });
   });
 
   // 「토요근무표 작성하기」: 그달(until 이 year 면 12월까지, all 이면 1월부터 12월까지)의 근무를 모두 지우고 공평하게 다시 채운다. 인원이 둘 다 0이면 지우기만 한다.

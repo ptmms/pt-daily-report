@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import Handover from "../components/Handover";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
 import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
 import { ApiError, api } from "../lib/api";
+import { memoSig } from "../lib/handover";
 import { type Missing, goMissing, missingItems } from "../lib/missing";
 import { useSession } from "../lib/session";
 
@@ -58,6 +60,7 @@ export default function Report() {
   const [asking, setAsking] = useState<"" | "end" | "type" | "lack" | "reply">("");
   const [waiting, setWaiting] = useState<Instruction[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [handing, setHanding] = useState(false);
   const editable = date >= today || admin, ahead = date > today;
 
   // 화면을 켜 둔 채 시간이 바뀌면 탭도 따라 바꾼다. 고치던 내용이 있으면 그대로 둔다.
@@ -78,7 +81,8 @@ export default function Report() {
   const off = useRef<Off>({ am: false, pm: false });
   // 지금 화면의 내용이 서버의 어느 것에서 시작했는가. 고치기 시작할 때 이 브라우저에도 적어 둔다.
   const sync = useRef<Sync>({ at: "", data: emptyStart() }), kept = useRef<string | null>(null), sentSig = useRef("");
-  const sigOf = (s: StartReport) => JSON.stringify(equipUses(s, config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type]));
+  /** 제출을 누르지 않아도 바로 보내는 것: 장비와 인수인계 메모 */
+  const sigOf = (s: StartReport) => JSON.stringify([equipUses(s, config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type]), memoSig(s)]);
   const setSync = (s: Sync, dirtyNow: boolean) => {
     sync.current = s;
     if (dirtyNow) { writeDraft(syncKey(me!.id, date), s); kept.current = s.at; } else { writeDraft(syncKey(me!.id, date), null); kept.current = null; }
@@ -134,7 +138,7 @@ export default function Report() {
       sentSig.current = remote && !map.start ? sigOf(remote.data) : ""; kept.current = null;
       if (ds) setSync(sync.current, true); else writeDraft(syncKey(me.id, date), null);
       if (clash) setFresh(remote);
-      if (joined || (!ds && remote && !map.start)) setNote("전체스케줄의 장비사용에서 바뀐 내용을 반영했어요.");
+      if (joined || (!ds && remote && !map.start)) setNote("전체스케줄이나 다른 PC에서 바뀐 내용을 반영했어요.");
       // 아직 안 낸 마감 보고에는 시작 전 보고의 미실시 체크를 채워 둔다.
       setEnd(begun && !map.end && date <= today ? { ...e, missed: syncMissed(e.missed, missedOf(begun, config.lunch)) } : e);
       if (begun) setStart(begun);
@@ -210,7 +214,7 @@ export default function Report() {
     writeDraft(draftKey(me!.id, date, "start"), s ? null : { ...r.data, off: off.current });
     sentSig.current = s ? "" : sigOf(r.data); setSync({ at: r.at, data: r.data }, !s);
     if (!saved.end) fillMissed(r.data);
-    setNote(!s ? "전체스케줄의 장비사용에서 바뀐 내용을 반영했어요." : s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
+    setNote(!s ? "전체스케줄이나 다른 PC에서 바뀐 내용을 반영했어요." : s.edited_by ? `${s.edited_by}님이 고친 스케줄을 불러왔어요.` : "다른 화면에서 바뀐 스케줄을 불러왔어요.");
   }
 
   // 미실시 환자의 사유와 외래·입원을, 다른 팀원이 먼저 적어 둔 것이 있으면 빈 칸에만 채운다. 이름마다 한 번만 묻는다.
@@ -236,11 +240,10 @@ export default function Report() {
   useEffect(() => { if (tab === "end" && autoNames) fillReasons(); }, [tab, autoNames, loaded, date]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { askedNames.current.clear(); setMissedFrom({}); }, [date]);
 
-  // 장비를 고르거나 지운 것은 제출을 누르지 않아도 전체스케줄의 장비사용에 바로 나온다.
-  // 이미 낸 보고는 그대로 다시 저장하고, 아직 안 낸 보고는 장비 목록만 따로 적어 둔다(낸 것으로 치지 않는다).
-  const gearNow = useMemo(() => equipUses(start, config.lunch), [start, config.lunch]);
-  const gearSig = useMemo(() => JSON.stringify(gearNow.map(u => [u.from, u.to, u.name, u.equip, u.type])), [gearNow]);
-  const savedSig = useMemo(() => saved.start && JSON.stringify(equipUses(normalizeStart(saved.start.data), config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type])), [saved.start, config.lunch]);
+  // 장비를 고르거나 지운 것과 인수인계 메모는 제출을 누르지 않아도 전체스케줄의 장비사용에 바로 나온다.
+  // 이미 낸 보고는 그대로 다시 저장하고, 아직 안 낸 보고는 시작 전 보고를 따로 적어 둔다(낸 것으로 치지 않는다).
+  const gearSig = useMemo(() => sigOf(start), [start, config.lunch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const savedSig = useMemo(() => saved.start && sigOf(normalizeStart(saved.start.data)), [saved.start, config.lunch]); // eslint-disable-line react-hooks/exhaustive-deps
   const pending = useRef<(() => void) | null>(null), day = useRef(date), sending = useRef(false);
   day.current = date;
   // 화면을 떠나거나 날짜를 바꿀 때 기다리던 것이 있으면 바로 보낸다(아래 효과보다 먼저 두어야 먼저 불린다).
@@ -267,7 +270,7 @@ export default function Report() {
             setSaved(s => ({ ...s, start: r.report }));
             setSync(ROW(r.report), now.current.start !== start);
             // 보내는 사이 더 고친 것이 없으면 다 저장된 것이다.
-            if (now.current.start === start) { setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me.id, date, "start"), null); setMsg({ ok: "장비사용이 바뀌어 시작 전 보고를 바로 저장했어요" }); }
+            if (now.current.start === start) { setDirty(d => ({ ...d, start: false })); writeDraft(draftKey(me.id, date, "start"), null); setMsg({ ok: "바뀐 내용을 시작 전 보고에 바로 저장했어요" }); }
           }
         }
         window.dispatchEvent(new Event("pt:equip"));
@@ -277,7 +280,7 @@ export default function Report() {
         if (e instanceof ApiError && e.status === 409) {
           const r = await readServer().catch(() => null);
           if (day.current === date) joinNow.current(r);
-        } else setMsg({ error: `장비사용에 바로 넣지 못했어요. ${(e as Error).message}` });
+        } else setMsg({ error: `바뀐 내용을 바로 저장하지 못했어요. ${(e as Error).message}` });
       } finally { sending.current = false; }
     };
     const timer = window.setTimeout(send, 600);
@@ -413,6 +416,12 @@ export default function Report() {
       {!editable && <p className="mt-3 rounded-md bg-[#EEF3F6] px-4 py-2 text-[15px] text-[#3B5566]">지난 날짜 보고서는 보기만 할 수 있어요. 고칠 내용은 팀장에게 알려 주세요.</p>}
       {note && tab === "start" && <p className="mt-3 rounded-md bg-[#E3F0F2] px-4 py-2 text-[15px] text-[#0B5862]">{note}</p>}
 
+      {tab === "start" && (
+        <div className="mt-3 flex flex-wrap items-center gap-2.5">
+          <button type="button" disabled={!loaded} onClick={() => setHanding(true)} className="rounded-md bg-[#10263A] px-4 py-1.5 text-[15px] font-semibold text-white hover:bg-[#1D3E5C] disabled:opacity-50">인수인계</button>
+          <span className="text-[14px] text-[#5B7180]">아래 스케줄에 적은 환자만 모아 메모를 달고 텍스트로 출력해요</span>
+        </div>
+      )}
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
           ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} halfLocked={leave || !!half} /></div>
@@ -431,6 +440,7 @@ export default function Report() {
           </div>
         </div>
       )}
+      {handing && <Handover start={start} config={config} title={`${dateKo(date)} ${me.part} ${me.name}`} file={`인수인계_${date}_${me.name}`} onChange={editable ? changeStart : undefined} onClose={() => setHanding(false)} />}
       {asking && <ConfirmSend key={asking} kind={asking} lack={lack} onGo={goLack} onClose={() => (asking === "lack" ? goLack() : asking === "reply" ? goReply() : setAsking(""))} onSend={() => { setAsking(""); if (asking === "reply") next(); else submit(); }}
         notes={asking === "reply" ? waiting.map(i => i.text) : []} names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
     </main>

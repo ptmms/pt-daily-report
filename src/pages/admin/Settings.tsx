@@ -10,6 +10,7 @@ import { api } from "../../lib/api";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import { newId } from "../../lib/id";
 import { useSession } from "../../lib/session";
+import SatAlertSetting from "../../components/SatAlertSetting";
 import EquipTable from "../../components/EquipTable";
 import type { DischargeStat, StayStat } from "../../stay";
 
@@ -33,8 +34,7 @@ function moveFees(fees: Fee[], was: RxGroup, now: RxGroup): Fee[] {
 }
 /** 메뉴 보기와 따로 주는 권한. need 는 먼저 볼 수 있어야 하는 메뉴. */
 
-const OPEN_KEY = "pt.settings.open";
-const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch"];
+const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch", "satalert"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
 function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
@@ -50,7 +50,7 @@ function Fold({ id, title, open, onToggle, locked, children }: { id: string; tit
 
 const stayCard = (on: boolean) => `rounded-lg border p-3 ${on ? "border-[#0E6B78] bg-[#F0F7F8] shadow-[inset_0_0_0_1px_#0E6B78]" : "border-[#C9D6DE] bg-white"}`;
 export default function Settings() {
-  const { me, leader, today, refresh, setConfig: setSessionConfig } = useSession(), id = me?.id ?? 0;
+  const { me, leader, today, refresh, ui, saveUi, setConfig: setSessionConfig } = useSession(), id = me?.id ?? 0;
   const [stay, setStay] = useState<(StayStat & { rx: DischargeStat }) | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [dels, setDels] = useState<Delegation[]>([]);
@@ -90,26 +90,30 @@ export default function Settings() {
     setMsg({});
     try { await fn(); setMsg({ ok }); await load(); } catch (e) { setMsg({ error: (e as Error).message }); }
   };
+  /** 저장된 설정과 달라진 칸만 */
+  const changed = (c: Config): Partial<Config> => {
+    const own = savedCfg.current as unknown as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "stayAuto" && k !== "stayRx" && JSON.stringify(v) !== JSON.stringify(own?.[k])));
+  };
   const patchCfg = (c: Config) => {
     setCfg(c); setCfgDirty(true);
-    const own = savedCfg.current as unknown as Record<string, unknown>, diff = Object.entries(c).filter(([k, v]) => k !== "stayAuto" && k !== "stayRx" && JSON.stringify(v) !== JSON.stringify(own?.[k]));
-    writeKeep(id, "settings", diff.length ? Object.fromEntries(diff) : null);
+    const diff = changed(c);
+    writeKeep(id, "settings", Object.keys(diff).length ? diff : null);
   };
   const dropCfg = () => { writeKeep(id, "settings", null); setCfg(savedCfg.current); setCfgDirty(false); setRestored(false); };
   const saveCfg = () => run(async () => {
-    const r = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: cfg } });
+    const r = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: cfg ? changed(cfg) : {} } });
     savedCfg.current = mergeConfig(r.config); writeKeep(id, "settings", null);
     setCfg(r.config); setSessionConfig(r.config); setCfgDirty(false); setRestored(false);
   }, "설정을 저장했어요");
 
-  // 펴 둔 칸을 이 브라우저에 기억해 다음에도 그대로 연다. 다른 화면에서 한 부분으로 바로 온 경우(#google)는 그 칸도 편다.
+  // 펴 둔 칸을 기억해 다음에(다른 PC 에서도) 그대로 연다. 다른 화면에서 한 부분으로 바로 온 경우(#google)는 그 칸도 편다.
   const [open, setOpenState] = useState<string[]>(() => {
-    let list: string[] = [];
-    try { const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]"); if (Array.isArray(v)) list = v.map(String); } catch { /* 막힌 저장소 */ }
+    const list = ui.settingsOpen ?? [];
     const hash = location.hash.slice(1);
     return FOLDS.includes(hash) && !list.includes(hash) ? [...list, hash] : list;
   });
-  const setOpen = (list: string[]) => { setOpenState(list); try { localStorage.setItem(OPEN_KEY, JSON.stringify(list)); } catch { /* 막힌 저장소 */ } };
+  const setOpen = (list: string[]) => { setOpenState(list); saveUi({ settingsOpen: list }); };
   const fold = { open, locked: !leader, onToggle: (id: string) => setOpen(open.includes(id) ? open.filter(x => x !== id) : [...open, id]) };
   const ready = !!cfg;
   useEffect(() => { if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [ready]);
@@ -527,6 +531,10 @@ export default function Settings() {
           <input type="time" aria-label="점심 끝" value={cfg.lunch.to} onChange={e => patchCfg({ ...cfg, lunch: { ...cfg.lunch, to: e.target.value } })} className={`${inputCls} w-32`} />
           <span className="text-sm text-[#5B7180]">스케줄 시간표에서 이 시간은 비워 둬요</span>
         </div>
+      </Fold>
+
+      <Fold id="satalert" title="토요일 환자 부족 알림" {...fold}>
+        <SatAlertSetting value={cfg.satAlert} onChange={satAlert => patchCfg({ ...cfg, satAlert })} />
       </Fold>
 
       {cfgDirty && (

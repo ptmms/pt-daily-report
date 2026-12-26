@@ -1,6 +1,6 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -17,7 +17,7 @@ app.use("*", async (c, next) => {
   c.header("x-robots-tag", "noindex");
 });
 
-// 첫 요청 때 팀원 명단을 만든다(팀원이 하나도 없을 때만).
+// 첫 요청 때 팀원 명단을 만든다(팀원이 하나도 없을 때만). 처음 요청이 한꺼번에 와도 명단이 두 번 들어가지 않게, 한 줄마다 지금 인원이 차례와 맞을 때만 넣는다.
 let seeded = false;
 app.use("*", async (c, next) => {
   if (!seeded) {
@@ -25,7 +25,7 @@ app.use("*", async (c, next) => {
     if (!row?.n) {
       const stmts = [];
       for (const [i, m] of SEED_MEMBERS.entries())
-        stmts.push(c.env.DB.prepare("INSERT INTO members (name, part, role, pin_hash, sort) VALUES (?, ?, ?, ?, ?)").bind(m.name, m.part, m.role, await hashSecret(DEFAULT_PIN), i));
+        stmts.push(c.env.DB.prepare("INSERT INTO members (name, part, role, pin_hash, sort) SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM members) = ?").bind(m.name, m.part, m.role, await hashSecret(DEFAULT_PIN), i, i));
       await c.env.DB.batch(stmts);
     }
     await prepare(c.env.DB);
@@ -192,7 +192,7 @@ app.use("/noshow", auth);
 app.use("/saturday/*", auth);
 app.use("/saturday", auth);
 app.route("/noshow", noshowRoutes({ readConfig, leaderOnly, grants: readEditors }));
-app.route("/saturday", saturdayRoutes({ leaderOnly, editors: db => readEditors(db, "saturday_editors") }));
+app.route("/saturday", saturdayRoutes({ leaderOnly, editors: db => readEditors(db, "saturday_editors"), readConfig }));
 // 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
 app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });
 
@@ -202,7 +202,7 @@ const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
   const has = await Promise.all(GRANTS.map(async g => (await readEditors(c.env.DB, g.key)).includes(c.get("me").id)));
   return GRANTS.filter((_, i) => has[i]).map(g => g.key);
 };
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth) }))), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth), ui: cleanUi(p.ui) }))), today: todayKst() }));
 
 // 마지막으로 확인한 뒤 내 권한에서 달라진 것. 처음 묻는 사람은 지금 권한을 적어 두기만 한다.
 app.get("/me/access", async c => {
@@ -247,10 +247,23 @@ async function readPrefs(db: D1Database, id: number): Promise<Record<string, unk
 const writePrefs = (db: D1Database, id: number, v: unknown) =>
   db.prepare("INSERT INTO member_prefs (member_id, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(id, JSON.stringify(v), now()).run();
+// 설정이나 내 화면 설정이 바뀌었는지 짧게 묻는다. 달라졌을 때만 화면이 다시 읽는다(다른 PC 에서 바꾼 것이 켜 둔 화면에도 나온다).
+app.get("/me/stamp", async c => {
+  const [a, b] = await c.env.DB.batch<{ t: string }>([
+    c.env.DB.prepare("SELECT updated_at t FROM app_config WHERE key = 'config'"),
+    c.env.DB.prepare("SELECT updated_at t FROM member_prefs WHERE member_id = ?").bind(c.get("me").id),
+  ]);
+  return c.json({ stamp: `${a.results[0]?.t ?? ""}|${b.results[0]?.t ?? ""}` });
+});
+app.put("/me/ui", async c => {
+  const id = c.get("me").id, old = await readPrefs(c.env.DB, id), ui = { ...cleanUi(old.ui), ...cleanUi((await body(c)).ui) };
+  await writePrefs(c.env.DB, id, { ...old, ui });
+  return c.json({ ui });
+});
 app.get("/me/prefs", async c => c.json({ prefs: cleanPrefs(await readPrefs(c.env.DB, c.get("me").id)) }));
 app.put("/me/prefs", async c => {
-  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs), { menu, menuColors, journalWidth } = await readPrefs(c.env.DB, id);
-  await writePrefs(c.env.DB, id, { ...prefs, menu, menuColors, journalWidth });
+  const id = c.get("me").id, prefs = cleanPrefs((await body(c)).prefs);
+  await writePrefs(c.env.DB, id, { ...(await readPrefs(c.env.DB, id)), ...prefs });
   return c.json({ prefs });
 });
 app.put("/me/menu", async c => {
@@ -777,7 +790,7 @@ app.put("/equip/:date", async c => {
   ]);
   const old = d.results[0], have = old && readDraft(old.data) ? old.updated_at : "";
   if (r.results.length || have !== String(b.base ?? "")) return bad(c, "그 사이 다른 화면에서 보고가 바뀌었어요", 409);
-  const keep = !!have || Object.values(start.slots).some(l => l.some(p => p.equip));
+  const keep = !!have || Object.values(start.slots).some(l => l.some(p => p.equip || p.memo));
   await db.batch([
     db.prepare("DELETE FROM equip_drafts WHERE work_date < ?").bind(addDays(todayKst(), -30)),
     ...(keep ? [putDraft(db, date, id, json, t)] : []),
@@ -1079,8 +1092,9 @@ app.put("/admin/viewers", leaderOnly, beforeAccess, async c => {
 // --- 팀장 전용 설정 ---------------------------------------------------------------------------
 app.put("/admin/config", leaderOnly, async c => {
   // 일지 항목, 이름 색, 적용인원은 다른 단추로 따로 저장한다. 설정 화면이 들고 있던 옛 값으로 덮지 않는다.
-  const { journalItems, journalEmojis, personColors, boardCounts } = await readConfig(c.env.DB);
-  const cfg = { ...mergeConfig((await body(c)).config as never), journalItems, journalEmojis, personColors, boardCounts };
+  // 화면은 바꾼 칸만 보낸다. 보내지 않은 칸은 저장돼 있던 값을 그대로 둔다(다른 PC 에서 바꾼 설정을 옛 값으로 덮지 않는다).
+  const old = await readConfig(c.env.DB), { journalItems, journalEmojis, personColors, boardCounts } = old;
+  const cfg = { ...mergeConfig({ ...old, ...((await body(c)).config as object) }), journalItems, journalEmojis, personColors, boardCounts };
   await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(JSON.stringify(cfg), now()).run();
   return c.json({ config: cfg });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { copy } from "../lib/copy";
 import { readKeep, writeKeep } from "../lib/draft";
 import { useSession } from "../lib/session";
 import { AUTO_HOURS, KAKAO_DEFAULT, type Limit, type NoShowRow, SMS_DEFAULT, SMS_MAX, type SmsAuto, type SmsLog, fillKakao, fillText, limitText, phoneText, smsBytes } from "../noshow";
@@ -7,11 +8,14 @@ import { inputCls } from "./fields";
 
 const line = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
 const fill = "h-9 rounded-md bg-[#0E6B78] px-4 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50";
-const TEXT_KEY = "pt.sms.text";
-/** 보낼 내용. 적는 대로 이 브라우저에 남아 다음에도 그대로 나온다. */
+/** 보낼 내용. 적으면 잠시 뒤(창을 닫으면 바로) 저장해, 어느 PC 에서 열어도 다음에 그대로 나온다. */
 function useText() {
-  const [text, set] = useState(() => { try { return localStorage.getItem(TEXT_KEY) || SMS_DEFAULT; } catch { return SMS_DEFAULT; } });
-  return [text, (v: string) => { set(v); try { localStorage.setItem(TEXT_KEY, v); } catch { /* 저장소가 막힌 브라우저 */ } }] as const;
+  const { ui, saveUi } = useSession(), [text, set] = useState(ui.smsText || SMS_DEFAULT);
+  const save = useRef(saveUi), wait = useRef<{ timer: number; v: string } | null>(null);
+  save.current = saveUi;
+  const flush = () => { const w = wait.current; if (!w) return; window.clearTimeout(w.timer); wait.current = null; save.current({ smsText: w.v }); };
+  useEffect(() => flush, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return [text, (v: string) => { set(v); window.clearTimeout(wait.current?.timer); wait.current = { v, timer: window.setTimeout(flush, 800) }; }] as const;
 }
 
 /** 문자 내용 칸. {이름}, {횟수} 를 넣는 단추와 길이, 미리보기가 붙는다. */
@@ -67,15 +71,6 @@ export function SendSms({ rows, onClose, onSent }: { rows: NoShowRow[]; onClose:
       </div>
     </dialog>
   );
-}
-
-/** 글을 복사한다. 병원 안 다른 PC 에서 http 주소로 열면 clipboard 를 쓸 수 없어 예전 방법으로 한다. */
-async function copy(text: string, near: HTMLElement) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* 아래로 */ }
-  const t = document.createElement("textarea");
-  t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
-  near.append(t); t.select();
-  try { return document.execCommand("copy"); } catch { return false; } finally { t.remove(); }
 }
 
 /**

@@ -4,6 +4,7 @@ import AccessNews from "./components/AccessNews";
 import { useLeaveGuard } from "./components/ActivityGate";
 import MenuColor, { inkOn } from "./components/MenuColor";
 import LeaderNews from "./components/LeaderNews";
+import SaturdayAlert from "./components/SaturdayAlert";
 import { content } from "./content";
 import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
@@ -108,7 +109,7 @@ function Shell() {
       </header>
       {denied ? <NoAccess menu={here} /> : <Outlet />}
       {dialog}
-      {leader ? <LeaderNews key={me.id} memberId={me.id} /> : <AccessNews key={me.id} />}
+      {leader ? <><LeaderNews key={me.id} memberId={me.id} /><SaturdayAlert /></> : <AccessNews key={me.id} />}
     </div>
   );
 }

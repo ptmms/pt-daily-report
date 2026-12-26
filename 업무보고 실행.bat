@@ -11,11 +11,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node scripts\install.mjs
-if errorlevel 1 (
-  pause
-  exit /b 1
-)
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 90;$i++){try{$r=Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:5173/api/health;if($r.StatusCode -eq 200){Start-Process http://127.0.0.1:5173/;break}}catch{};Start-Sleep 1}"
-node scripts\dev.mjs
+node scripts\start.mjs
 pause

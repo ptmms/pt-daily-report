@@ -6,13 +6,13 @@ import { fetchRange } from "../../lib/adminData";
 import { useSession } from "../../lib/session";
 
 export default function Excel() {
-  const { today, admin } = useSession();
+  const { today, admin, ui } = useSession();
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const { draw, holder } = useScreens();
   const make = async () => {
     const [x, s, data] = await Promise.all([import("../../lib/excel"), import("./StatsView"), fetchRange(from, to)]);
-    x.download([...await draw(s.statScreens(data, from, to, s.savedLeader())), ...x.buildWorkbook(data, from, to)], `물리치료팀_업무보고_${from}_${to}.xlsx`);
+    x.download([...await draw(s.statScreens(data, from, to, ui.statsLeader !== false)), ...x.buildWorkbook(data, from, to)], `물리치료팀_업무보고_${from}_${to}.xlsx`);
   };
 
   return (

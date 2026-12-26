@@ -24,7 +24,6 @@ type How = { sure?: boolean; gear?: boolean; was?: Patient; again?: boolean };
 /** 장비사용에서 보는 치료사: 아직 안 냈으면 적던 보고를 쓴다. */
 const inGearView = (c: Col, lunch: Parameters<typeof makeSlots>[1]): Col => (c.draft ? { ...c, start: c.draft.start, slots: makeSlots(c.draft.start.interval, lunch) } : c);
 const tick = () => new Promise<void>(r => { window.setTimeout(r, 0); });
-const GEAR_KEY = "pt.gear";
 const STEP = 10, FIRST = 8 * 60 + 30, LAST = 17 * 60 + 30;
 const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -50,7 +49,7 @@ const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule() {
-  const { me, today, config, can } = useSession(), canReport = can("report");
+  const { me, today, config, can, ui, saveUi } = useSession(), canReport = can("report");
   const [date, setDate] = useState(today);
   const [data, setData] = useState<{ date: string; d: DayData } | null>(null);
   const [part, setPart] = useState("");
@@ -65,8 +64,8 @@ export default function Schedule() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   // 장비사용 창을 켜고 끈다. 이 브라우저에 기억한다.
-  const [gearOn, setGearOn] = useState(() => { try { return localStorage.getItem(GEAR_KEY) !== "off"; } catch { return true; } });
-  const toggleGear = () => { const on = !gearOn; setGearOn(on); try { localStorage.setItem(GEAR_KEY, on ? "on" : "off"); } catch { /* 저장소가 막힌 브라우저 */ } };
+  const gearOn = ui.gear !== false;
+  const toggleGear = () => saveUi({ gear: !gearOn });
   const [shared, setShared] = useState<{ gear: string; users: GearUser[]; go: () => void } | null>(null);
   const all = !!data?.d.all;
   const box = useRef<HTMLDivElement>(null), page = useRef<HTMLElement>(null);
