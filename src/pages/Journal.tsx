@@ -27,12 +27,15 @@ const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
 const facesIn = (text: string) => (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(text) ? [...graphemes.segment(text)].map(s => s.segment).filter(s => /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(s)) : []);
 /** 항목 색을 옅게 깐 표시. 글자는 늘 짙은 색이라 어떤 색을 골라도 읽힌다. */
 const tint = (color: string, strong = false) => ({ background: `color-mix(in srgb, ${color} ${strong ? 26 : 13}%, white)`, borderColor: color });
-/** 달력 칸의 항목 이름. 세 글자부터는 작은 글자로 두 줄에 나눠, 줄 높이는 그대로 두고 자리를 적게 차지한다. */
+/** 달력 칸에서 항목 이름이 놓이는 자리. 내용보다 아주 약간 진하고, 내용이 있으면 사이에 세로줄을 긋는다. */
+const tag = (color: string, line: boolean) => ({ background: `color-mix(in srgb, ${color} 21%, white)`, borderRight: line ? `1px solid color-mix(in srgb, ${color} 45%, white)` : undefined });
+/** 달력 칸의 항목 자리 너비(px). 네 글자(두 자씩 두 줄)가 기준이고 두 글자, 세 글자, 이모티콘도 모두 같다. */
+const TAG_WIDTH = 28;
+/** 달력 칸의 항목 이름. 세 글자까지 한 줄, 네 글자부터 두 줄로 나누고, 정해진 너비에 들어가게 글자 크기를 맞춘다. */
 function CellName({ name }: { name: string }) {
-  const g = [...graphemes.segment(name)].map(s => s.segment);
-  if (g.length < 3) return <span>{name}</span>;
-  const at = Math.ceil(g.length / 2);
-  return <span aria-label={name} className="inline-block text-center align-middle text-[9.5px] leading-[9.5px] tracking-[-0.02em]">{g.slice(0, at).join("")}<br />{g.slice(at).join("")}</span>;
+  const g = [...graphemes.segment(name)].map(s => s.segment), two = g.length > 3, row = two ? Math.ceil(g.length / 2) : g.length;
+  const size = Math.min(two ? 9.5 : 12, Math.floor((TAG_WIDTH - 2) / (Math.max(row, 1) * 0.95) * 10) / 10);
+  return <span aria-label={name} className="text-center tracking-[-0.05em]" style={{ fontSize: size, lineHeight: two ? "9.5px" : undefined }}>{two ? <>{g.slice(0, row).join("")}<br />{g.slice(row).join("")}</> : name}</span>;
 }
 /** 저장할 항목과 글. */
 function written(f: { item: string; face: string[]; text: string }) {
@@ -303,8 +306,9 @@ export default function Journal() {
                 {l.map(e => {
                   const it = look(e);
                   return (
-                    <li key={e.id} data-entry={e.id} title={`${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`truncate rounded-r border-l-[3px] px-1.5 py-px text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
-                      {emojiOf(e.item) ? <b className="emoji text-[15px]">{it.name}</b> : <CellName name={it.name} />}{e.text && <span className="text-[#3B5566]"> {e.text}</span>}
+                    <li key={e.id} data-entry={e.id} title={`${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`flex overflow-hidden rounded-r border-l-[3px] text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
+                      <span className="flex shrink-0 items-center justify-center overflow-hidden whitespace-nowrap py-px" style={{ ...tag(it.color, !!e.text), width: TAG_WIDTH }}>{emojiOf(e.item) ? <b className="emoji text-[14px] leading-[19px]">{it.name}</b> : <CellName name={it.name} />}</span>
+                      {e.text && <span className="min-w-0 flex-1 truncate px-1 py-px text-[#3B5566]">{e.text}</span>}
                     </li>
                   );
                 })}

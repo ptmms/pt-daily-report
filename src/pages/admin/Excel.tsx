@@ -14,7 +14,8 @@ export default function Excel() {
   const s = useSession(), { today, me, admin, leader, config, can, ui, setConfig } = s;
   const span = usePeriod("month", 30), { from, to } = span;
   const { draw, holder } = useScreens();
-  const [off, setOff] = useState<string[]>([]), [step, setStep] = useState("");
+  /** 체크한 자료. 처음에는 아무것도 고르지 않은 상태다. */
+  const [on, setOn] = useState<string[]>([]), [step, setStep] = useState("");
   const working = useRef(false), [locked, setLocked] = useState(false);
   const wrong = from > to ? "종료일이 시작일보다 앞서요" : datesBetween(from, to).length > 366 ? "한 번에 1년까지만 내려받을 수 있어요" : "";
   const env = (): Env => {
@@ -23,7 +24,7 @@ export default function Excel() {
   };
   const sets = useMemo(() => (me ? SETS.filter(x => x.show(env())) : []), [me, admin, leader, can]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!me) return null;
-  const chosen = sets.filter(x => !off.includes(x.key)), e0 = env(), canUp = (x: XlSet) => !!x.up && !!x.edit?.(e0);
+  const chosen = sets.filter(x => on.includes(x.key)), e0 = env(), canUp = (x: XlSet) => !!x.up && !!x.edit?.(e0);
 
   /** 화면을 그리는 틀이 하나라 한 번에 하나씩만 만든다. */
   async function make(list: XlSet[], how: "down" | "blank", name: string) {
@@ -44,7 +45,7 @@ export default function Excel() {
     } finally { working.current = false; setLocked(false); setStep(""); }
   }
   const files = `${dot(from)}_${dot(to)}`;
-  const flip = (k: string) => setOff(o => (o.includes(k) ? o.filter(x => x !== k) : [...o, k]));
+  const flip = (k: string) => setOn(o => (o.includes(k) ? o.filter(x => x !== k) : [...o, k]));
 
   return (
     <main className="mx-auto max-w-[1100px] px-4 py-6 sm:px-6">
@@ -57,7 +58,7 @@ export default function Excel() {
 
       <section aria-label="모아서 하기" className="mt-4 rounded-lg border border-[#B9D5DA] bg-[#F3F9FA] px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="flex items-center gap-3 text-[16px] font-bold"><input type="checkbox" className={box} checked={chosen.length === sets.length} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < sets.length; }} onChange={() => setOff(chosen.length === sets.length ? sets.map(x => x.key) : [])} />모아서 하기 <span className="text-[14px] font-medium text-[#5B7180]">{chosen.length}개 골랐어요</span></label>
+          <label className="flex items-center gap-3 text-[16px] font-bold"><input type="checkbox" className={box} checked={chosen.length === sets.length} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < sets.length; }} onChange={() => setOn(chosen.length === sets.length ? [] : sets.map(x => x.key))} />모아서 하기 <span className="text-[14px] font-medium text-[#5B7180]">{chosen.length ? `${chosen.length}개 골랐어요` : "아래에서 자료를 골라 주세요"}</span></label>
           <ExcelBar className="ml-auto" disabled={!chosen.length || !!wrong || locked} wait={step || "파일을 만드는 중이에요"}
             down={() => make(chosen, "down", `업무보고_모음_${files}`)} blank={() => make(chosen, "blank", "업무보고_모음_빈양식")} up={file => planAll(file, chosen, env())} />
         </div>
@@ -68,7 +69,7 @@ export default function Excel() {
         {sets.map(x => (
           <li key={x.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#EEF2F4] px-4 py-2.5 first:border-t-0">
             <label className="flex min-w-0 flex-1 basis-72 cursor-pointer items-center gap-3">
-              <input type="checkbox" className={box} checked={!off.includes(x.key)} onChange={() => flip(x.key)} />
+              <input type="checkbox" className={box} checked={on.includes(x.key)} onChange={() => flip(x.key)} />
               <span className="min-w-0"><b className="text-[16px] font-semibold">{x.label}</b><span className="block text-[13px] leading-snug text-[#5B7180] [word-break:keep-all]">{x.about}{(x.key === "hand" || x.key === "schedule") && datesBetween(from, to).length > DAY_MAX && ` · 긴 기간은 마지막 ${DAY_MAX}일만 담아요`}</span></span>
             </label>
             <ExcelBar disabled={!!wrong || locked} wait="파일을 만드는 중이에요" down={() => make([x], "down", `${x.label.replace(/\s/g, "")}_${files}`)}
