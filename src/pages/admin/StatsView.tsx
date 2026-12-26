@@ -28,6 +28,8 @@ export function itemList(cfg: Config) {
 export const ALL = "__all";
 export const ALL_ITEMS = "__items";
 const PALETTE = PERSON_COLORS;
+/** 통계더보기의 표: 같은 갈래끼리 이어 놓은 계산한 통계 */
+const EXTRA_ROWS = [...new Set(EXTRA_STATS.map(x => x.group))].flatMap(g => EXTRA_STATS.filter(x => x.group === g));
 
 export type StatPick = { unit: Unit; part: string; person: number; withLeader: boolean };
 type Dim = (typeof DIMS)[string][number];
@@ -55,17 +57,18 @@ export function statView(data: RangeData, from: string, to: string, { unit, part
   const hasData = (day: ReturnType<typeof idx.get>) => !!(day.start || day.end || day.attendance != null);
   const baseMemo = new Map<string, Record<string, number>>();
   const baseOf = (d: string, id: number) => { const k = `${d}|${id}`; let b = baseMemo.get(k); if (!b) { b = baseCounts(idx.get(d, id), cfg); baseMemo.set(k, b); } return b; };
-  // group × date × item
-  const cell = (g: (typeof groups)[number], key: string, onlyDate?: string) => {
+  // group × date × item. only 를 주면 그 날(들)만 더한다.
+  const cell = (g: (typeof groups)[number], key: string, only?: string | string[]) => {
+    const span = only === undefined ? dates : typeof only === "string" ? [only] : only;
     if (isExtra(key)) {
       const acc: Record<string, number> = {};
       let days = 0;
-      for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { if (!hasData(idx.get(d, m.id))) continue; addBase(acc, baseOf(d, m.id)); days++; }
+      for (const d of span) for (const m of g.members) { if (!hasData(idx.get(d, m.id))) continue; addBase(acc, baseOf(d, m.id)); days++; }
       const v = extraValue(key, acc);
       return { sum: v, avg: isRate(key) ? v : days ? v / days : 0, days };
     }
     let sum = 0, days = 0;
-    for (const d of onlyDate ? [onlyDate] : dates) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score" || key.startsWith("board:")) sum += val(day, key); continue; } sum += val(day, key); days++; }
+    for (const d of span) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score" || key.startsWith("board:")) sum += val(day, key); continue; } sum += val(day, key); days++; }
     return { sum, avg: days ? sum / days : 0, days };
   };
   const total = { label: unit === "part" && part !== ALL ? `${part} 전체` : "전체", color: "#10263A", members: groups.flatMap(g => g.members) };
@@ -77,7 +80,7 @@ export const chooseItem = (view: View | null, item: string): Chosen | undefined 
   item === ALL_ITEMS ? { key: ALL_ITEMS, label: "전체 항목", unit: "" } : EXTRA_STATS.find(i => i.key === item) ?? view?.items.find(i => i.key === item) ?? view?.items[0];
 export const dimsOf = (key: string): Dim[] => DIMS[key] ?? [];
 
-const fmt = (n: number, key: string) => (key === "fee" ? won(n) : isExtra(key) ? fmtExtra(key, n) : num(n));
+export const fmt = (n: number, key: string) => (key === "fee" ? won(n) : isExtra(key) ? fmtExtra(key, n) : num(n));
 export const seg = (on: boolean) => `border-l border-[#C9D6DE] px-3.5 py-2 text-[15px] font-medium first:border-l-0 ${on ? "bg-[#10263A] text-white" : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`;
 
 /** 내용별: 묶음 × 내용 → 건수 */
@@ -232,9 +235,10 @@ function Contents({ view, chosen, dim, onDim }: { view: View; chosen: Chosen; di
   );
 }
 
-/** 항목마다의 값을 견주는 표 */
-function Table({ view, chosen, mode, more, onItem, onMore }: { view: View; chosen: string; mode: Mode; more?: boolean; onItem?: (k: string) => void; onMore?: () => void }) {
-  const cap = useCap();
+/** 항목마다의 값을 견주는 표. extra 면 계산한 통계(통계더보기)만 갈래로 나누어 놓는다. 엑셀에는 보고 항목 아래에 계산한 통계도 잇는다. */
+function Table({ view, chosen, mode, extra, onItem }: { view: View; chosen: string; mode: Mode; extra?: boolean; onItem?: (k: string) => void }) {
+  const cap = useCap(), rows = extra ? EXTRA_ROWS : cap ? [...view.items, ...EXTRA_STATS] : view.items;
+  const head = (n: number) => (extra ? (EXTRA_ROWS[n].group !== EXTRA_ROWS[n - 1]?.group ? EXTRA_ROWS[n].group : "") : n === view.items.length ? "통계더보기 · 보고 내용으로 계산한 통계" : "");
   return (
     <div className="overflow-x-auto rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
       <table className="w-full min-w-[560px] text-[15px]">
@@ -246,9 +250,9 @@ function Table({ view, chosen, mode, more, onItem, onMore }: { view: View; chose
           </tr>
         </thead>
         <tbody>
-          {[...view.items, ...(more || cap ? EXTRA_STATS : [])].map((i, n) => (
+          {rows.map((i, n) => (
             <Fragment key={i.key}>
-            {n === view.items.length && <tr className="border-t-2 border-[#C9D6DE] bg-[#F5F8FA]"><th colSpan={view.groups.length + 2} className="px-4 py-1.5 text-left text-sm font-semibold text-[#5B7180]">더보기 · 보고 내용으로 계산한 통계</th></tr>}
+            {head(n) && <tr className="border-t-2 border-[#C9D6DE] bg-[#F5F8FA]"><th colSpan={view.groups.length + 2} className="px-4 py-1.5 text-left text-sm font-semibold text-[#5B7180]">{head(n)}</th></tr>}
             <tr onClick={() => onItem?.(i.key)} className={`cursor-pointer border-t border-[#E6ECF0] ${i.key === chosen ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
               <th scope="row" className="px-4 py-2 text-left font-medium"><Tip text={itemHelp(i.key, i.label)}>{i.label}</Tip>{"note" in i && typeof i.note === "string" && i.note ? <span className="ml-1.5 text-[13px] font-normal text-[#7C93A2]">{i.note}</span> : null}</th>
               {[...view.groups, ...(view.groups.length > 1 ? [view.total] : [])].map(g => {
@@ -260,26 +264,29 @@ function Table({ view, chosen, mode, more, onItem, onMore }: { view: View; chose
           ))}
         </tbody>
       </table>
-      <button type="button" data-xl="skip" aria-expanded={more} onClick={() => onMore?.()}
-        className="block w-full border-t border-[#E6ECF0] px-4 py-2.5 text-center text-[15px] font-semibold text-[#0E6B78] hover:bg-[#EEF6F7]">
-        {more ? "접기 ▲" : `더보기 ▼ 계산한 통계 ${EXTRA_STATS.length}개`}
-      </button>
     </div>
   );
 }
 
 /** 고른 항목의 그래프와 표. 화면과 엑셀이 같이 쓴다. */
-export function StatBody({ view, chosen, mode, dimSel, more, onDim, onItem, onMore }: {
-  view: View; chosen: Chosen; mode: Mode; dimSel?: string; more?: boolean; onDim?: (k: string) => void; onItem?: (k: string) => void; onMore?: () => void;
+export function StatBody({ view, chosen, mode, dimSel, extra, onDim, onItem }: {
+  view: View; chosen: Chosen; mode: Mode; dimSel?: string; /** 통계더보기: 계산한 통계만 */ extra?: boolean; onDim?: (k: string) => void; onItem?: (k: string) => void;
 }) {
   const charts = useMemo(() => chartsOf(view, chosen, mode), [view, chosen, mode]), dims = dimsOf(chosen.key), dim = dims.find(d => d.key === dimSel) ?? dims[0], cap = useCap();
+  // 계산한 통계는 줄이 많아 표를 전체 너비로 놓고 비중은 그래프 옆에 둔다.
+  if (extra) return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]"><Lines {...{ chosen, mode, charts }} /><Share {...{ chosen, charts }} /></div>
+      <Table {...{ view, mode, onItem, extra }} chosen={chosen.key} />
+    </div>
+  );
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Lines {...{ chosen, mode, charts }} />
       {cap ? dims.map(d => <Contents key={d.key} {...{ view, chosen }} dim={d} />) : dim && <Contents {...{ view, chosen, dim, onDim }} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_2fr]">
         <Share {...{ chosen, charts }} />
-        <Table {...{ view, mode, more, onItem, onMore }} chosen={chosen.key} />
+        <Table {...{ view, mode, onItem }} chosen={chosen.key} />
       </div>
     </div>
   );
@@ -300,7 +307,7 @@ function OneItem({ view, chosen }: { view: View; chosen: Chosen }) {
 /**
  * 엑셀에 담을 통계 화면. 고른 조건의 화면(now)이 있으면 맨 앞에 두고, 치료실끼리와 팀원끼리 견준 것을 모든 항목에 대해 잇는다.
  */
-export function statScreens(data: RangeData, from: string, to: string, withLeader: boolean, now?: { pick: StatPick; item: string; mode: Mode; about: string }): Screen[] {
+export function statScreens(data: RangeData, from: string, to: string, withLeader: boolean, now?: { pick: StatPick; item: string; mode: Mode; about: string; extra?: boolean; /** 전년과 비교를 켰을 때 맨 위에 놓을 것 */ top?: React.ReactNode }): Screen[] {
   const say = `${dateKo(from)}${from === to ? "" : ` ~ ${dateKo(to)}`}${withLeader && data.config.leaderOn.stats ? "" : " · 팀장 제외"}`;
   const page = (name: string, title: string, note: string, node: React.ReactNode): Screen => ({ name, node: (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
@@ -315,7 +322,7 @@ export function statScreens(data: RangeData, from: string, to: string, withLeade
   const out: Screen[] = [];
   if (now) {
     const v = statView(data, from, to, now.pick), c = chooseItem(v, now.item);
-    if (c) out.push(page("지금 화면", "통계", now.about, <StatBody view={v} chosen={c} mode={now.mode} />));
+    if (c) out.push(page("지금 화면", "통계", now.about, <>{now.top}<StatBody view={v} chosen={c} mode={now.mode} extra={now.extra} /></>));
   }
   return [...out,
     page("치료실 비교", "치료실 비교", "모든 항목의 합계와 평균", both(parts)), page("개인 비교", "개인 비교", "모든 항목의 합계와 평균", both(people)),

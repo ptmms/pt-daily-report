@@ -144,10 +144,10 @@ export type Config = {
   stayAuto: number;
 };
 
-/** 마감 보고에서 환자를 한 줄씩 적는 항목(보고 화면 순서). 토요외래는 열어 두기로 해도 토요일에만 열린다. */
-export const OPEN_ROWS = ["missed", "lunch", "saturday", "extra", "consult", "feedback", "incident"] as const;
+/** 마감 보고에서 한 줄씩 적는 항목(보고 화면 순서). 토요외래는 열어 두기로 해도 토요일에만 열린다. */
+export const OPEN_ROWS = ["missed", "lunch", "saturday", "extra", "consult", "feedback", "incident", "activity"] as const;
 export type OpenRow = (typeof OPEN_ROWS)[number];
-export const OPEN_ROW_LABEL: Record<OpenRow, string> = { missed: "미실시 환자", lunch: "점심시간 치료", saturday: "토요외래", extra: "추가처방", consult: "환자상담", feedback: "칭찬/불만", incident: "환자사건" };
+export const OPEN_ROW_LABEL: Record<OpenRow, string> = { missed: "미실시 환자", lunch: "점심시간 치료", saturday: "토요외래", extra: "추가처방", consult: "환자상담", feedback: "칭찬/불만", incident: "환자사건", activity: "기타 활동" };
 export const openRowsOf = (cfg: Config, m: { id: number; part: string }): OpenRow[] =>
   cfg.openRows[m.id] ?? OPEN_ROWS.filter(k => k === "missed" || k === "saturday" || (k === "lunch" && m.part === "통증물리실"));
 

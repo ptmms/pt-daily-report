@@ -369,7 +369,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="open" title="마감 보고에서 한 명 열어 두기" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 항목은 그 치료사의 마감 보고에서 환자 한 명을 적는 줄이 처음부터 열려 있고, 빼면 「추가」를 눌러야 열려요. 열린 줄을 비워 두면 보고에 들어가지 않아요. 토요외래는 토요일에만 열려요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">체크한 항목은 그 치료사의 마감 보고에서 한 줄(환자 한 명, 기타 활동은 한 건)이 처음부터 열려 있고, 빼면 「추가」를 눌러야 열려요. 열린 줄을 비워 두면 보고에 들어가지 않아요. 토요외래는 토요일에만 열려요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-[15px]">
             <thead><tr className="border-b border-[#DCE5EA] text-[14px] text-[#5B7180]">

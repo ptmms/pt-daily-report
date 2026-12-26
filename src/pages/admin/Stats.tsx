@@ -3,45 +3,59 @@ import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import { inputCls } from "../../components/fields";
 import ExcelTools from "../../components/ExcelTools";
 import { PARTS } from "../../domain";
-import { useRange } from "../../lib/adminData";
+import { fetchRange, useRange } from "../../lib/adminData";
 import { DIMS } from "../../lib/breakdown";
 import { EXTRA_STATS, isRate } from "../../lib/extraStats";
+import { prevRange } from "../../lib/period";
 import { useScreens } from "../../components/Screens";
 import Tip from "../../components/Tip";
 import { tab } from "../../components/tab";
 import { useSession } from "../../lib/session";
-import { ALL, ALL_ITEMS, type Mode, StatBody, type Unit, chooseItem, seg, statMembers, statScreens, statView } from "./StatsView";
+import { ALL, ALL_ITEMS, type Mode, StatBody, type StatPick, type Unit, chooseItem, seg, statMembers, statScreens, statView } from "./StatsView";
+import StatsYear, { YearCard } from "./StatsYear";
 
-const TABS: [Unit, string, string][] = [["all", "물리치료팀 통계", "치료실끼리 견줘요"], ["part", "치료실별 통계", "고른 치료실의 팀원끼리 견줘요"], ["person", "개인별 통계", "팀원끼리 견주거나 한 명만 봐요"]];
+/** 통계더보기에서 견줄 사람: all 치료실끼리, people 팀원끼리, part:치료실 그 치료실의 팀원끼리, p:번호 한 사람 */
+type Who = string;
+const TABS: [Unit | "more", string, string][] = [["all", "물리치료팀 통계", "치료실끼리 견줘요"], ["part", "치료실별 통계", "고른 치료실의 팀원끼리 견줘요"], ["person", "개인별 통계", "팀원끼리 견주거나 한 명만 봐요"], ["more", "통계더보기", `보고 내용으로 계산한 통계 ${EXTRA_STATS.length}개를 봐요`]];
 
 export default function Stats() {
-  const { admin, can, ui, saveUi } = useSession();
-  const [unit, setUnit] = useState<Unit>("all");
-  const [part, setPart] = useState<string>(ALL);
-  const [person, setPerson] = useState<number>(-1);
-  const [item, setItem] = useState("extra");
+  const { admin, can, ui, saveUi, today } = useSession();
+  const [tabKey, setTab] = useState<Unit | "more">("all"), extra = tabKey === "more";
+  const [partSel, setPart] = useState<string>(ALL);
+  const [personSel, setPerson] = useState<number>(-1);
+  const [whoSel, setWho] = useState<Who>("all");
+  const [baseItem, setBaseItem] = useState("extra"), [moreItem, setMoreItem] = useState(EXTRA_STATS[0].key);
+  const item = extra ? moreItem : baseItem, setItem = extra ? setMoreItem : setBaseItem;
+  const [yearly, setYearly] = useState(false), [loaded, setLoaded] = useState(0);
   const withLeader = ui.statsLeader !== false;
   const toggleLeader = () => {
     const on = !withLeader;
-    if (!on && data?.members.some(m => m.id === person && m.role === "leader")) setPerson(-1);
+    if (!on && data?.members.some(m => m.id === personSel && m.role === "leader")) setPerson(-1);
     saveUi({ statsLeader: on });
   };
   const [mode, setMode] = useState<Mode>("sum");
   const [dimSel, setDimSel] = useState("");
-  const [more, setMore] = useState(false);
   const span = usePeriod("month", 14), { from, to } = span;
   const { data, error, reload, stale } = useRange(from, to);
 
-  const view = useMemo(() => (data ? statView(data, from, to, { unit, part, person, withLeader }) : null), [data, unit, part, person, from, to, withLeader]);
+  const allMembers = useMemo(() => (data ? statMembers(data, withLeader) : []), [data, withLeader]);
+  // 통계더보기에서 고른 한 사람이 목록에서 빠지면(팀장 포함을 끔) 치료실끼리로 돌아간다.
+  const who = whoSel.startsWith("p:") && !allMembers.some(m => `p:${m.id}` === whoSel) ? "all" : whoSel;
+  const pick = useMemo<StatPick>(() => !extra ? { unit: tabKey as Unit, part: partSel, person: personSel, withLeader }
+    : { unit: who === "all" ? "all" : who.startsWith("part:") ? "part" : "person", part: who.startsWith("part:") ? who.slice(5) : ALL, person: who.startsWith("p:") ? Number(who.slice(2)) : -1, withLeader }, [extra, tabKey, partSel, personSel, who, withLeader]);
+  const { unit, part, person } = pick;
+  const view = useMemo(() => (data ? statView(data, from, to, pick) : null), [data, from, to, pick]);
+  const [pf, pt] = prevRange(span.unit, from, to, true), unfinished = to > today;
   const allItems = item === ALL_ITEMS, chosen = useMemo(() => chooseItem(view, item), [view, item]), rate = !!chosen && isRate(chosen.key);
-  const allMembers = data ? statMembers(data, withLeader) : [];
 
   const { draw, holder } = useScreens();
   // 엑셀: 지금 고른 화면, 치료실·개인 비교, 모든 항목의 그래프와 표, 그리고 올릴 때 읽는 자료 시트
   const make = async () => {
     if (!data || !chosen) return;
-    const about = [unit === "all" ? "전체" : unit === "part" ? (part === ALL ? "전체 파트" : part) : person === -1 ? "전체 팀원" : allMembers.find(m => m.id === person)?.name, chosen.label, mode === "sum" ? "합계" : "평균"].join(" · ");
-    const x = await import("../../lib/excel"), sheets = await draw(statScreens(data, from, to, withLeader, { pick: { unit, part, person, withLeader }, item, mode, about }));
+    const about = [unit === "all" ? "전체" : unit === "part" ? (part === ALL ? "전체 파트" : part) : person === -1 ? "전체 팀원" : allMembers.find(m => m.id === person)?.name, chosen.label, mode === "sum" ? "합계" : "평균", yearly && "전년과 비교"].filter(Boolean).join(" · ");
+    const [x, old] = await Promise.all([import("../../lib/excel"), yearly ? fetchRange(pf, pt) : null]);
+    const top = old && view && <YearCard {...{ view, chosen, mode, extra, unfinished }} was={statView(old, pf, pt, pick)} />;
+    const sheets = await draw(statScreens(data, from, to, withLeader, { pick, item, mode, about, extra, top }));
     x.download([...sheets, ...x.buildWorkbook(data, from, to)], `물리치료팀_통계_${from}_${to}.xlsx`);
   };
 
@@ -49,19 +63,28 @@ export default function Stats() {
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
         <h1 className="text-[26px] font-bold tracking-[-0.02em]"><Tip text="보고 항목을 골라 전체, 파트별, 개인별로 합계와 평균을 비교해요. 제목이나 항목 이름에 마우스를 대면 설명이 나와요.">통계</Tip></h1>
-        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"><PeriodPicker p={span} /></div>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"><PeriodPicker p={span} side={<button type="button" aria-pressed={yearly} onClick={() => setYearly(y => !y)} title={yearly ? "비교를 끄고 이 기간만 보기" : "작년 같은 기간과 비교하기"}
+          className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>} /></div>
       </div>
       <nav aria-label="통계 종류" className="mt-4 flex gap-1 overflow-x-auto border-b border-[#DCE5EA]">
-        {TABS.map(([k, l, about]) => <button key={k} type="button" aria-current={unit === k ? "page" : undefined} title={about} onClick={() => setUnit(k)} className={tab({ isActive: unit === k })}>{l}</button>)}
+        {TABS.map(([k, l, about]) => <button key={k} type="button" aria-current={tabKey === k ? "page" : undefined} title={about} onClick={() => setTab(k)} className={tab({ isActive: tabKey === k })}>{l}</button>)}
       </nav>
-      {can("excel") && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} make={make} disabled={!data || stale} /></div>}
+      {can("excel") && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} onImported={() => { reload(); setLoaded(n => n + 1); }} make={make} disabled={!data || stale} /></div>}
 
       <div className="mt-5 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="grid content-start gap-2">
           <span className="text-sm font-medium text-[#5B7180]"><Tip text="전체는 치료실끼리, 파트별은 고른 치료실의 팀원끼리, 개인별은 팀원끼리 비교해요.">비교할 사람</Tip></span>
           <div className="flex flex-wrap gap-2">
-          {unit === "part" && <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={inputCls}><option value={ALL}>전체 파트</option>{PARTS.map(p => <option key={p}>{p}</option>)}</select>}
-          {unit === "person" && (
+          {extra && (
+            <select aria-label="비교할 사람" value={who} onChange={e => setWho(e.target.value)} className={inputCls}>
+              <option value="all">치료실끼리</option>
+              <option value="people">전체 팀원끼리</option>
+              <optgroup label="치료실 안에서">{PARTS.map(p => <option key={p} value={`part:${p}`}>{p} 팀원끼리</option>)}</optgroup>
+              <optgroup label="한 사람만">{allMembers.map(m => <option key={m.id} value={`p:${m.id}`}>{m.name} ({m.part})</option>)}</optgroup>
+            </select>
+          )}
+          {tabKey === "part" && <select aria-label="파트" value={part} onChange={e => setPart(e.target.value)} className={inputCls}><option value={ALL}>전체 파트</option>{PARTS.map(p => <option key={p}>{p}</option>)}</select>}
+          {tabKey === "person" && (
             <select aria-label="팀원" value={person} onChange={e => setPerson(Number(e.target.value))} className={inputCls}>
               <option value={-1}>전체 팀원</option>
               {allMembers.map(m => <option key={m.id} value={m.id}>{m.name} ({m.part})</option>)}
@@ -75,12 +98,12 @@ export default function Stats() {
           <span className="text-sm font-medium text-[#5B7180]"><Tip text="그래프에 그릴 항목이에요. 아래 표의 줄을 눌러도 바뀌어요. 합계는 기간 전체, 평균은 보고가 있는 날 한 사람의 하루 값이에요.">그래프 항목</Tip></span>
           <div className="flex flex-wrap gap-2">
             <select aria-label="그래프 항목" value={item} onChange={e => setItem(e.target.value)} className={`${inputCls} max-w-xs`}>
-              <option value={ALL_ITEMS}>전체 항목</option>
+              {!extra && <><option value={ALL_ITEMS}>전체 항목</option>
               <optgroup label="보고 항목">
                 {view?.items.map(i => <option key={i.key} value={i.key}>{i.label}{DIMS[i.key] ? " (내용별)" : ""}</option>)}
-              </optgroup>
+              </optgroup></>}
               {[...new Set(EXTRA_STATS.map(x => x.group))].map(gr => (
-                <optgroup key={gr} label={`더보기 · ${gr}`}>
+                <optgroup key={gr} label={extra ? gr : `통계더보기 · ${gr}`}>
                   {EXTRA_STATS.filter(x => x.group === gr).map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
                 </optgroup>
               ))}
@@ -96,7 +119,10 @@ export default function Stats() {
 
       {error && <p className="mt-4 text-[#A42A22]">{error}</p>}
       {!view || !chosen ? <div className="mt-5 h-[420px] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" /> : (
-        <div className="mt-5"><StatBody {...{ view, chosen, mode, dimSel, more }} onDim={setDimSel} onItem={setItem} onMore={() => setMore(v => !v)} /></div>
+        <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4">
+          {yearly && <StatsYear key={loaded} {...{ view, chosen, mode, extra, unfinished, pick }} from={pf} to={pt} onItem={setItem} />}
+          <StatBody {...{ view, chosen, mode, dimSel, extra }} onDim={setDimSel} onItem={setItem} />
+        </div>
       )}
       {holder}
     </main>

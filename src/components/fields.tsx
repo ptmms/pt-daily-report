@@ -49,6 +49,22 @@ export function Toggle<T extends string>({ value, options, onChange, label }: { 
   );
 }
 
+const OX = {
+  O: ["border-[#2E9E63] bg-[#E6F7EC] text-[#1C7A48] hover:bg-[#D2F0DD]", "border-[#17683C] bg-[#1F8A52] text-white shadow-[0_0_0_3px_#BFE6CD]"],
+  X: ["border-[#E0705F] bg-[#FFF0ED] text-[#B23A2A] hover:bg-[#FCDDD7]", "border-[#9C2A1C] bg-[#CF4433] text-white shadow-[0_0_0_3px_#F6CBC3]"],
+} as const;
+/** 눈에 잘 띄어야 하는 O·X. 굵은 테두리와 색(O 녹색, X 붉은색)으로 칠하고, 고른 쪽은 진하게 채운다. */
+export function OxPick({ value, onChange, label }: { value: "O" | "X" | ""; onChange: (v: "O" | "X" | "") => void; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex gap-3 py-0.5">
+      {(["O", "X"] as const).map(o => (
+        <button key={o} type="button" role="radio" aria-checked={value === o} data-nav onClick={() => onChange(value === o ? "" : o)}
+          className={`h-10 w-20 rounded-md border-[2.5px] text-[20px] font-extrabold leading-none transition-colors ${OX[o][value === o ? 1 : 0]}`}>{o}</button>
+      ))}
+    </div>
+  );
+}
+
 export type Tone = "pink" | "green" | "red";
 const TONE: Record<Tone, { accent: string; on: string; chip: string }> = {
   pink: { accent: "soft-pink", on: "font-medium text-[#A9446B]", chip: "" },

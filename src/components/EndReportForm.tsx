@@ -3,7 +3,7 @@ import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
   blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, rxHeads,
 } from "../domain";
-import { Boxes, Line, ListEditor, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
+import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
 const NAME_HINT = "환자이름";
 const nameCls = `${inputCls} w-32 py-1`;
@@ -85,7 +85,7 @@ const TypeBand = ({ children }: { children: ReactNode }) => <span className="my-
 const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#CDBB78]" />;
 
 /** 마감 보고 입력. only 를 주면 그 항목 하나만 그린다(현황판 펼침 편집). */
-export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed"], prefs, onPrefs, onMissedName, missedFrom }: {
+export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
@@ -170,7 +170,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
     <div>
       {show("am830") && (
         <Section id="end-am830" no="2" title={L("am830")}>
-          <Toggle label="08:30 환자 치료 여부" value={v.am830} options={["O", "X"] as const} onChange={x => set("am830", x)} />
+          <OxPick label="08:30 환자 치료 여부" value={v.am830} onChange={x => set("am830", x)} />
         </Section>
       )}
 
@@ -293,7 +293,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
 
       {show("activity") && (
         <Section id="end-activity" no="11" title={L("activity")} count={`긍정 ${v.activities.filter(x => x.kind === "긍정").length} · 부정 ${v.activities.filter(x => x.kind === "부정").length}`}>
-          <Rows rows={v.activities} minOne onChange={r => set("activities", r)} blank={(): ActivityRow => ({ kind: "", reason: "" })} addLabel="기타 활동 추가"
+          <Rows rows={v.activities} minOne={open.includes("activity")} onChange={r => set("activities", r)} blank={(): ActivityRow => ({ kind: "", reason: "" })} addLabel="기타 활동 추가"
             render={(r, put) => (
               <Line>
                 <Boxes label="기타 활동 구분" options={["긍정", "부정"]} value={r.kind} chips={ACTIVITY_CHIPS} tone={r.kind === "부정" ? "red" : "green"} onChange={x => put({ kind: (x[0] ?? "") as ActivityRow["kind"] })} compact />
