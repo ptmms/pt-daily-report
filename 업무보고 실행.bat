@@ -11,5 +11,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node scripts\start.mjs
+node scripts\start.mjs %*
+if "%~1"=="--auto" if not errorlevel 1 exit /b 0
 pause
