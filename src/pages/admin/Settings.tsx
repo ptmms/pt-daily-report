@@ -11,6 +11,7 @@ import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import { newId } from "../../lib/id";
 import { useSession } from "../../lib/session";
 import SatAlertSetting from "../../components/SatAlertSetting";
+import SameMarkSetting from "../../components/SameMarkSetting";
 import EquipTable from "../../components/EquipTable";
 import type { DischargeStat, StayStat } from "../../stay";
 
@@ -34,7 +35,7 @@ function moveFees(fees: Fee[], was: RxGroup, now: RxGroup): Fee[] {
 }
 /** 메뉴 보기와 따로 주는 권한. need 는 먼저 볼 수 있어야 하는 메뉴. */
 
-const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch", "satalert"];
+const FOLDS = ["members", "colors", "delegate", "views", "leaves", "board", "open", "google", "lists", "rx", "bid", "fees", "weights", "items", "lunch", "satalert", "samemark"];
 /** 제목을 눌러 접고 펴는 칸. 접어도 적던 내용은 남는다. */
 function Fold({ id, title, open, onToggle, locked, children }: { id: string; title: string; open: string[]; onToggle: (id: string) => void; /** 읽기만 한다 */ locked: boolean; children: ReactNode }) {
   const on = open.includes(id);
@@ -535,6 +536,10 @@ export default function Settings() {
 
       <Fold id="satalert" title="토요일 환자 부족 알림" {...fold}>
         <SatAlertSetting value={cfg.satAlert} onChange={satAlert => patchCfg({ ...cfg, satAlert })} />
+      </Fold>
+
+      <Fold id="samemark" title="동명이인 표시" {...fold}>
+        <SameMarkSetting value={cfg.sameMark} onChange={sameMark => patchCfg({ ...cfg, sameMark })} />
       </Fold>
 
       {cfgDirty && (

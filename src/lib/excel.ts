@@ -45,7 +45,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     for (const r of e.extra) out.push(row(L.extra, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc, value: r.days || "" }));
     if (e.d3) out.push(row(L.d3, { value: Number(e.d3) }));
     if (e.tetrax) out.push(row(L.tetrax, { value: Number(e.tetrax) }));
-    for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, kind: r.kind, text: r.reason }));
+    for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, type: r.type, kind: r.kind, text: r.reason }));
     for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", pick: r.items.map(x => (x === OTHER && r.etc.trim() ? `${OTHER}:${r.etc.trim().replace(/[,，]/g, " ")}` : x)), text: r.reason }));
     for (const r of e.saturday) out.push(row(L.saturday, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.lunch) out.push(row(L.lunch, { patient: r.name, kind: r.staff ? "교직원" : "일반", type: r.type, sub: r.group, pick: r.items, text: r.etc }));
@@ -124,7 +124,7 @@ export function templateWorkbook(cfg: Config) {
     ["2026-12-01", "이영민", L.extra, "박*희", "", rx0?.name ?? "", "", 3, "외래", rx0?.items[0] ?? "", ""],
     ["2026-12-01", "이영민", L.d3, "", "", "", "", 3, "", "", ""],
     ["2026-12-01", "이영민", L.tetrax, "", "", "", "", 1, "", "", ""],
-    ["2026-12-01", "이영민", L.feedback, "최*영", "칭찬", "", "친절한 설명", "", "", "", ""],
+    ["2026-12-01", "이영민", L.feedback, "최*영", "칭찬", "", "302호, 친절한 설명", "", "입원", "", ""],
     ["2026-12-01", "이영민", L.incident, "", INCIDENT_KINDS[0], "보고서 O", "보행 중 미끄러질 뻔함", "", "입원", cfg.incidentItems[0] ?? "", ""],
     ["2026-12-01", "이영민", L.saturday, "정*호", "", rx0?.name ?? "", "", "", "", rx0?.items[0] ?? "", ""],
     ["2026-12-01", "이영민", L.lunch, "한*진", "교직원", rx0?.name ?? "", "", "", "외래", (rx0?.items.slice(0, 2) ?? []).join(","), ""],
@@ -139,7 +139,7 @@ export function templateWorkbook(cfg: Config) {
     [L.startFlag, "값=오전반휴 / 오후반휴 / 점심시간 활성화"],
     [L.schedule, `구분=시간(08:30), 세부=30분 텀 또는 20분 텀, 내용=환자명, 외래/입원, 선택항목=${MAIN_TX.join(",")} 중 쉼표로`],
     [L.am830, "값=O 또는 X"], [L.missed, `환자명, 외래/입원, 선택항목=사유(${cfg.missedReasons.join("·")}·기타), 기타면 내용에 적기`],
-    [L.extra, `환자명, 구분=BID(하루 두 번일 때만), 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기), 값=외래 일수`], [L.d3, "값=건수"], [L.tetrax, "값=건수"], [L.feedback, "환자명, 구분=칭찬/불만, 내용=사유"],
+    [L.extra, `환자명, 구분=BID(하루 두 번일 때만), 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기), 값=외래 일수`], [L.d3, "값=건수"], [L.tetrax, "값=건수"], [L.feedback, "환자명, 구분=칭찬/불만, 외래/입원, 내용=환자이름·병실·간단사유"],
     [L.incident, `구분=${INCIDENT_KINDS.join("/")}, 외래/입원, 선택항목=사건 항목(${cfg.incidentItems.join("·")}) 쉼표로(기타는 「기타:내용」), 세부=보고서 O/X, 내용=사유`],
     [L.saturday, `환자명, 세부=치료실(${rooms}), 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
     [L.lunch, `환자명, 구분=교직원/일반, 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
@@ -222,7 +222,7 @@ export async function parseWorkbook(file: File, members: Member[], cfg: Config):
       case L.extra: end().extra.push(rx()); break;
       case L.d3: end().d3 = Number(value) || 0; break;
       case L.tetrax: end().tetrax = Number(value) || 0; break;
-      case L.feedback: end().feedback.push({ name: s(patient), kind: s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
+      case L.feedback: end().feedback.push({ name: s(patient), type: pt(type), kind: s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
       case L.incident: {
         const picks = list(pick), etc = picks.find(x => /^기타\s*[:：]/.test(x));
         end().incidents.push({

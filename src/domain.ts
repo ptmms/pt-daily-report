@@ -67,11 +67,22 @@ const EMOJI_DEFAULT = ["⭐", "❗", "✅", "📌", "📢", "📞", "📅", "⏰
 /** 팀장을 보일지 따로 정하는 메뉴 */
 export const LEADER_MENUS = { schedule: "전체스케줄", noshow: "부도율관리", stats: "통계", analysis: "분석" } as const;
 export type LeaderMenu = keyof typeof LEADER_MENUS;
+/** 토요일 환자 부족 알림에서 따로 세는 세 묶음. tx 는 치료마다 환자 한 명을 몇 명으로 세는가(SO 는 반 명). 치료를 여러 개 고른 환자는 치료마다 센다. */
+export const SAT_GROUPS = [
+  { key: "move", name: "운동치료", tx: { NDT: 1 }, how: "NDT" },
+  { key: "pain", name: "통증물리", tx: { SO: 0.5, SS: 1, SP: 1 }, how: "SO(0.5명) + SS + SP" },
+  { key: "work", name: "작업치료", tx: { Dys: 1, CCR: 1 }, how: "Dys + CCR" },
+] as const satisfies readonly { key: string; name: string; tx: Record<string, number>; how: string }[];
+export type SatCounts = Record<(typeof SAT_GROUPS)[number]["key"], number>;
+export const satCounts = (list: Pick<Patient, "tx">[]): SatCounts =>
+  Object.fromEntries(SAT_GROUPS.map(g => [g.key, list.reduce((n, p) => p.tx.reduce((k, t) => k + ((g.tx as Record<string, number>)[t] ?? 0), n), 0)])) as SatCounts;
+/** 정한 수와 같거나 적은 묶음. 0 으로 정한 묶음은 보지 않는다. */
+export const satLow = (min: SatCounts, n: SatCounts) => SAT_GROUPS.filter(g => min[g.key] > 0 && n[g.key] <= min[g.key]);
 /**
- * 토요일 환자 부족 알림. 금요일 time 이 되면 환자수가 count 명과 같거나 적을 때 팀장에게 묻는다.
+ * 토요일 환자 부족 알림. 금요일 time 이 되면 세 묶음 가운데 하나라도 환자수가 min 과 같거나 적을 때 팀장에게 묻는다.
  * by: 세는 환자. fri 는 그 금요일의 스케줄, sat 은 다음 날 토요일의 스케줄.
  */
-export type SatAlert = { on: boolean; time: string; count: number; by: "fri" | "sat" };
+export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | "sat" };
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 export type Config = {
   journalItems: JournalItem[];
@@ -100,6 +111,8 @@ export type Config = {
   boardCounts: Record<string, number>;
   /** 금요일에 환자가 적으면 팀장에게 토요일 근무자를 조정할지 묻는 알림 */
   satAlert: SatAlert;
+  /** 시작 전 보고의 동명이인 이름 뒤에 붙이는 표시 */
+  sameMark: string;
   /** 팀장이 고친 입원환자 평균 치료일수. 0 이면 고치지 않은 것이고, 시작 전 보고로 계산한 stayAuto 를 쓴다(stayOf). */
   stayDays: number;
   /** 분석 금액에 곱할 날수: visits 는 입원환자 평균 치료일수, discharge 는 추가처방 후 퇴원일까지의 평균 */
@@ -179,7 +192,8 @@ export const DEFAULT_CONFIG: Config = {
   equipment: ["TTS(전)", "TTS1", "TTS2", "TTS3"].map((name, i) => ({ id: `tts${i}`, name, users: [] })),
   personColors: {},
   boardCounts: {},
-  satAlert: { on: true, time: "15:00", count: 50, by: "fri" },
+  satAlert: { on: true, time: "15:00", min: { move: 20, pain: 20, work: 10 }, by: "fri" },
+  sameMark: "☆",
   stayDays: 0,
   stayMode: "visits",
   stayRx: 0,
@@ -274,9 +288,11 @@ const journalEmojis = (v: unknown): string[] =>
   Array.isArray(v) ? [...new Set(v.map(x => String(x).trim()))].filter(x => x.length <= 24 && /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3)/u.test(x)).slice(0, 60) : EMOJI_DEFAULT;
 
 const cleanSatAlert = (v: Partial<SatAlert> | undefined): SatAlert => {
-  const d = DEFAULT_CONFIG.satAlert, n = Math.floor(Number(v?.count ?? d.count));
-  return { on: v?.on !== false, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.time)) ? String(v!.time) : d.time, count: Number.isFinite(n) ? Math.min(999, Math.max(0, n)) : d.count, by: v?.by === "sat" ? "sat" : "fri" };
+  const d = DEFAULT_CONFIG.satAlert, n = (k: keyof SatCounts) => { const x = Math.floor(Number(v?.min?.[k] ?? d.min[k])); return Number.isFinite(x) ? Math.min(999, Math.max(0, x)) : d.min[k]; };
+  return { on: v?.on !== false, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.time)) ? String(v!.time) : d.time, min: { move: n("move"), pain: n("pain"), work: n("work") }, by: v?.by === "sat" ? "sat" : "fri" };
 };
+/** 동명이인 표시로 쓸 수 있는 글자만 세 글자까지. 이름을 나누거나 엑셀에서 읽을 때 쓰는 글자와 띄어쓰기는 뺀다. */
+export const cleanMark = (v: unknown) => [...String(v ?? "").replace(/[\s,，·/|:()"']/g, "")].slice(0, 3).join("");
 const days1 = (v: unknown) => Math.min(999, Math.max(0, Math.round((Number(v) || 0) * 10) / 10));
 export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
   const c = raw ?? {}, rx = groups(c.rxGroups);
@@ -304,6 +320,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     personColors: cleanColors(c.personColors),
     boardCounts: cleanCounts(c.boardCounts),
     satAlert: cleanSatAlert(c.satAlert),
+    sameMark: cleanMark(c.sameMark) || DEFAULT_CONFIG.sameMark,
     stayDays: days1(c.stayDays),
     stayMode: c.stayMode === "discharge" ? "discharge" : "visits",
     stayRx: days1(c.stayRx),
@@ -314,7 +331,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -331,7 +348,7 @@ export type EndReport = {
   extra: RxRow[];
   d3: number;
   tetrax: number;
-  feedback: { name: string; kind: "칭찬" | "불만"; reason: string }[];
+  feedback: { name: string; type: PatientType; kind: "칭찬" | "불만"; reason: string }[];
   incidents: IncidentRow[];
   saturday: RxRow[];
   lunch: LunchRow[];
@@ -360,7 +377,7 @@ export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -381,7 +398,7 @@ export function normalizeEnd(d: Partial<EndReport> | null | undefined): EndRepor
     kind: fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
     items: arr(x?.items).map(String), etc: str(x?.etc), reason: str(x?.reason),
   }));
-  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), kind: x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
+  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), type: ptype(x?.type), kind: x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
   e.lunch = arr(r.lunch).map(x => ({
     name: str(x?.name), staff: !!x?.staff, type: ptype(x?.type), group: str(x?.group),
     items: [...new Set((Array.isArray(x?.items) ? (x.items as unknown[]).map(String) : x?.item ? [str(x.item)] : []).map(fixTx))], etc: str(x?.etc),
@@ -426,7 +443,7 @@ export const sameTime = <T extends { equip: string; from: number; to: number }>(
 /** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모는 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
-  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, ...p }) => p)])) };
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, ...p }) => p)])) };
 };
 
 /**
@@ -485,8 +502,9 @@ export function missedOf(s: StartReport, lunch: Config["lunch"]): MissedRow[] {
 /**
  * 새로 적은 환자(t 시간의 i 번째)와 같은 이름이 이미 있는가. 외래는 오전과 오후에 함께 있을 때, 입원은 오전끼리나 오후끼리 두 번 있을 때다
  * (입원이 오전과 오후에 한 번씩 있는 것은 BID 라 묻지 않는다). 점심시간은 오후로 본다. 있으면 그 시간과, 동명이인으로 바꿀 이름을 준다.
+ * 이름 뒤에 mark(설정 sameMark)를 붙이고, 이미 있으면 하나 더 붙인다(홍길동☆, 홍길동☆☆).
  */
-export function sameName(s: StartReport, lunch: Config["lunch"], t: string, i: number): { at: string; next: string } | null {
+export function sameName(s: StartReport, lunch: Config["lunch"], t: string, i: number, mark: string): { at: string; next: string } | null {
   const me = s.slots[t]?.[i], key = me && nameKey(me.name);
   if (!key || !me.type) return null;
   const from = toMin(lunch.from), pm = (x: string) => toMin(x) >= from;
@@ -498,8 +516,9 @@ export function sameName(s: StartReport, lunch: Config["lunch"], t: string, i: n
     if ((me.type === "외래") === (pm(x) !== pm(t))) at = x;
   });
   if (!at) return null;
-  const letter = [..."BCDEFGHIJKLMNOPQRSTUVWXYZ"].find(c => !names.has(key + c)) ?? "Z";
-  return { at, next: me.name.trim() + letter };
+  let tail = mark;
+  while (names.has(key + tail)) tail += mark;
+  return { at, next: me.name.trim() + tail };
 }
 /** 체크한 환자를 마감 보고의 미실시 환자에 맞춘다. 직접 적은 줄과 골라 둔 사유는 그대로 둔다. */
 export function syncMissed(rows: MissedRow[], want: MissedRow[]): MissedRow[] {

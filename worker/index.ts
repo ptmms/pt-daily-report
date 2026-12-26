@@ -654,13 +654,13 @@ app.get("/reports", async c => {
 });
 
 app.get("/reports/last-start", async c => {
-  // 이 날(date)을 뺀, 본인이 가장 마지막에 낸 스케줄. 환자가 한 명도 없는 것(휴가 날 등)은 건너뛴다.
+  // 본인이 로그인해서 가장 마지막에 제출한 스케줄. 보고 있는 날(date)에 이미 냈으면 그것도 든다. 환자가 한 명도 없는 것(휴가 날 등)은 건너뛴다.
   const date = c.req.query("date");
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  return c.json({ report: await lastStart(c.env.DB, c.get("me").id, date) });
+  return c.json({ report: await lastStart(c.env.DB, c.get("me").id) });
 });
-async function lastStart(db: D1Database, id: number, date: string) {
-  const { results } = await db.prepare("SELECT work_date, data FROM own_starts WHERE member_id = ? AND work_date <> ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(id, date).all();
+async function lastStart(db: D1Database, id: number) {
+  const { results } = await db.prepare("SELECT work_date, data, saved_at FROM own_starts WHERE member_id = ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(id).all();
   return results.map(parseRow).find(r => Object.values(normalizeStart(r.data).slots).some(l => l.some(p => p.name.trim()))) ?? null;
 }
 
@@ -718,7 +718,7 @@ const copyStart = (db: D1Database, date: string, memberId: number, json: string,
 
 /** 보고를 냈거나 지웠으면 내기 전에 적어 둔 장비 목록은 쓰지 않는다. */
 const dropUses = (db: D1Database, date: string, memberId: number) => db.prepare("DELETE FROM equip_drafts WHERE work_date = ? AND member_id = ?").bind(date, memberId);
-async function saveReport(db: D1Database, date: string, memberId: number, kind: string, data: unknown, editor: string) {
+async function saveReport(db: D1Database, date: string, memberId: number, kind: string, data: unknown, editor: string, /** 제출을 누른 것이 아니라 저절로 저장하는 것 */ auto = false) {
   const json = JSON.stringify(data ?? {});
   if (json.length > 100_000) throw new Error("too large");
   const t = now();
@@ -727,7 +727,7 @@ async function saveReport(db: D1Database, date: string, memberId: number, kind: 
       ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`).bind(date, memberId, kind, json, t, t, editor),
     ...(kind !== "start" ? [] : [
       syncOff(db, "work_date = ? AND member_id = ?", date, memberId), dropUses(db, date, memberId),
-      editor ? copyStart(db, date, memberId, json, false)
+      editor || auto ? copyStart(db, date, memberId, json, !editor)
         : db.prepare("INSERT INTO own_starts (member_id, work_date, data, saved_at) VALUES (?, ?, ?, ?) ON CONFLICT(member_id, work_date) DO UPDATE SET data = excluded.data, saved_at = excluded.saved_at, locked = 0").bind(memberId, date, json, t),
     ]),
   ]);
@@ -747,7 +747,7 @@ app.put("/reports/:date/:kind", async c => {
     const old = await c.env.DB.prepare("SELECT updated_at FROM reports WHERE work_date = ? AND member_id = ? AND kind = ?").bind(date, c.get("me").id, kind).first<{ updated_at: string }>();
     if ((old?.updated_at ?? "") !== b.base) return bad(c, "그 사이 다른 화면에서 보고가 바뀌었어요", 409);
   }
-  const row = await saveReport(c.env.DB, date, c.get("me").id, kind, b.data, "");
+  const row = await saveReport(c.env.DB, date, c.get("me").id, kind, b.data, "", typeof b.base === "string");
   return c.json({ report: row ? parseRow(row) : null });
 });
 
@@ -831,11 +831,11 @@ app.get("/schedule", async c => {
   const everyone = m.results as { id: number; role: string }[], hidden = (x: { role: string }) => !cfg.leaderOn.schedule && x.role === "leader";
   const members = everyone.filter(x => !hidden(x)), sent = new Set((r.results as { member_id: number }[]).map(x => x.member_id));
   const all = await canEditAll(c), me = c.get("me").id;
-  // 아직 안 낸 보고는 고칠 수 있는 사람에게만 통째로 주고, 나머지에게는 장비를 쓰는 환자만 준다.
+  // 아직 안 낸 보고는 고칠 수 있는 사람에게만 통째로 주고, 나머지에게는 장비를 쓰는 환자와 전체스케줄에서 옮긴 환자만 준다.
   const drafts = (q.results as { member_id: number; data: string; updated_at: string }[]).filter(x => !sent.has(x.member_id)).flatMap(x => {
     const s = readDraft(x.data);
     if (!s) return [];
-    return [{ member_id: x.member_id, updated_at: x.updated_at, data: all || x.member_id === me ? s : { ...s, slots: Object.fromEntries(Object.entries(s.slots as StartReport["slots"]).map(([t, list]) => [t, list.filter(p => p.equip)])) } }];
+    return [{ member_id: x.member_id, updated_at: x.updated_at, data: all || x.member_id === me ? s : { ...s, slots: Object.fromEntries(Object.entries(s.slots as StartReport["slots"]).map(([t, list]) => [t, list.filter(p => p.equip || p.moved)])) } }];
   });
   return c.json({ members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
 });
@@ -846,7 +846,7 @@ app.get("/schedule/bases", async c => {
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
   const all = await canEditAll(c);
   const { results } = await db.prepare(`SELECT id FROM members m WHERE active = 1 ${all ? "" : "AND id = ?2"} AND NOT EXISTS (SELECT 1 FROM reports WHERE work_date = ?1 AND member_id = m.id AND kind = 'start')`).bind(...(all ? [date] : [date, me])).all<{ id: number }>();
-  return c.json({ bases: await Promise.all(results.map(async x => { const r = await lastStart(db, x.id, date); return { member_id: x.id, data: r && date >= todayKst() ? carryStart(r.data) : null }; })) });
+  return c.json({ bases: await Promise.all(results.map(async x => { const r = await lastStart(db, x.id); return { member_id: x.id, data: r && date >= todayKst() ? carryStart(r.data) : null }; })) });
 });
 /**
  * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건, 엑셀을 올리면 하루치 여러 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.

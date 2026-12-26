@@ -16,6 +16,13 @@ export function placed(s: StartReport, time: string, { inOff: _, ...p }: Patient
   const slot = makeSlots(s.interval, lunch).find(x => x.time === time);
   return slot && halfOff(s, slot.part) ? { ...p, inOff: true } : p;
 }
+/** 놓을 시간이 그 사람의 시간표에 없으면(간격이 다름) 그 시간이 든 칸으로 맞춘다. 닫힌 점심이면 연다. */
+export function fitTime(s: StartReport, time: string, lunch: Config["lunch"]): string {
+  const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), slots = makeSlots(s.interval, lunch);
+  const slot = slots.find(x => x.time === time) ?? slots.find(x => min(x.time) <= min(time) && min(time) < min(x.time) + s.interval);
+  if (slot?.part === "lunch") s.lunchOn = true;
+  return slot?.time ?? time;
+}
 /** all(관리자와 설정에서 권한을 받은 팀원)은 모두의 것을, 나머지 팀원은 자기 것만 오늘과 앞날에 고친다. 서버도 같은 것을 확인한다. */
 export const canEditSchedule = (who: { all: boolean; canReport: boolean; me: number; today: string }, memberId: number, date: string) =>
   who.all || (who.canReport && memberId === who.me && date >= who.today);

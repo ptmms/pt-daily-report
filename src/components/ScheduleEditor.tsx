@@ -68,7 +68,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   // 이름 칸에 들어올 때의 이름, 「그냥 처리함」을 고른 환자(이 화면에서는 다시 묻지 않는다)
   const before = useRef(""), fine = useRef(new Set<string>());
   const askName = (s: StartReport, t: string, i: number) => {
-    const p = s.slots[t]?.[i], hit = askSame && p && !fine.current.has(`${p.name.trim()}|${p.type}`) ? sameName(s, config.lunch, t, i) : null;
+    const p = s.slots[t]?.[i], hit = askSame && p && !fine.current.has(`${p.name.trim()}|${p.type}`) ? sameName(s, config.lunch, t, i, config.sameMark) : null;
     if (p && hit) setSame({ t, i, name: p.name.trim(), type: p.type, ...hit });
   };
   const pickType = (t: string, i: number, type: Patient["type"]) => {
@@ -176,13 +176,13 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       </span>
       {equipment && <span className="-my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#D9F0DF] text-[11.5px] font-semibold tracking-[-0.03em] text-[#1F6B43]" title="체크하면 전체스케줄의 장비사용에 환자 이름이 들어가요">장비</span>}
       {withMissed && <span className="relative -my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#FAD7E3] text-[11.5px] font-semibold tracking-[-0.03em] text-[#8A1F44]" title="체크하면 업무 마감 보고의 미실시 환자에 바로 들어가요">미실시</span>}
-      <span className="w-5 shrink-0" />
+      <span className="w-6 shrink-0 text-center text-[11.5px] tracking-[-0.03em]">삭제</span>
     </div>
   );
-  /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + × 20 + 사이 6, 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
-  const right = 34 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
-  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{equipment && band(34 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(34, 40, "#FDEDF3")}</>;
-  const wide = `relative isolate ${withMissed ? (equipment ? "min-w-[34rem]" : "min-w-[32.5rem]") : "min-w-[30rem]"}`;
+  /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + 삭제 24 + 사이 6, 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
+  const right = 38 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
+  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
+  const wide = `relative isolate ${withMissed ? (equipment ? "min-w-[34.25rem]" : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
@@ -228,7 +228,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 </label>
               )}
               <button type="button" onClick={() => removePatient(s.time, i)} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
-                aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-5 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
+                aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-6 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
             </div>
           ))}
         </div>

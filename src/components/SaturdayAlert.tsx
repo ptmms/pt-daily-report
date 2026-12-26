@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { SAT_ALERT_ASK, todayKst } from "../domain";
+import { SAT_ALERT_ASK, SAT_GROUPS, type SatCounts, satLow, todayKst } from "../domain";
 import { api } from "../lib/api";
 
-type Count = { reports: number; patients: number };
-export type SatAsk = { show: true; day: string; sat: string; fri: Count; next: Count; duty: string[]; by: "fri" | "sat"; count: number };
+type Count = { reports: number; n: SatCounts };
+export type SatAsk = { show: true; day: string; sat: string; fri: Count; next: Count; duty: string[]; by: "fri" | "sat"; min: SatCounts };
 const md = (d: string, w: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일(${w})`;
 
 /** 금요일에 정한 시각이 되면 환자수를 물어, 적으면 팀장에게 토요일 근무자를 조정할지 묻는다. 답하면 그 금요일에는 다시 뜨지 않는다. */
@@ -40,22 +40,29 @@ export default function SaturdayAlert() {
 export function SaturdayAsk({ ask: a, onYes, onNo }: { ask: SatAsk; onYes: () => void; onNo: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.showModal(); yes.current?.focus(); }, []);
-  const row = (label: string, c: Count, on: boolean) => (
-    <div className={`flex items-baseline gap-2 rounded-md px-3 py-2 ${on ? "bg-[#FFF4DC] text-[#7A5200]" : "bg-[#F5F8FA] text-[#3B5566]"}`}>
-      <span className="text-[15px]">{label}</span><span className="text-[13px] opacity-80">스케줄 낸 사람 {c.reports}명</span>
-      <b className="ml-auto text-[18px] tabular-nums">{c.patients}명</b>
-    </div>
-  );
+  const low = satLow(a.min, (a.by === "sat" ? a.next : a.fri).n).map(g => g.key as string);
+  const days = [{ k: "fri", label: md(a.day, "금"), c: a.fri }, { k: "sat", label: md(a.sat, "토"), c: a.next }];
   return (
     <dialog ref={ref} onCancel={e => { e.preventDefault(); onNo(); }} aria-labelledby="sat-ask" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
-      className="m-auto w-[min(29rem,calc(100vw-2rem))] rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">
+      className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">
       <div className="border-t-4 border-[#1D4E89] p-6">
         <h2 id="sat-ask" className="text-[19px] font-bold leading-relaxed [word-break:keep-all]">{SAT_ALERT_ASK}</h2>
-        <div className="mt-3 grid gap-1.5">
-          {row(`${md(a.day, "금")} 환자`, a.fri, a.by === "fri")}
-          {row(`${md(a.sat, "토")} 환자`, a.next, a.by === "sat")}
-        </div>
-        <p className="mt-2.5 text-[14px] leading-relaxed text-[#4C6373] [word-break:keep-all]">{a.by === "fri" ? "금요일" : "토요일"} 환자가 {a.count}명 이하면 알려요. 토요일 근무자: <b>{a.duty.join(", ") || "아직 없음"}</b></p>
+        <table className="mt-3 w-full border-separate border-spacing-0 overflow-hidden rounded-lg border border-[#DCE5EA] text-[15px]">
+          <thead className="bg-[#EAF0F3] text-[13px] text-[#3B5566]"><tr>
+            <th scope="col" className="px-3 py-1.5 text-left font-semibold">구분</th>
+            {days.map(d => <th key={d.k} scope="col" className={`px-2 text-right font-semibold ${a.by === d.k ? "bg-[#DCE8F4] text-[#1D4E89]" : ""}`}>{d.label}<span className="block text-[12px] font-normal">스케줄 낸 사람 {d.c.reports}명</span></th>)}
+            <th scope="col" className="px-3 text-right font-semibold">기준</th>
+          </tr></thead>
+          <tbody>{SAT_GROUPS.map(g => {
+            const on = low.includes(g.key);
+            return <tr key={g.key} className={on ? "bg-[#FFF4DC] text-[#7A5200]" : ""}>
+              <th scope="row" className="border-t border-[#E6ECF0] px-3 py-2 text-left font-semibold">{g.name}{on && <span className="ml-1.5 rounded bg-[#C2410C] px-1.5 py-px text-[12px] text-white">부족</span>}</th>
+              {days.map(d => <td key={d.k} className={`border-t border-[#E6ECF0] px-2 text-right tabular-nums ${a.by === d.k ? "text-[17px] font-bold" : "opacity-70"}`}>{d.c.n[g.key]}명</td>)}
+              <td className="border-t border-[#E6ECF0] px-3 text-right text-[14px] tabular-nums">{a.min[g.key] ? `${a.min[g.key]}명 이하` : "안 봄"}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+        <p className="mt-2.5 text-[14px] leading-relaxed text-[#4C6373] [word-break:keep-all]">{a.by === "fri" ? "금요일" : "토요일"} 환자로 정해요. 한 곳이라도 기준 이하면 알려요. 토요일 근무자: <b>{a.duty.join(", ") || "아직 없음"}</b></p>
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onNo} className="rounded-md border border-[#C9D6DE] px-6 py-2.5 text-[15px] hover:border-[#10263A]">아니오</button>
           <button ref={yes} type="button" onClick={onYes} className="rounded-md bg-[#1D4E89] px-9 py-2.5 text-[16px] font-semibold text-white outline-offset-2 hover:brightness-110 focus:outline-3 focus:outline-[#A9C4E4]">예</button>

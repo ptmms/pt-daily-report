@@ -10,10 +10,20 @@ export const handRows = (s: StartReport, cfg: Config): HandRow[] =>
     p.name.trim() ? [{ t: time, i, p, equip: cfg.equipment.find(e => e.id === p.equip)?.name ?? "" }] : []));
 
 export const clock = (t: string) => t.replace(/^0/, "");
-/** 「9:00 / 홍길동 / 외래 / NDT / 장비」. 체크하거나 적은 것만 넣는다. */
-export const handLine = ({ t, p, equip }: HandRow) =>
-  [clock(t), p.name.trim(), p.type, ...MAIN_TX.filter(x => p.tx.includes(x)), equip && "장비", p.missed && "미실시", p.memo?.trim()].filter(Boolean).join(" / ");
-export const handText = (title: string, rows: HandRow[]) => [`인수인계 · ${title}`, "", ...rows.map(handLine)].join("\n");
+/** 한 줄의 칸들: 시간, 이름, 외래·입원, 치료마다 한 칸, 장비 이름, 미실시, 메모. 아무도 쓰지 않은 칸은 모든 줄에서 뺀다. */
+export function handCells(rows: HandRow[]): string[][] {
+  const all = rows.map(({ t, p, equip }) => [clock(t), p.name.trim(), p.type, ...MAIN_TX.map(x => (p.tx.includes(x) ? x : "")), equip, p.missed ? "미실시" : "", (p.memo ?? "").trim().replace(/\s+/g, " ")]);
+  const used = (all[0] ?? []).map((_, i) => all.some(l => l[i]));
+  return all.map(l => l.filter((_, i) => used[i]));
+}
+/** 글자 너비. 한글과 ☆ 같은 기호는 두 칸이다(고정폭 글꼴 기준). */
+const wide = (s: string) => [...s].reduce((n, c) => n + (/[\u1100-\u115f\u2460-\u27bf\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60\uffe0-\uffe6]/.test(c) || c.length > 1 ? 2 : 1), 0);
+const GAP = "   /   ";
+/** 「9:00   /   홍길동   /   외래   /   NDT   /   TTS(전)」. 체크하거나 적은 것만 넣고, 칸마다 왼쪽을 맞춘다. 빈 칸은 자리만 비운다. */
+export function handText(title: string, rows: HandRow[]) {
+  const cells = handCells(rows), width = (cells[0] ?? []).map((_, i) => Math.max(...cells.map(l => wide(l[i]))));
+  return [`인수인계 · ${title}`, "", ...cells.map(l => l.map((c, i) => (i ? (c ? GAP : " ".repeat(GAP.length)) : "") + c + " ".repeat(width[i] - wide(c))).join("").trimEnd())].join("\n");
+}
 
 /** 메모가 바뀌었는지 견주는 값 */
 export const memoSig = (s: StartReport) => Object.entries(s.slots).sort(([a], [b]) => a.localeCompare(b)).flatMap(([t, l]) => l.flatMap(p => (p.memo?.trim() ? [[t, p.name.trim(), p.memo.trim()]] : [])));

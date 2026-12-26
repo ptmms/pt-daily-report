@@ -53,7 +53,7 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
             if (to) { e.preventDefault(); saveMenu(moveTo(menu, k, to)); }
           }}>{MENU_LABEL[k]}{allowed(k) && given(k).length > 0 && <span className="pointer-events-none absolute -top-2 right-0 rounded bg-[#FFE3A3] px-1 text-[10px] font-bold leading-[14px] text-[#7A5200] shadow-[0_0_0_1px_#E3BE62]">권한자</span>}</NavLink>
       ))}
-      <span className="self-center whitespace-nowrap pl-1.5 text-[11px] tracking-[-0.03em] text-[#7C93A2]">드래그해서 메뉴의 위치를 옮길 수 있습니다</span>
+      <span className="self-center whitespace-nowrap pl-1.5 text-[11px] leading-tight tracking-[-0.03em] text-[#7C93A2]">드래그해서 메뉴의 <br className="hidden min-[901px]:inline" />위치를 옮길 수 있습니다</span>
       {paint && <MenuColor key={paint.k} menu={paint.k} color={menuColors[paint.k] ?? ""} left={paint.left} top={paint.top} onPick={c => saveMenuColor(paint.k, c)} onClose={closePaint} />}
     </nav>
   );
@@ -91,9 +91,9 @@ function Shell() {
       <header className="sticky top-0 z-30 border-b border-[#DCE5EA] bg-white print:hidden">
         <div className="h-[3px] bg-[linear-gradient(90deg,#C8102E,#E5487A_45%,#10263A)]" />
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 max-[1380px]:gap-x-2.5">
-          <NavLink to={home} className="flex items-center gap-2.5" aria-label={content.title}>
-            <img src="/hallym-logo.png" alt="한림대학교춘천성심병원" width={185} height={23} className="h-[23px] w-auto" />
-            <span className="border-l border-[#C9D6DE] pl-2.5 text-[15px] font-bold tracking-[-0.02em] min-[901px]:max-[1320px]:hidden">{content.team}</span>
+          <NavLink to={home} className="flex shrink-0 items-center gap-3 border-r border-[#C9D6DE] pr-5 mr-2 max-[1380px]:mr-1 max-[1380px]:gap-2 max-[1380px]:pr-3 max-[1320px]:pr-2" aria-label={content.title}>
+            <img src="/hallym-logo.png" alt="한림대학교춘천성심병원" width={185} height={23} className="h-[23px] w-auto max-[1320px]:h-[18px]" />
+            <span className="whitespace-nowrap text-[16px] font-bold leading-[23px] tracking-[-0.02em] max-[1320px]:text-[14px] max-[1320px]:tracking-[-0.04em]">{content.team}</span>
           </NavLink>
           <MenuBar allowed={allowed} />
           <div className="ml-auto flex items-center gap-3 text-sm">

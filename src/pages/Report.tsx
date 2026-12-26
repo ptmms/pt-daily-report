@@ -314,11 +314,12 @@ export default function Report() {
   };
 
   async function loadPrevious() {
-    const r = await api<{ report: (Row & { work_date: string }) | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
+    const r = await api<{ report: (Row & { work_date: string; saved_at: string }) | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
     const prev = r.report;
     if (!prev) { setMsg({ error: "불러올 이전 스케줄이 없어요" }); return; }
-    changeStart({ ...carryStart(prev.data), halfAm: start.halfAm, halfPm: start.halfPm });
-    setNote(`${dateKo(prev.work_date)}에 내가 보낸 스케줄을 불러왔어요.`);
+    // 보고 있는 날에 낸 것이면 그날의 미실시와 메모까지 그대로 되돌린다.
+    changeStart({ ...(prev.work_date === date ? normalizeStart(prev.data) : carryStart(prev.data)), halfAm: start.halfAm, halfPm: start.halfPm });
+    setNote(`내가 마지막으로 제출한 스케줄(${dateKo(prev.work_date)} 보고, ${timeKo(prev.saved_at)} 제출)을 불러왔어요.`);
   }
 
   async function submit() {

@@ -133,7 +133,7 @@ export default function More() {
       <Card title="장비 사용">
         {used.length ? <Table min={640} head={["장비", "사용", "환자", "쓴 날", "많이 쓴 시간", "많이 쓴 치료사", "겹침"]} rows={used.map(x => { const h = first(x.hours), s = first(x.staff); return [x.e.name, `${x.count}번`, `${x.names.size}명`, `${x.days.size}일`, h ? `${h[0]}시대 ${h[1]}번` : "-", s ? `${nameOf.get(s[0]) ?? ""} ${s[1]}번` : "-", x.clash ? <b className="text-[#B3261E]">{x.clash}번</b> : "0번"]; })} /> : <Empty>이 기간에는 「장비」에 체크한 환자가 없어요.</Empty>}
       </Card>
-      <p className="text-[14px] text-[#7C93A2]"><Tip text={HELP["환자 실인원과 재방문"]}>환자는 이름으로 구별해요.</Tip> 이름이 같은 다른 환자는 한 명으로 세니, 동명이인은 이름 뒤에 B, C를 붙여 적어 주세요.</p>
+      <p className="text-[14px] text-[#7C93A2]"><Tip text={HELP["환자 실인원과 재방문"]}>환자는 이름으로 구별해요.</Tip> 이름이 같은 다른 환자는 한 명으로 세니, 동명이인은 이름 뒤에 {cfg.sameMark} 표시를 붙여 적어 주세요.</p>
     </div>
   );
 }

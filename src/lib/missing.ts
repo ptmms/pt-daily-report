@@ -25,7 +25,7 @@ export function missingItems(v: EndReport, cfg: Config): Missing[] {
   if (shown("saturday")) for (const [r, i] of named(v.saturday)) add("saturday", itemLabel(cfg, "saturday"), r.name, i, [[empty(r.items, r.etc) && "치료항목", need(r.items)]]);
   if (shown("extra")) for (const [r, i] of named(v.extra)) add("extra", itemLabel(cfg, "extra"), r.name, i, [type(r.type), [empty(r.items, r.etc) && "치료항목", need(r.items)]]);
   if (shown("consult", "experience")) for (const [r, i] of named(v.consults)) add("consult", itemLabel(cfg, "consult"), r.name, i, [type(r.type), [!r.always && empty(r.topics, r.etc) && "상담내용", need(r.topics)]]);
-  if (shown("praise", "complaint")) for (const [r, i] of named(v.feedback)) add("feedback", r.kind, r.name, i, [[!r.reason.trim() && "간단 사유", "text"]]);
+  if (shown("praise", "complaint")) for (const [r, i] of named(v.feedback)) add("feedback", r.kind, r.name, i, [type(r.type), [!r.reason.trim() && "간단사유", "text"]]);
   // 환자사건은 이름 칸이 따로 없고 「환자이름(병실), 간단내용」에 함께 적는다.
   if (shown("incident")) v.incidents.forEach((r, i) => { if (r.reason.trim() || r.type || r.items.length)
     add("incident", itemLabel(cfg, "incident"), r.reason.trim().slice(0, 20), i, [type(r.type), [empty(r.items, r.etc) && "사유", need(r.items)], [!r.reason.trim() && "환자이름·간단내용", "text"]]); });
@@ -33,7 +33,7 @@ export function missingItems(v: EndReport, cfg: Config): Missing[] {
   return out;
 }
 
-const SELECT: Record<Need, string> = { kind: '[aria-label="기타 활동 구분"] input', type: '[role="group"][aria-label$="외래/입원"] input', pick: "[data-pick] input", etc: '[aria-label$="기타 내용"]', text: 'textarea, [aria-label$="간단 사유"], [aria-label="기타 활동 사유"]' };
+const SELECT: Record<Need, string> = { kind: '[aria-label="기타 활동 구분"] input', type: '[role="group"][aria-label$="외래/입원"] input', pick: "[data-pick] input", etc: '[aria-label$="기타 내용"]', text: 'textarea, [aria-label$="간단사유"], [aria-label="기타 활동 사유"]' };
 /** 덜 적은 바로 그 줄의 그 칸으로 간다. */
 export function goMissing(m: Missing) {
   const box = document.getElementById(`end-${m.at}`), row = m.row === undefined ? box : box?.querySelector<HTMLElement>(`[data-row="${m.row}"]`) ?? box;
