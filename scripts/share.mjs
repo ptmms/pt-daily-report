@@ -39,7 +39,7 @@ export function accessBat(ips, name = hostname()) {
     "if not defined PC (",
     "  echo.",
     `  echo 공용 PC에 연결하지 못했어요. [${hosts.join(", ")}]`,
-    "  echo  - 공용 PC가 켜져 있고 업무보고의 검은 창이 열려 있는지 봐 주세요.",
+    "  echo  - 공용 PC가 켜져 있는지, 그 PC에서 업무보고 실행 파일을 눌렀는지 봐 주세요.",
     "  echo  - 켜져 있다면 공용 PC 폴더의 이 파일을 다시 복사해 주세요. 주소가 바뀌었을 수 있어요.",
     "  echo  - 그래도 안 되면 전산팀에 공용 PC의 5173 포트 허용을 요청해 주세요.",
     "  echo.",

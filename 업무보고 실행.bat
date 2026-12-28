@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title PT Daily Report - close this window to stop
+title PT Daily Report
 cd /d "%~dp0"
 set "PATH=%ProgramFiles%\nodejs;%PATH%"
 set WRANGLER_SEND_METRICS=false
@@ -12,5 +12,5 @@ if errorlevel 1 (
   exit /b 1
 )
 node scripts\start.mjs %*
-if "%~1"=="--auto" if not errorlevel 1 exit /b 0
+if not errorlevel 1 exit /b 0
 pause

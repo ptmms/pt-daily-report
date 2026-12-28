@@ -35,10 +35,26 @@ const LOCK = Number(process.env.PT_REPORT_LOCK_PORT) || 5174, NAME = "pt-daily-r
 /**
  * 이 PC 에서 한 번만 켜지게 하는 자물쇠. 잡으면 푸는 함수를, 이 프로그램이 이미 잡고 있으면 null 을 준다.
  * 파일이 아니라 포트로 잡으므로 PC 가 갑자기 꺼져도 자물쇠가 남지 않는다.
+ * stop 을 주면 「stop 열쇠」를 받았을 때 onStop 을 부른다. 열쇠는 이 윈도우 사용자만 읽는 running.json 에 있어, 웹페이지나 다른 프로그램이 끌 수 없다.
  */
-export async function takeLock() {
-  const server = createServer(s => { s.on("error", () => {}); s.end(NAME); });
-  try { await new Promise((ok, no) => { server.once("error", no); server.listen(LOCK, "127.0.0.1", ok); }); return () => server.close(); }
+export async function takeLock(stop) {
+  const open = new Set();
+  const server = createServer({ allowHalfOpen: true }, s => {
+    let t = "";
+    open.add(s);
+    s.on("error", () => {}).on("close", () => open.delete(s));
+    s.setTimeout(2000, () => s.destroy());
+    s.on("data", d => {
+      t += d;
+      if (t.length > 200) s.destroy();
+      else if (stop && t === `stop ${stop.key}\n`) stop.onStop();
+    });
+    s.end(NAME);
+  });
+  try {
+    await new Promise((ok, no) => { server.once("error", no); server.listen(LOCK, "127.0.0.1", ok); });
+    return () => new Promise(ok => { server.close(() => ok()); for (const s of open) s.destroy(); });
+  }
   catch {
     const said = await new Promise(ok => {
       let t = "";
@@ -49,4 +65,32 @@ export async function takeLock() {
     // 다른 프로그램이 이 포트를 쓰고 있으면 자물쇠 없이 켠다.
     return said === NAME ? null : () => {};
   }
+}
+
+// 창 없이 뒤에서 켜져 있는 업무보고(scripts/server.mjs)를 찾고 끄는 데 쓴다.
+const RUNNING = join(HOME, "running.json");
+/** { key, folder }. 꺼진 뒤에도 남아 있을 수 있으므로, 켜져 있는지는 이것으로 판단하지 않는다. */
+export const readRunning = () => { try { const v = JSON.parse(readFileSync(RUNNING, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+export const writeRunning = v => { mkdirSync(HOME, { recursive: true }); writeFileSync(RUNNING, JSON.stringify(v), { mode: 0o600 }); };
+
+const busy = port => new Promise(ok => {
+  const s = connect(port, "127.0.0.1");
+  s.once("connect", () => { s.destroy(); ok(true); }).once("error", () => ok(false));
+});
+/** 자물쇠나 화면·서버 포트 가운데 하나라도 쓰이고 있는가 */
+export const anyBusy = async (ports = [LOCK, 5173, 8787]) => (await Promise.all(ports.map(busy))).some(Boolean);
+
+/** 뒤에서 켜져 있는 업무보고를 끄고, 완전히 꺼질 때까지 기다린다. 끄지 못했으면 false(창으로 켜진 예전 버전이거나 다른 윈도우 사용자가 켠 것). */
+export async function stopRunning() {
+  const { key } = readRunning();
+  if (key) await new Promise(ok => {
+    const s = connect(LOCK, "127.0.0.1", () => s.write(`stop ${key}\n`));
+    s.setTimeout(3000, () => s.destroy());
+    s.on("data", () => {}).on("error", () => {}).on("close", ok);
+  });
+  for (let i = 0; i < (key ? 40 : 1); i++) {
+    if (!await anyBusy()) return true;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return false;
 }
