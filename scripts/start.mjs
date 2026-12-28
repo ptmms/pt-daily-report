@@ -5,13 +5,13 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
 import { connect } from "node:net";
-import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { BACKUPS, describe, listBackups, readBackup, restore, sizeOf } from "./backup.mjs";
 import { ensureInstalled } from "./install.mjs";
 import { PORT, alive, parseAddress, startLink } from "./link.mjs";
 import { autoOn, hasData, readPc, root, setAuto, takeLock, writePc } from "./pc.mjs";
+import { ACCESS, addresses, writeAccess } from "./share.mjs";
 
 const AUTO = process.argv.includes("--auto"), LOCAL = `http://127.0.0.1:${PORT}/`;
 const say = (...l) => console.log(l.join("\n"));
@@ -55,8 +55,16 @@ async function serve() {
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => p.kill(s));
   for (let i = 0; i < 180 && !over; i++) {
     if (await alive("127.0.0.1", PORT, 2000)) {
-      const ips = Object.values(networkInterfaces()).flat().filter(x => x && x.family === "IPv4" && !x.internal).map(x => x.address);
-      say("", "────────────────────────────────────────", "  업무보고가 켜졌어요. 이 창을 닫으면 꺼져요. 기록은 매일 저절로 백업돼요.", "  다른 PC에서는 「팀장 PC에 연결.bat」을 누르고 아래 주소를 적으세요.", ...ips.map(x => `      ${x}`), "────────────────────────────────────────", "");
+      let ips = await writeAccess();
+      const where = () => ips.length ? ips.map(x => `      http://${x}:${PORT}`) : ["      (내부망에 아직 연결되지 않았어요. 연결되면 1분 안에 알려 드릴게요)"];
+      say("", "────────────────────────────────────────", "  업무보고가 켜졌어요. 이 창을 닫으면 꺼져요. 기록은 매일 저절로 백업돼요.", `  다른 PC에서는 이 폴더의 「${ACCESS}」을 복사해 두 번 누르세요.`, "  이 PC의 주소", ...where(), "────────────────────────────────────────", "");
+      // 켜져 있는 동안 주소가 바뀌거나 늦게 연결돼도 파일과 안내가 맞게 한다.
+      setInterval(async () => {
+        const now = await writeAccess();
+        if (!now.length || now.join() === ips.join()) return;
+        ips = now;
+        say("", `이 PC의 주소가 바뀌었어요. 「${ACCESS}」을 다른 PC에 다시 복사해 주세요.`, ...where(), "");
+      }, 60_000).unref();
       openBrowser();
       break;
     }
@@ -112,7 +120,7 @@ async function choose(pc) {
 /** 「자동 실행 설정.bat」. 켜면 이어서 프로그램도 켠다. */
 async function setup(pc) {
   const last = listBackups().find(b => b.kind === "daily"), on = autoOn();
-  say("", "자동 실행 설정", `  자동 실행: ${on ? "켜져 있음" : "꺼져 있음"}`, `  마지막 백업: ${last ? last.at : "아직 없음"}`, `  백업 폴더: ${BACKUPS}`, "");
+  say("", "자동 실행 설정", `  자동 실행: ${on ? "켜져 있음" : "꺼져 있음"}`, `  마지막 백업: ${last ? last.at : "아직 없음"}`, `  백업 폴더: ${BACKUPS}`, `  이 PC의 주소: ${(await addresses()).map(x => `http://${x}:${PORT}`).join(", ") || "내부망에 연결되지 않음"}`, "");
   if (on) {
     if (await ask("그대로 두려면 Enter, 이 PC의 자동 실행을 끄려면 0: ") !== "0") return 0;
     setAuto(false);
