@@ -547,7 +547,7 @@ export default function Settings() {
           ))}
         </div>
         <h3 className="mt-5 border-t border-[#EEF2F4] pt-4 text-[16px] font-semibold">하지 않는 치료실에 평균 넣기</h3>
-        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">「반영」이면 평균을 팀원마다 현황판에 부여하고 점수도 매겨요. 평균은 마감 보고를 낸 사람(팀장 제외)의 한 사람 하루 건수이고, 소수 둘째 자리에서 반올림해요. 받는 팀원이 마감 보고를 내지 않은 날에도 부여하고, 휴가인 날과 주말·공휴일에는 부여하지 않아요. 이번 달은 보고가 쌓이면서 평균이 조금씩 바뀌어요.</p>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">「반영」이면 평균을 팀원마다 현황판에 부여하고 점수도 매겨요. 평균은 마감 보고를 낸 사람(팀장 제외)의 한 사람 하루 건수이고, 소수 둘째 자리에서 반올림해요. 받는 팀원이 마감 보고를 내지 않은 날에도 부여하고, 휴가인 날과 주말·공휴일에는 부여하지 않아요. 1월 1일부터 12월 31일까지의 평균이고, 올해는 오늘까지의 평균이에요. 그래서 올해 점수는 지난 날짜의 것도 보고가 쌓이면서 조금씩 바뀌어요.</p>
         <div className="mt-3 grid gap-2">
           {FILL_KEYS.map(k => (
             <div key={k} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-[#DCE5EA] px-3 py-2 text-[15px]">

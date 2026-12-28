@@ -99,7 +99,7 @@ export const satLow = (min: SatCounts, n: SatCounts) => SAT_GROUPS.filter(g => m
 export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | "sat" };
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 /**
- * 그 업무를 하는 치료실(from)의 그달 평일 평균을 하지 않는 치료실(to)의 팀원에게 부여하는 항목.
+ * 그 업무를 하는 치료실(from)의 연간 평일 평균을 하지 않는 치료실(to)의 팀원에게 부여하는 항목.
  * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 첫째 자리까지 쓴다.
  */
 export const ROOM_FILL = {
@@ -109,7 +109,7 @@ export const ROOM_FILL = {
 } as const satisfies Record<string, { to: readonly Part[]; from: readonly Part[] }>;
 export type FillKey = keyof typeof ROOM_FILL;
 export const FILL_KEYS = Object.keys(ROOM_FILL) as FillKey[];
-export const fillAvg = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 그달 평일 평균`;
+export const fillAvg = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 연간 평일 평균`;
 export const fillHow = (k: FillKey) => `${fillAvg(k)}을 ${ROOM_FILL[k].to.join("과 ")} 팀원에게 부여함`;
 export type Config = {
   journalItems: JournalItem[];
@@ -757,16 +757,16 @@ export function duties(day: DayInput, cfg: Config): Record<DutyKey, boolean> {
 export type Fill = Partial<Record<FillKey, number>>;
 /** 날짜와 치료실마다 마감 보고를 낸 사람 수(n)와 건수 합계 */
 export type RoomDay = { work_date: string; part: string; n: number } & Record<FillKey, number>;
-/** 항목 → 달(2026-12) → 평균 */
+/** 항목 → 해(2026) → 평균 */
 export type Fills = Record<FillKey, Record<string, number>>;
 const isWorkday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() % 6 !== 0 && !holidayOf(d);
-/** 치료실 평균. 미반영으로 둔 항목은 비우고, 그 항목을 감춘 치료실은 평균에서 뺀다. 그달 평균은 평일(공휴일 제외)만 센다. */
+/** 치료실 평균. 미반영으로 둔 항목은 비우고, 그 항목을 감춘 치료실은 평균에서 뺀다. 평일(공휴일 제외)만 센다. rows 는 1월 1일부터 12월 31일(올해는 오늘)까지다. */
 export function roomFills(rows: RoomDay[], cfg: Config): Fills {
   return Object.fromEntries(FILL_KEYS.map(k => {
     const { from } = ROOM_FILL[k], sums = new Map<string, [number, number]>();
     if (cfg.roomFill[k]) for (const r of rows) {
       if (!(from as readonly string[]).includes(r.part) || isHidden(cfg, k, r.part) || !isWorkday(r.work_date)) continue;
-      const at = r.work_date.slice(0, 7), s = sums.get(at);
+      const at = r.work_date.slice(0, 4), s = sums.get(at);
       if (s) { s[0] += r[k]; s[1] += r.n; } else sums.set(at, [r[k], r.n]);
     }
     return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, round1(s[0] / s[1])]))];
@@ -780,7 +780,7 @@ export function fillOf(fills: Fills | undefined, date: string, m: { part: string
   if (!fills || !m || m.role === "leader" || !isWorkday(date) || !(day.ended || (!day.leave && workDay(date, m, day.worked)))) return undefined;
   const out: Fill = {};
   for (const k of FILL_KEYS) {
-    const v = fills[k]?.[date.slice(0, 7)];
+    const v = fills[k]?.[date.slice(0, 4)];
     if (v !== undefined && (ROOM_FILL[k].to as readonly string[]).includes(m.part)) out[k] = v;
   }
   return Object.keys(out).length ? out : undefined;

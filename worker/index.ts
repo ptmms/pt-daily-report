@@ -135,7 +135,7 @@ const journalAccess: MiddlewareHandler<Env> = async (c, next) =>
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
 
 /**
- * 하지 않는 치료실에 넣을 평균(ROOM_FILL). 그달 평균이 있어 기간이 걸친 달을 모두 읽는다. 팀장의 보고는 평균에서 뺀다.
+ * 하지 않는 치료실에 넣을 평균(ROOM_FILL). 연간 평균이라 기간이 걸친 해를 1월 1일부터 읽되, 올해는 오늘까지만 읽는다. 팀장의 보고는 평균에서 뺀다.
  * 점심은 줄 수를 세되, 외래환자는 이름이 같으면 하루 한 번이다(onceOut 과 같은 기준).
  */
 async function readFills(db: D1Database, from: string, to: string, cfg: Config): Promise<Fills> {
@@ -143,7 +143,7 @@ async function readFills(db: D1Database, from: string, to: string, cfg: Config):
   const name = "CASE WHEN j.type = 'object' THEN REPLACE(COALESCE(json_extract(j.value, '$.name'), ''), ' ', '') ELSE '' END";
   const { results } = await db.prepare(`SELECT r.work_date, m.part, COUNT(*) n, SUM(CAST(COALESCE(json_extract(r.data, '$.d3'), 0) AS REAL)) d3, SUM(CAST(COALESCE(json_extract(r.data, '$.tetrax'), 0) AS REAL)) tetrax,
     SUM((SELECT COUNT(DISTINCT CASE WHEN ${name} = '' THEN NULL WHEN json_extract(j.value, '$.type') = '외래' THEN ${name} ELSE '#' || j.key END) FROM json_each(r.data, '$.lunch') j)) lunch
-    FROM reports r JOIN members m ON m.id = r.member_id WHERE r.kind = 'end' AND m.role <> 'leader' AND r.work_date BETWEEN ? AND ? GROUP BY r.work_date, m.part`).bind(`${from.slice(0, 7)}-01`, `${to.slice(0, 7)}-31`).all<RoomDay>();
+    FROM reports r JOIN members m ON m.id = r.member_id WHERE r.kind = 'end' AND m.role <> 'leader' AND r.work_date BETWEEN ? AND ? GROUP BY r.work_date, m.part`).bind(`${from.slice(0, 4)}-01-01`, [`${to.slice(0, 4)}-12-31`, todayKst()].sort()[0]).all<RoomDay>();
   return roomFills(results, cfg);
 }
 async function readConfig(db: D1Database) {
@@ -1028,8 +1028,8 @@ app.get("/admin/range", async c => {
 /** 기간 안의 무엇이든 바뀌면 달라지는 짧은 표식. 화면은 이것만 자주 묻고, 달라졌을 때만 전체를 다시 읽는다. */
 async function rangeVersion(db: D1Database, from: string, to: string) {
   const rows = await db.batch([
-    // 치료실 평균(readFills)은 그달의 다른 날 보고로도 달라지므로 기간이 걸친 달을 모두 본다.
-    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(`${from.slice(0, 7)}-01`, `${to.slice(0, 7)}-31`),
+    // 치료실 평균(readFills)은 그해의 다른 날 보고로도 달라지므로 기간이 걸친 해를 모두 본다.
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(`${from.slice(0, 4)}-01-01`, `${to.slice(0, 4)}-12-31`),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),
