@@ -99,17 +99,17 @@ export const satLow = (min: SatCounts, n: SatCounts) => SAT_GROUPS.filter(g => m
 export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | "sat" };
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 /**
- * 그 업무를 하지 않는 치료실(to)의 현황판에 하는 치료실(from)의 1인 평균을 넣는 항목. per 는 그날(day)이나 그달 평일(month)의 평균.
+ * 그 업무를 하지 않는 치료실(to)의 현황판에 하는 치료실(from)의 1인 그달 평일 평균을 넣는 항목.
  * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 첫째 자리까지 쓴다.
  */
 export const ROOM_FILL = {
-  d3: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"], per: "day" },
-  tetrax: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"], per: "month" },
-  lunch: { to: ["운동치료실", "작업치료실"], from: ["통증물리실"], per: "month" },
-} as const satisfies Record<string, { to: readonly Part[]; from: readonly Part[]; per: "day" | "month" }>;
+  d3: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
+  tetrax: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
+  lunch: { to: ["운동치료실", "작업치료실"], from: ["통증물리실"] },
+} as const satisfies Record<string, { to: readonly Part[]; from: readonly Part[] }>;
 export type FillKey = keyof typeof ROOM_FILL;
 export const FILL_KEYS = Object.keys(ROOM_FILL) as FillKey[];
-export const fillHow = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 ${ROOM_FILL[k].per === "day" ? "그날" : "그달 평일"} 1인 평균`;
+export const fillHow = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 그달 평일 1인 평균`;
 export type Config = {
   journalItems: JournalItem[];
   /** 팀장일지 처음 항목의 판(JOURNAL_V) */
@@ -756,29 +756,28 @@ export function duties(day: DayInput, cfg: Config): Record<DutyKey, boolean> {
 export type Fill = Partial<Record<FillKey, number>>;
 /** 날짜와 치료실마다 마감 보고를 낸 사람 수(n)와 건수 합계 */
 export type RoomDay = { work_date: string; part: string; n: number } & Record<FillKey, number>;
-/** 항목 → 날짜(day)나 달(month) → 평균 */
+/** 항목 → 달(2026-12) → 평균 */
 export type Fills = Record<FillKey, Record<string, number>>;
-const fillAt = (k: FillKey, date: string) => (ROOM_FILL[k].per === "day" ? date : date.slice(0, 7));
 const isWorkday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() % 6 !== 0 && !holidayOf(d);
 /** 치료실 평균. 미반영으로 둔 항목은 비우고, 그 항목을 감춘 치료실은 평균에서 뺀다. 그달 평균은 평일(공휴일 제외)만 센다. */
 export function roomFills(rows: RoomDay[], cfg: Config): Fills {
   return Object.fromEntries(FILL_KEYS.map(k => {
-    const { from, per } = ROOM_FILL[k], sums = new Map<string, [number, number]>();
+    const { from } = ROOM_FILL[k], sums = new Map<string, [number, number]>();
     if (cfg.roomFill[k]) for (const r of rows) {
-      if (!(from as readonly string[]).includes(r.part) || isHidden(cfg, k, r.part) || (per === "month" && !isWorkday(r.work_date))) continue;
-      const at = fillAt(k, r.work_date), s = sums.get(at);
+      if (!(from as readonly string[]).includes(r.part) || isHidden(cfg, k, r.part) || !isWorkday(r.work_date)) continue;
+      const at = r.work_date.slice(0, 7), s = sums.get(at);
       if (s) { s[0] += r[k]; s[1] += r.n; } else sums.set(at, [r[k], r.n]);
     }
     return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, round1(s[0] / s[1])]))];
   })) as Fills;
 }
-/** 이 사람의 그날에 넣을 평균. 마감 보고를 낸 날에만 부르고, 그달 평균은 평일에만 넣는다. */
+/** 이 사람의 그날에 넣을 평균. 마감 보고를 낸 날에만 부르고, 평일에만 넣는다. */
 export function fillOf(fills: Fills | undefined, date: string, m: { part: string; role: string } | undefined): Fill | undefined {
-  if (!fills || !m || m.role === "leader") return undefined;
+  if (!fills || !m || m.role === "leader" || !isWorkday(date)) return undefined;
   const out: Fill = {};
   for (const k of FILL_KEYS) {
-    const v = fills[k]?.[fillAt(k, date)];
-    if (v !== undefined && (ROOM_FILL[k].to as readonly string[]).includes(m.part) && (ROOM_FILL[k].per === "day" || isWorkday(date))) out[k] = v;
+    const v = fills[k]?.[date.slice(0, 7)];
+    if (v !== undefined && (ROOM_FILL[k].to as readonly string[]).includes(m.part)) out[k] = v;
   }
   return Object.keys(out).length ? out : undefined;
 }
