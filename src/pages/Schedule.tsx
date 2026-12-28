@@ -7,7 +7,6 @@ import {
   addDays, blankPatient, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, makeSlots, normalizeStart, onLeave, sameTime, schedulePatients, timeKo,
 } from "../domain";
 import { ApiError, api } from "../lib/api";
-import { fromLast, readLast } from "../lib/lastStart";
 import { type DayData, type Report, canEditSchedule, dayStart, fitTime, placed } from "../lib/schedule";
 import { useSession } from "../lib/session";
 
@@ -117,7 +116,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   const gear = useMemo(() => {
     const out = new Map<string, Use[]>(config.equipment.map(e => [e.id, []]));
     for (const x of everyone) { const c = inGearView(x, config.lunch); for (const u of equipUses(c.start, config.lunch)) out.get(u.equip)?.push({ ...u, p: c.start.slots[u.time][u.i], c, clash: false, waiting: !!c.draft }); }
-    for (const l of out.values()) { l.sort((a, b) => a.from - b.from); for (const a of l) a.clash = l.some(b => b !== a && a.from < b.to && b.from < a.to); }
+    for (const l of out.values()) { l.sort((a, b) => a.from - b.from); for (const a of l) a.clash = !a.p.missed && l.some(b => b !== a && !b.p.missed && a.from < b.to && b.from < a.to); }
     return out;
   }, [everyone, config.equipment, config.lunch]);
   const useList = useMemo(() => [...gear].flatMap(([equip, l]) => l.map(u => ({ ...u, equip }))), [gear]);
@@ -178,7 +177,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     if (!how.sure && c && to && !patient.missed) {
       const equip = (from && from.member !== to.member ? fitEquip(patient, config, to.member) : patient).equip, was = from && now.everyone.find(x => x.m.id === from.member)?.start.slots[from.time]?.[from.i];
       if (equip && !(from && was && was.equip === equip && !was.missed && from.time === to.time && from.member === to.member)) {
-        const at = min(to.time), users = sameTime(now.useList, equip, at, at + c.start.interval).filter(u => !from || u.c.m.id !== from.member || u.time !== from.time || u.i !== from.i);
+        const at = min(to.time), users = sameTime(now.useList.filter(u => !u.p.missed), equip, at, at + c.start.interval).filter(u => !from || u.c.m.id !== from.member || u.time !== from.time || u.i !== from.i);
         if (users.length) { setShared({ gear: config.equipment.find(e => e.id === equip)?.name ?? "장비", users: users.map(u => ({ time: u.time, name: u.p.name, staff: u.c.m.name })), go: () => put(from, to, patient, ok, { ...how, sure: true }) }); return; }
       }
     }
@@ -208,26 +207,6 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         if (!how.again) { await tick(); return await putNow(from, to, patient, ok, { ...how, again: true }); }
         setEdit(null);
       }
-      setMsg({ error: (e as Error).message });
-    } finally { setBusy(false); }
-  }
-
-  // 내 칸에 「이전 제출 스케줄 불러오기」: 내가 로그인해서 마지막으로 제출한 시작 전 보고를 이날의 내 스케줄로 넣는다.
-  const mine = date >= today && canReport ? cols.find(c => c.m.id === me?.id && c.can) : undefined;
-  async function loadMine() {
-    setMsg({}); setBusy(true);
-    try {
-      const { report: last } = await readLast(date), c = latest.current.everyone.find(x => x.m.id === me?.id);
-      if (!c || asked.current !== date) return;
-      if (!last) { setMsg({ error: "아직 제출한 시작 전 보고가 없어 불러올 수 없어요" }); return; }
-      const now = c.draft?.start ?? c.start, when = `${dateKo(last.work_date)} 보고, ${timeKo(last.saved_at)} 제출`;
-      if (schedulePatients(now, config.lunch).length && !confirm(`${dateKo(date)}의 내 스케줄을 내가 마지막으로 제출한 스케줄(${when})로 바꿀까요? 지금 적힌 내 환자는 지워져요.`)) return;
-      const next = fromLast(last, date, now, !!c.report);
-      await api("/api/schedule", { method: "PUT", json: { date, changes: [{ memberId: c.m.id, data: next, ...(c.report ? { base: c.report.updated_at } : { draft: true, base: c.draft?.at ?? "" }) }] } });
-      await load();
-      setMsg({ ok: `내가 마지막으로 제출한 스케줄(${when})을 불러왔어요${c.report ? "" : ". 일일 보고에서 확인하고 제출해 주세요"}` });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) await load().catch(() => {});
       setMsg({ error: (e as Error).message });
     } finally { setBusy(false); }
   }
@@ -364,7 +343,6 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
           className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-[14px] font-medium ${gearOn ? "border-[#2F7A4B] bg-[#EFFAF1] text-[#17512F]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#2F7A4B]"}`}>
           장비사용<span aria-hidden className={`relative h-4 w-7 rounded-full transition-colors ${gearOn ? "bg-[#2F7A4B]" : "bg-[#C9D6DE]"}`}><i className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-[left] ${gearOn ? "left-3.5" : "left-0.5"}`} /></span>
         </button>}
-        {mine && <button type="button" data-xl="skip" disabled={busy} onClick={loadMine} title="내가 로그인해서 마지막으로 제출한 시작 전 보고를 이날의 내 칸에 넣어요" className="rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] font-medium text-[#3B5566] hover:border-[#0E6B78] disabled:opacity-50">이전 제출 스케줄 불러오기</button>}
         <ScheduleExcel key={date} date={date} screen={() => page.current} canUpload={cols.some(c => c.can)} onSaved={() => { load().catch(() => {}); }} />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
@@ -424,7 +402,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   // 같은 시간대의 환자는 한 줄에 두 명씩 좌우로 놓는다. 좁아서 이름이 길면 자르지 않고 줄을 바꾼다.
                   const pair = beside(u, here);
                   const late = u.from !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
-                  const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
+                  const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
                   const cls = `block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : "col-span-2 truncate px-1 text-[13px] leading-5"} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : gearTone(u.p.type)}`, at = { member: u.c.m.id, time: u.time, i: u.i };
                   const held = drag && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === at.i;
                   return u.c.can ? <button key={id} type="button" title={title} aria-label={`${title.split("\n")[0]} 고치기`} onPointerDown={ev => grab(ev, at, u.p, u.c)}

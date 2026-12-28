@@ -3,7 +3,8 @@ import Handover from "../components/Handover";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo } from "../domain";
+import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
+import { type Fixed, applyFixed, dowOf, fixedAt, followFixed } from "../fixed";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
 import { fromLast, readLast } from "../lib/lastStart";
@@ -62,6 +63,10 @@ export default function Report() {
   const [waiting, setWaiting] = useState<Instruction[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [handing, setHanding] = useState(false);
+  // 「고정」한 환자들(모든 요일). 차례로 저장하고, loose 는 줄만 지워 고정이 남은 환자다.
+  const [fixed, setFixed] = useState<Fixed[]>([]), [loose, setLoose] = useState<Fixed | null>(null);
+  const pins = useRef<Fixed[]>([]), pinRow = useRef<Promise<void>>(Promise.resolve());
+  const putPins = (l: Fixed[]) => { pins.current = l; setFixed(l); };
   const editable = date >= today || admin, ahead = date > today;
 
   // 화면을 켜 둔 채 시간이 바뀌면 탭도 따라 바꾼다. 고치던 내용이 있으면 그대로 둔다.
@@ -83,7 +88,7 @@ export default function Report() {
   // 지금 화면의 내용이 서버의 어느 것에서 시작했는가. 고치기 시작할 때 이 브라우저에도 적어 둔다.
   const sync = useRef<Sync>({ at: "", data: emptyStart() }), kept = useRef<string | null>(null), sentSig = useRef("");
   /** 제출을 누르지 않아도 바로 보내는 것: 장비와 인수인계 메모 */
-  const sigOf = (s: StartReport) => JSON.stringify([equipUses(s, config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type]), memoSig(s)]);
+  const sigOf = (s: StartReport) => JSON.stringify([equipUses(s, config.lunch).map(u => [u.from, u.to, u.name, u.equip, u.type, u.missed]), memoSig(s)]);
   const setSync = (s: Sync, dirtyNow: boolean) => {
     sync.current = s;
     if (dirtyNow) { writeDraft(syncKey(me!.id, date), s); kept.current = s.at; } else { writeDraft(syncKey(me!.id, date), null); kept.current = null; }
@@ -109,10 +114,11 @@ export default function Report() {
   useEffect(() => {
     if (!me) return;
     let live = true;
-    setLoaded(false); setMsg({}); setNote(""); setFresh(null); setLeave(false); setHalf(undefined);
+    setLoaded(false); setMsg({}); setNote(""); setFresh(null); setLeave(false); setHalf(undefined); setLoose(null);
     (async () => {
-      const [r, o, w] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`), readOff(me.id).catch(() => null), api<{ draft: { data: StartReport; updated_at: string } | null }>(`/api/equip/${date}/draft`).catch(() => ({ draft: null }))]);
+      const [r, o, w, fx] = await Promise.all([api<{ reports: Row[] }>(`/api/reports?date=${date}`), readOff(me.id).catch(() => null), api<{ draft: { data: StartReport; updated_at: string } | null }>(`/api/equip/${date}/draft`).catch(() => ({ draft: null })), pinRow.current.then(() => api<{ fixed: Fixed[] }>("/api/reports/fixed"))]);
       if (!live) return;
+      putPins(fx.fixed);
       o?.show();
       off.current = o?.off ?? { am: false, pm: false };
       // 휴가 메뉴에서 넣은 휴가와 반차는 아직 안 낸 보고에도 켜 둔다. 이미 낸 보고는 서버가 바꿔 둔다.
@@ -146,10 +152,11 @@ export default function Report() {
       else {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
         if (!live) return;
-        if (last.report && date >= today) {
-          sync.current = { at: "", data: withOff(carryStart(last.report.data)) };
+        const n = pins.current.filter(f => f.dow === dowOf(date)).length, from = last.report && (last.report as Row & { work_date: string }).work_date;
+        if ((from || n) && date >= today) {
+          sync.current = { at: "", data: withOff(applyFixed(carryStart(last.report?.data), from, date, pins.current, config.lunch)) };
           setStart(sync.current.data);
-          setNote(`내가 마지막에 보낸 ${dateKo((last.report as Row & { work_date: string }).work_date)} 스케줄을 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
+          setNote(`${from ? `내가 마지막에 보낸 ${dateKo(from)} 스케줄${n ? `과 ${WEEKDAYS[dowOf(date)]}요일에 고정한 환자 ${n}명` : ""}을` : `${WEEKDAYS[dowOf(date)]}요일에 고정한 환자 ${n}명을`} 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
         } else { sync.current = { at: "", data: withOff(emptyStart()) }; setStart(sync.current.data); }
       }
       setDirty({ start: !!ds || (!!remote && !map.start), end: !!de });
@@ -306,7 +313,34 @@ export default function Report() {
     const missed = syncMissed(end.missed, missedOf(s, config.lunch));
     if (JSON.stringify(missed) !== JSON.stringify(end.missed)) update<EndReport>("end", setEnd)({ ...end, missed });
   }
+  /** 고정을 풀거나(remove) 고정한다(add). 화면에 먼저 보이고, 저장하지 못하면 서버의 것으로 되돌린다. */
+  function savePin(remove: Fixed | null, add: Fixed | null) {
+    const is = (a: Fixed, b: Fixed | null) => !!b && a.dow === b.dow && a.time === b.time && a.name === b.name;
+    putPins([...pins.current.filter(f => !is(f, remove) && !is(f, add)), ...(add ? [add] : [])]);
+    setLoose(null);
+    pinRow.current = pinRow.current.then(async () => {
+      try { await api("/api/reports/fixed", { method: "PUT", keepalive: true, json: { remove, add } }); }
+      catch (e) {
+        setMsg({ error: `고정을 저장하지 못했어요. ${(e as Error).message}` });
+        await api<{ fixed: Fixed[] }>("/api/reports/fixed").then(r => putPins(r.fixed)).catch(() => {});
+      }
+    });
+  }
+  const dow = dowOf(date), dayText = `${WEEKDAYS[dow]}요일`, pinOf = (t: string, name: string) => fixedAt(pins.current, dow, now.current.start.interval, config.lunch, t, name);
+  const pin = {
+    /** 지난 날짜에서는 고정을 바꾸지 않는다 */
+    locked: date < today,
+    has: (t: string, name: string) => !!fixedAt(fixed, dow, start.interval, config.lunch, t, name),
+    toggle: (t: string, p: Patient) => {
+      const old = pinOf(t, p.name), name = p.name.trim();
+      savePin(old ?? null, old ? null : { dow, time: t, name, type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}) });
+      setMsg({ ok: old ? `${name}님의 ${dayText} 고정을 풀었어요` : `${name}님을 매주 ${dayText} ${t}에 고정했어요` });
+    },
+    rename: (t: string, was: string, name: string) => { const old = pinOf(t, was); if (old && name.trim() && !pin.locked) savePin(old, { ...old, name: name.trim() }); },
+    removed: (t: string, name: string) => { const old = pinOf(t, name); if (old && !pin.locked) setLoose(old); },
+  };
   const changeStart = (v: StartReport) => {
+    if (!pin.locked) for (const x of followFixed(pins.current, dow, start, v, config.lunch)) savePin(x.from, x.to);
     update<StartReport>("start", setStart)(v);
     const was = JSON.stringify(missedOf(start, config.lunch)), next = JSON.stringify(missedOf(v, config.lunch));
     if (was === next) return;
@@ -314,7 +348,7 @@ export default function Report() {
     if (saved.end && !ahead) setMsg({ ok: "마감 보고의 미실시 환자도 바뀌었어요. 이미 낸 마감 보고는 다시 제출해 주세요" });
   };
 
-  /** 전체스케줄의 같은 단추와 똑같이: 물어본 뒤 바꾸고, 바로 저장해 전체스케줄에도 나오게 한다. 안 낸 날이면 낸 것으로 치지 않는다. */
+  /** 물어본 뒤 바꾸고, 바로 저장해 전체스케줄에도 나오게 한다. 안 낸 날이면 낸 것으로 치지 않는다. */
   async function loadPrevious() {
     setMsg({}); setBusy(true);
     try {
@@ -323,12 +357,12 @@ export default function Report() {
       const when = `${dateKo(prev.work_date)} 보고, ${timeKo(prev.saved_at)} 제출`, mine = now.current.start;
       if (schedulePatients(mine, config.lunch).length && !confirm(`${dateKo(date)}의 스케줄을 내가 마지막으로 제출한 스케줄(${when})로 바꿀까요? 지금 적힌 환자는 지워져요.`)) return;
       if (can("schedule")) {
-        const old = await readServer(), next = fromLast(prev, date, mine, !!old?.row);
+        const old = await readServer(), next = fromLast(prev, date, mine, !!old?.row, pins.current, config.lunch);
         await api("/api/schedule", { method: "PUT", json: { date, changes: [{ memberId: me!.id, data: next, ...(old?.row ? { base: old.at } : { draft: true, base: old?.at ?? "" }) }] } });
         const r = await readServer();
         if (day.current !== date) return;
         if (r) take(r);
-      } else changeStart(fromLast(prev, date, mine, true));
+      } else changeStart(fromLast(prev, date, mine, true, pins.current, config.lunch));
       setNote(`내가 마지막으로 제출한 스케줄(${when})을 불러왔어요.${saved.start ? "" : " 확인하고 제출해 주세요."}`);
     } catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
@@ -383,7 +417,7 @@ export default function Report() {
     else submit();
   };
   return (
-    <main className="mx-auto max-w-[1200px] px-4 pb-24 pt-4 sm:px-6">
+    <main className="mx-auto max-w-[1240px] px-4 pb-24 pt-4 sm:px-6">
       <div className="flex flex-wrap items-start gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-[-0.02em]">{dateKo(date)}</h1>
@@ -437,16 +471,18 @@ export default function Report() {
       )}
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
-          ? <div className="py-3"><ScheduleEditor key={date} askSame value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} busy={busy} halfLocked={leave || !!half} /></div>
+          ? <div className="py-3"><ScheduleEditor key={date} askSame pin={pin} value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} busy={busy} halfLocked={leave || !!half} /></div>
           : <EndReportForm value={end} onChange={update("end", setEnd)} config={endConfig} date={date} part={me.part} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
       </fieldset>
 
       {editable && !(ahead && tab === "end") && (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
-          <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+          <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
             <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
               {msg.error ?? msg.ok ?? (cur ? `${cur.submitted_at ? `${timeKo(cur.submitted_at)}에 처음 제출` : "엑셀로 넣은 보고"}${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
             </p>
+            {loose && tab === "start" && <p role="status" className="flex flex-wrap items-center gap-2 text-[15px] text-[#4B3A8C]">{loose.name}님을 이날만 지웠어요. 다음 {dayText}에는 다시 들어가요.
+              <button type="button" onClick={() => { savePin(loose, null); setMsg({ ok: `${loose.name}님의 ${dayText} 고정을 풀었어요` }); }} className="rounded-md border border-[#B9AEE0] bg-white px-2.5 py-0.5 text-[14px] font-semibold hover:border-[#5B4BA8]">고정도 풀기</button></p>}
             <button onClick={press} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
               {busy ? "보내는 중…" : cur ? "수정해서 다시 제출" : tab === "start" ? "시작 전 보고 제출" : "마감 보고 제출"}
             </button>

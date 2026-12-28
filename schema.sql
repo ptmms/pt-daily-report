@@ -302,6 +302,19 @@ CREATE TABLE IF NOT EXISTS equip_drafts (
   PRIMARY KEY (work_date, member_id)
 );
 
+-- 시작 전 보고에서 「고정」한 환자. 그 요일(dow, 0 = 일요일)마다 그 사람의 스케줄에 저절로 들어간다. tx 는 JSON 목록.
+CREATE TABLE IF NOT EXISTS fixed_patients (
+  member_id INTEGER NOT NULL,
+  dow INTEGER NOT NULL,
+  time TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT '',
+  tx TEXT NOT NULL DEFAULT '[]',
+  equip TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (member_id, dow, time, name)
+);
+
 -- 대체휴가. kind 는 earn(발생) / use(소요), minutes 는 분. 잔여는 발생 합계에서 소요 합계를 뺀 것이고 0보다 작을 수 있다. 본인과 팀장, 설정에서 권한을 받은 사람만 본다.
 CREATE TABLE IF NOT EXISTS comp_time (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
