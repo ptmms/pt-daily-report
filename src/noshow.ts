@@ -1,5 +1,5 @@
 // 부도율관리: 시작 전 보고의 명단과 미실시 환자를 대조한 기록, 주시환자, 문자. 화면과 서버가 같이 쓴다.
-import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeEnd, normalizeStart, schedulePatients } from "./domain";
+import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeStart, schedulePatients, tallyEnd } from "./domain";
 
 /** 부도 한 건. id 가 있으면 엑셀로 넣은 기록이다. listed 는 그날 그 치료사의 스케줄에 이름이 있었는가. */
 export type NoShow = { id?: number; date: string; name: string; type: string; times: number; part: string; staff: string; reason: string; listed: boolean };
@@ -15,7 +15,7 @@ const reasonOf = (r: MissedRow) => (r.reason === OTHER ? r.etc.trim() || OTHER :
 
 /**
  * 보고에서 부도 기록과 예약(스케줄) 횟수를 뽑는다. 마감 보고가 있으면 그 미실시 환자를, 아직 없으면 시작 전 보고의 미실시 체크를 쓴다.
- * BID 는 두 번으로 센다(현황판의 미실시와 같다).
+ * BID 는 두 번으로 세고, 외래환자는 하루에 여러 칸에 있어도 예약과 부도를 한 번씩만 센다(현황판의 미실시와 같다).
  */
 export function collect(reports: Report[], members: Who[], cfg: Config) {
   const byId = new Map(members.map(m => [m.id, m])), days = new Map<string, { start?: StartReport; end?: MissedRow[]; date: string; m: Who }>();
@@ -23,14 +23,16 @@ export function collect(reports: Report[], members: Who[], cfg: Config) {
     const m = byId.get(r.member_id);
     if (!m) continue;
     const k = `${r.work_date}|${r.member_id}`, d = days.get(k) ?? { date: r.work_date, m };
-    if (r.kind === "start") d.start = normalizeStart(r.data); else d.end = normalizeEnd(r.data as never).missed;
+    if (r.kind === "start") d.start = normalizeStart(r.data); else d.end = tallyEnd(r.data as never).missed;
     days.set(k, d);
   }
   const list: NoShow[] = [], booked: Booked = {};
   for (const d of days.values()) {
-    const names = new Set<string>();
+    const names = new Set<string>(), out = new Set<string>();
     if (d.start) for (const p of schedulePatients(d.start, cfg.lunch)) {
-      const k = nameKey(p.name), n = (booked[k] ??= [0, 0, 0]);
+      const k = nameKey(p.name);
+      if (p.type === "외래") { if (out.has(k)) continue; out.add(k); }
+      const n = (booked[k] ??= [0, 0, 0]);
       names.add(k); n[0]++; if (p.type) n[p.type === "입원" ? 1 : 2]++;
     }
     for (const r of d.end ?? (d.start ? missedOf(d.start, cfg.lunch) : [])) if (r.name.trim())

@@ -1,4 +1,4 @@
-import { type Config, type DayInput, MAIN_TX, type RxRow, SEVERE_INCIDENTS, itemTimes, lunchGroup, makeSlots, normalizeEnd, normalizeStart, num, priceOf, rxTimes, slotPatients, won } from "../domain";
+import { type Config, type DayInput, MAIN_TX, type RxRow, SEVERE_INCIDENTS, headRows, itemTimes, lunchGroup, makeSlots, normalizeStart, num, priceOf, rxTimes, slotPatients, tallyEnd, won } from "../domain";
 
 /**
  * 「더보기」 통계: 보고 내용에서 계산해 내는 항목.
@@ -26,7 +26,7 @@ export function baseCounts(day: DayInput, cfg: Config): Base {
     }
   }
   if (day.end) {
-    const e = normalizeEnd(day.end);
+    const e = tallyEnd(day.end);
     add("endDay");
     const named = <T extends { name: string }>(rows: T[]) => rows.filter(r => r.name.trim());
     for (const [key, rows] of [["missed", named(e.missed)], ["extra", named(e.extra)], ["sat", named(e.saturday)]] as const) {
@@ -42,9 +42,9 @@ export function baseCounts(day: DayInput, cfg: Config): Base {
       for (const it of r.items) { const n = itemTimes(r, it, cfg); add("satItems", n); add("satFee", priceOf(cfg, r.group, it, r.etc) * n); }
     }
     const lunch = named(e.lunch);
-    add("lunch", lunch.length);
+    add("lunch", headRows(lunch).length);
     for (const r of lunch) { add("lunchItems", r.items.length); const g = lunchGroup(r, cfg); for (const it of r.items) add("lunchFee", priceOf(cfg, g, it, r.etc)); }
-    add("lunchStaff", lunch.filter(r => r.staff).length);
+    add("lunchStaff", headRows(lunch).filter(r => r.staff).length);
     const inc = e.incidents.filter(i => i.kind);
     add("inc", inc.length);
     add("incSevere", inc.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length);

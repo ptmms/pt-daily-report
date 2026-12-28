@@ -1,8 +1,8 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { LIMIT_DEFAULT } from "../src/noshow";
-import { applyDefaults, keepDefaults, readDefaults } from "./defaults";
-import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { applyDefaults, keepDefaults, readDefaults, renewDefaults } from "./defaults";
+import { type Config, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, FILL_KEYS, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -36,6 +36,7 @@ app.use("*", async (c, next) => {
     await prepare(c.env.DB);
     await keepConfig(c.env.DB);
     await keepDefaults(c.env.DB);
+    await renewDefaults(c.env.DB);
     seeded = true;
   }
   await next();
@@ -133,6 +134,18 @@ const journalAccess: MiddlewareHandler<Env> = async (c, next) =>
 
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
 
+/**
+ * 하지 않는 치료실에 넣을 평균(ROOM_FILL). 그달 평균이 있어 기간이 걸친 달을 모두 읽는다. 팀장의 보고는 평균에서 뺀다.
+ * 점심은 줄 수를 세되, 외래환자는 이름이 같으면 하루 한 번이다(onceOut 과 같은 기준).
+ */
+async function readFills(db: D1Database, from: string, to: string, cfg: Config): Promise<Fills> {
+  if (!FILL_KEYS.some(k => cfg.roomFill[k])) return roomFills([], cfg);
+  const name = "CASE WHEN j.type = 'object' THEN REPLACE(COALESCE(json_extract(j.value, '$.name'), ''), ' ', '') ELSE '' END";
+  const { results } = await db.prepare(`SELECT r.work_date, m.part, COUNT(*) n, SUM(CAST(COALESCE(json_extract(r.data, '$.d3'), 0) AS REAL)) d3, SUM(CAST(COALESCE(json_extract(r.data, '$.tetrax'), 0) AS REAL)) tetrax,
+    SUM((SELECT COUNT(DISTINCT CASE WHEN ${name} = '' THEN NULL WHEN json_extract(j.value, '$.type') = '외래' THEN ${name} ELSE '#' || j.key END) FROM json_each(r.data, '$.lunch') j)) lunch
+    FROM reports r JOIN members m ON m.id = r.member_id WHERE r.kind = 'end' AND m.role <> 'leader' AND r.work_date BETWEEN ? AND ? GROUP BY r.work_date, m.part`).bind(`${from.slice(0, 7)}-01`, `${to.slice(0, 7)}-31`).all<RoomDay>();
+  return roomFills(results, cfg);
+}
 async function readConfig(db: D1Database) {
   const r = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>();
   const s = await readStay(db);
@@ -818,7 +831,7 @@ app.get("/reports/history", async c => {
     c.env.DB.prepare(MARKS + " AND member_id = ?").bind(from, to, id),
     c.env.DB.prepare("SELECT work_date, member_id, item_id, value FROM board_scores WHERE member_id = ? AND work_date BETWEEN ? AND ?").bind(id, from, to),
   ]);
-  return c.json({ reports: reports.results.map(parseRow), attendance: att.results, board: board.results, leaves: leaves.results, halves: halves.results, activities: marks.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
+  return c.json({ fills: await readFills(c.env.DB, from!, to!, await readConfig(c.env.DB)), reports: reports.results.map(parseRow), attendance: att.results, board: board.results, leaves: leaves.results, halves: halves.results, activities: marks.results, worked: worked.results.map(r => r.work_date), created_at: mine.results[0]?.created_at });
 });
 
 /** 전체스케줄·현황판에서 고칠 때의 사본. 본인이 고친 것은 이미 낸 날의 사본에 반영하고, 다른 사람이 고친 것은 반영하지 않고 잠근다. */
@@ -1005,16 +1018,18 @@ app.get("/admin/range", async c => {
     c.env.DB.prepare(MARKS).bind(from, to),
     c.env.DB.prepare("SELECT work_date, member_id, item_id, value FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
   ]);
+  const config = await readConfig(c.env.DB);
   return c.json({
     board: s.results, activities: k.results as ActivityMark[], members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
-    config: await readConfig(c.env.DB), version: await rangeVersion(c.env.DB, from, to),
+    config, fills: await readFills(c.env.DB, from, to, config), version: await rangeVersion(c.env.DB, from, to),
   });
 });
 
 /** 기간 안의 무엇이든 바뀌면 달라지는 짧은 표식. 화면은 이것만 자주 묻고, 달라졌을 때만 전체를 다시 읽는다. */
 async function rangeVersion(db: D1Database, from: string, to: string) {
   const rows = await db.batch([
-    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    // 치료실 평균(readFills)은 그달의 다른 날 보고로도 달라지므로 기간이 걸친 달을 모두 본다.
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(`${from.slice(0, 7)}-01`, `${to.slice(0, 7)}-31`),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),

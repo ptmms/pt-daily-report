@@ -1,5 +1,5 @@
 // 「분석 더보기」의 계산. 화면(pages/analysis/More)과 엑셀 내려받기가 같이 쓴다.
-import { type Config, type Member, MAIN_TX, addDays, halfOf, halfOff, makeSlots, nameKey, normalizeEnd, num, onLeave, schedulePatients, slotPatients } from "../domain";
+import { type Config, type Member, MAIN_TX, addDays, halfOf, halfOff, headRows, makeSlots, nameKey, normalizeEnd, num, onLeave, schedulePatients, slotPatients, tallyEnd } from "../domain";
 import { holidayOf } from "../holidays";
 import type { RangeData, dayIndex } from "./adminData";
 import { type Agg, DOW, aggregate, sumOf } from "./analysis";
@@ -72,7 +72,7 @@ export function deep({ cur, prev, list, team, cfg, data, today }: DeepInput) {
       const at = p.a.byDate.get(date);
       day.pd++; day.treated += at?.treated ?? 0;
       if (x.start) day.sch += makeSlots(x.start.interval, cfg.lunch).reduce((n, s) => n + slotPatients(x.start!, s).length, 0);
-      if (x.end) { const e = normalizeEnd(x.end); day.missed += e.missed.reduce((n, r) => n + (r.name.trim() ? (r.bid ? 2 : 1) : 0), 0); day.extra += e.extra.filter(r => r.name.trim()).length; day.inc += e.incidents.length; }
+      if (x.end) { const e = tallyEnd(x.end); day.missed += e.missed.reduce((n, r) => n + (r.name.trim() ? (r.bid ? 2 : 1) : 0), 0); day.extra += headRows(e.extra).length; day.inc += e.incidents.length; }
     }
     if (day.pd) { days.push(day); dowDays[dw]++; }
 

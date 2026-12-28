@@ -1,4 +1,4 @@
-import { type DayInput, INCIDENT_KINDS, MAIN_TX, OTHER, PATIENT_TYPES, itemTimes, lunchGroup, normalizeEnd, rxTimes, schedulePatients, type Config } from "../domain";
+import { type DayInput, INCIDENT_KINDS, MAIN_TX, OTHER, PATIENT_TYPES, itemTimes, headRows, lunchGroup, rxTimes, schedulePatients, tallyEnd, type Config } from "../domain";
 
 /** 고르는 내용이 있는 항목의 「내용별」 나눔 기준. */
 export type Dim = { key: string; label: string };
@@ -35,7 +35,7 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
     return out;
   }
   if (!day.end) return out;
-  const e = normalizeEnd(day.end);
+  const e = tallyEnd(day.end);
   const named = <T extends { name: string }>(rows: T[]) => rows.filter(r => r.name.trim());
   switch (item) {
     case "missed":
@@ -44,6 +44,7 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
     case "extra": case "saturday":
       for (const r of named(e[item])) {
         const n = rxTimes(r, cfg);
+        if (!n && dim !== "items") continue;
         if (dim === "type") add(typeOf(r.type), n);
         else if (dim === "group") add(r.group || "구분 안 함", n);
         else if (!r.items.length) add("항목 안 고름", n);
@@ -64,7 +65,7 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
       for (const r of e.activities) if (r.kind) add(r.kind);
       break;
     case "lunch":
-      for (const r of named(e.lunch)) {
+      for (const r of dim === "items" ? named(e.lunch) : headRows(e.lunch)) {
         if (dim === "type") add(typeOf(r.type));
         else if (dim === "staff") add(r.staff ? "교직원" : "일반");
         else if (dim === "group") add(lunchGroup(r, cfg) || "구분 안 함");

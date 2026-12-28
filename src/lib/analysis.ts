@@ -1,4 +1,4 @@
-import { type Config, type DayInput, type EndReport, type Member, ITEM_KEYS, PATIENT_TYPES, addDays, boardPoints, dutyPoints, extraPoints, fee, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, won } from "../domain";
+import { type Config, type DayInput, type EndReport, type Member, PATIENT_TYPES, addDays, boardPoints, fee, itemPoints, itemTimes, lunchGroup, makeSlots, metrics, nameKey, normalizeEnd, normalizeStart, num, priceOf, score, stayOf, slotPatients, tallyEnd, won } from "../domain";
 import { breakdown, itemName, pick } from "./breakdown";
 import { addBase, baseCounts } from "./extraStats";
 
@@ -33,7 +33,7 @@ export type Agg = RxLists & {
 /** 하루 한 사람의 치료항목 금액을 항목 이름(순위 목록과 같은 이름)별로 더한다. */
 function itemFees(day: DayInput, cfg: Config, a: RxLists) {
   if (!day.end) return;
-  const e = normalizeEnd(day.end), stay = stayOf(cfg);
+  const e = tallyEnd(day.end), stay = stayOf(cfg);
   const add = (m: Map<string, number>, group: string, it: string, etc: string, times: number) => { const v = priceOf(cfg, group, it, etc) * times; if (v) { const k = itemName(it, etc, group); m.set(k, (m.get(k) ?? 0) + v); } };
   for (const r of e.extra) if (r.name.trim()) for (const it of r.items) add(a.rxFee, r.group, it, r.etc, itemTimes(r, it, cfg) * (r.type === "입원" ? stay : r.type === "외래" ? Math.max(1, r.days) : 1));
   for (const r of e.saturday) if (r.name.trim()) for (const it of r.items) add(a.satFee, r.group, it, r.etc, itemTimes(r, it, cfg));
@@ -63,15 +63,14 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
     b: {}, m: {}, fee: 0, score: 0, pd: 0, started: 0, ended: 0, hours: new Map(), dow: Array.from({ length: 7 }, () => ({ sum: 0, days: 0 })),
     ...rxLists(), byType: { 외래: rxLists(), 입원: rxLists() }, byDate: new Map(), reasons: new Map(), incidents: new Map(), activities: new Map(), activityPoints: 0, points: {},
   };
-  const w = cfg.weights;
   for (const d of dates) {
     const dayRow = { treated: 0, fee: 0, pd: 0 };
     const dw = new Date(`${d}T00:00:00Z`).getUTCDay();
     for (const mem of members) {
       const day = idx.get(d, mem.id);
       const add = (k: string, v: number) => { if (v) a.points[k] = (a.points[k] ?? 0) + v; };
-      for (const [k, v] of Object.entries(dutyPoints(day, cfg))) add(k, v);
-      for (const [k, v] of boardPoints(day, cfg)) { add(k, v); if (!hasData(day)) a.m[k] = (a.m[k] ?? 0) + (day.board?.[k.slice(6)] ?? 0); }
+      for (const [k, v] of Object.entries(itemPoints(day, cfg))) add(k, v);
+      if (!hasData(day)) for (const [k] of boardPoints(day, cfg)) a.m[k] = (a.m[k] ?? 0) + (day.board?.[k.slice(6)] ?? 0);
       // 보고가 없는 날은 미제출 점수만 더하고, 보고한 날 수에는 넣지 않는다.
       if (!hasData(day)) { a.score += score(day, cfg); continue; }
       const b = baseCounts(day, cfg), m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg);
@@ -96,13 +95,6 @@ export function aggregate(idx: Index, members: Member[], dates: string[], cfg: C
       }
       bump(a.incidents, breakdown(day, cfg, "incident", "kind"));
       bump(a.activities, breakdown(day, cfg, "activity", "kind")); a.activityPoints += day.activity ?? 0;
-      // 점수 구성
-      for (const k of ITEM_KEYS) if (k !== "am830" && k !== "incident" && k !== "extra") add(k, (m[k] ?? 0) * ((w as unknown as Base)[k] ?? 0));
-      if (day.end) add("extra", extraPoints(normalizeEnd(day.end).extra, cfg));
-      const am = day.end?.am830;
-      add("am830", am === "O" ? w.am830O : am === "X" ? w.am830X : 0);
-      for (const i of day.end ? normalizeEnd(day.end).incidents : []) add("incident", w.incident[i.kind] ?? 0);
-      for (const it of cfg.items) add(`custom:${it.id}`, (m[`custom:${it.id}`] ?? 0) * it.weight);
     }
     a.byDate.set(d, dayRow);
   }
