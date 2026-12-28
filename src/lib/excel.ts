@@ -86,7 +86,7 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   for (const date of datesBetween(from, to)) for (const mem of members) {
     const day = idx.get(date, mem.id);
     const has = !!(day.start || day.end || day.attendance != null);
-    if (!has && !day.board && !day.leave && !day.expected?.start && !day.expected?.end) continue;
+    if (!has && !day.board && !day.fill && !day.leave && !day.expected?.start && !day.expected?.end) continue;
     const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
     const memo = day.leave ? "휴가" : [
       day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),

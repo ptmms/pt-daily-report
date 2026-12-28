@@ -5,7 +5,7 @@ import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_LABEL, type DutyKey, type FillKey, fillHow, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_LABEL, type DutyKey, type FillKey, fillAvg, fillHow, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
   type StartReport, HALF_LABEL, addDays, boardMetrics, duties, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, round1, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
@@ -69,9 +69,10 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
         if (day.endRow) ended++;
         for (const [k, v] of Object.entries(itemPoints(day, data.config))) points[k] = round1((points[k] ?? 0) + v);
         for (const [k, on] of Object.entries(duties(day, data.config))) if (on) duty[k as DutyKey]++;
-        // 보고가 없는 날은 미제출 점수와 팀장이 아래쪽 추가 항목에 넣은 것만 더한다.
+        // 보고가 없는 날은 미제출 점수, 부여한 평균, 팀장이 아래쪽 추가 항목에 넣은 것만 더한다.
         if (!day.start && !day.end && day.attendance == null) {
           for (const it of day.board ? data.config.boardItems : []) sum[boardKey(it.id)] = (sum[boardKey(it.id)] ?? 0) + (day.board![it.id] ?? 0);
+          for (const [k, v] of Object.entries(day.fill ?? {})) sum[k] = (sum[k] ?? 0) + v;
           continue;
         }
         for (const [k, v] of Object.entries(boardMetrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
@@ -238,7 +239,7 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
-                            <button type="button" aria-expanded={on} title={filled ? `${fillHow(r.key as FillKey)}으로 넣은 값이에요` : r.key === "activity" ? "수락한 점수는 아래 근태확인에 들어가요" : undefined} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
+                            <button type="button" aria-expanded={on} title={filled ? `${fillHow(r.key as FillKey)}` : r.key === "activity" ? "수락한 점수는 아래 근태확인에 들어가요" : undefined} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
                               className={`block w-full px-2 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white [&_span]:text-white" : "hover:bg-[#D3E8EC]"}`}>{filled && <span className="mr-1 rounded bg-[#E9E3F5] px-1 text-[11px] font-semibold text-[#5B3F8C]">평균</span>}{shown}</button>
                           </td>
                         );
@@ -382,7 +383,7 @@ function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onS
       <div className="mb-2 flex items-center gap-3">
         <h3 className="text-[16px] font-semibold"><span style={{ color: PART_COLOR[member.part] }}>{member.name}</span> · {label}</h3>
         {!single && <span className="text-[14px] text-[#5B7180]">값이 있는 날 {shown.length}일</span>}
-        {filled.length > 0 && <span className="text-[14px] text-[#5B3F8C]">현황판에는 {fillHow(itemKey as FillKey)}{single ? ` ${num(filled[0].day.fill![itemKey as FillKey]!)}` : ""}을 넣었어요. 아래는 보고에 적은 그대로예요.</span>}
+        {filled.length > 0 && <span className="text-[14px] text-[#5B3F8C]">현황판에는 {fillAvg(itemKey as FillKey)}{single ? `(${num(filled[0].day.fill![itemKey as FillKey]!)})` : ""}을 부여했어요. 아래는 보고에 적은 그대로예요.</span>}
         <button data-xl="skip" onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
       </div>
       {!shown.length && <p className="text-[15px] text-[#5B7180]">이 기간에는 적힌 내용이 없어요.</p>}
