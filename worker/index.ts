@@ -1,9 +1,10 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
+import { FIXED_MAX, type Fixed, applyFixed } from "../src/fixed";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
 import { compRoutes } from "./comp";
@@ -54,6 +55,9 @@ const prepare = (db: D1Database) => db.batch([
   db.prepare(`INSERT OR IGNORE INTO own_starts (member_id, work_date, data, saved_at) SELECT member_id, work_date, data, submitted_at FROM reports
     WHERE kind = 'start' AND edited_by = '' AND submitted_at <> '' AND NOT EXISTS (SELECT 1 FROM app_config WHERE key = 'own_starts_ready')`),
   db.prepare("INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('own_starts_ready', '1', ?)").bind(now()),
+  // 메뉴 순서의 처음 값: 이 버전을 처음 켤 때 팀장이 보고 있던 순서(바꾼 적이 없으면 null = MENUS). 한 번만 적는다.
+  db.prepare(`INSERT OR IGNORE INTO app_config (key, value, updated_at) SELECT 'menu_default', COALESCE((SELECT CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.menu') END
+    FROM members m JOIN member_prefs p ON p.member_id = m.id WHERE m.role = 'leader' AND m.active = 1 ORDER BY m.sort, m.id LIMIT 1), 'null'), ?`).bind(now()),
 ]);
 
 app.get("/health", c => c.json({ ok: true }));
@@ -221,7 +225,7 @@ const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
   const has = await Promise.all(GRANTS.map(async g => (await readEditors(c.env.DB, g.key)).includes(c.get("me").id)));
   return GRANTS.filter((_, i) => has[i]).map(g => g.key);
 };
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth), ui: cleanUi(p.ui) }))), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await Promise.all([readPrefs(c.env.DB, c.get("me").id), defaultMenu(c.env.DB)]).then(([p, first]) => ({ menu: menuOrder(p.menu ?? first), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth), ui: cleanUi(p.ui) }))), today: todayKst() }));
 
 // 마지막으로 확인한 뒤 내 권한에서 달라진 것. 처음 묻는 사람은 지금 권한을 적어 두기만 한다.
 app.get("/me/access", async c => {
@@ -258,6 +262,11 @@ app.post("/me/pin", async c => {
 
 app.get("/config", async c => c.json({ config: await readConfig(c.env.DB) }));
 
+/** 메뉴를 끌어서 바꾼 적이 없는 사람에게 보일 순서 */
+async function defaultMenu(db: D1Database): Promise<unknown> {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'menu_default'").first<{ value: string }>();
+  try { return r && JSON.parse(r.value); } catch { return null; }
+}
 // 개인 설정: 추가처방·토요외래·점심시간 치료의 묶음 버튼, 메뉴 순서(menu), 팀장일지 달력 너비(journalWidth). 따로 저장하고 서로 지우지 않는다.
 async function readPrefs(db: D1Database, id: number): Promise<Record<string, unknown>> {
   const r = await db.prepare("SELECT value FROM member_prefs WHERE member_id = ?").bind(id).first<{ value: string }>();
@@ -711,6 +720,33 @@ async function lastStart(db: D1Database, id: number) {
   return results.map(parseRow).find(r => Object.values(normalizeStart(r.data).slots).some(l => l.some(p => p.name.trim()))) ?? null;
 }
 
+// 「고정」한 환자(src/fixed.ts). 본인의 것만 읽고 고친다.
+async function readFixed(db: D1Database, id: number): Promise<Fixed[]> {
+  const { results } = await db.prepare("SELECT dow, time, name, type, tx, equip FROM fixed_patients WHERE member_id = ? ORDER BY dow, time, updated_at").bind(id).all<{ dow: number; time: string; name: string; type: string; tx: string; equip: string }>();
+  return results.map(({ equip, ...r }) => { let tx: unknown = []; try { tx = JSON.parse(r.tx); } catch { /* 못 읽는 값은 비운다 */ } return { ...r, type: r.type as Fixed["type"], tx: Array.isArray(tx) ? tx.map(String) : [], ...(equip ? { equip } : {}) }; });
+}
+app.get("/reports/fixed", async c => c.json({ fixed: await readFixed(c.env.DB, c.get("me").id) }));
+/** remove 를 풀고 add 를 고정한다(옮기거나 고친 것은 둘 다 온다). 한 건씩 바꾸므로 다른 화면에서 고정한 것을 지우지 않는다. */
+app.put("/reports/fixed", async c => {
+  const b = await body(c), db = c.env.DB, id = c.get("me").id;
+  const key = (v: unknown) => {
+    const x = (v ?? {}) as Record<string, unknown>, dow = Number(x.dow), time = clean(x.time, 5), name = clean(x.name, 60);
+    return Number.isInteger(dow) && dow >= 0 && dow <= 6 && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) && name ? { dow, time, name, x } : null;
+  };
+  const off = b.remove ? key(b.remove) : null, on = b.add ? key(b.add) : null;
+  if ((b.remove && !off) || (b.add && !on) || (!off && !on)) return bad(c, "고정할 환자를 확인해 주세요");
+  if (on && !off) {
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM fixed_patients WHERE member_id = ? AND dow = ?").bind(id, on.dow).first<{ n: number }>();
+    if ((n?.n ?? 0) >= FIXED_MAX) return bad(c, `한 요일에 ${FIXED_MAX}명까지 고정할 수 있어요`);
+  }
+  await db.batch([
+    ...(off ? [db.prepare("DELETE FROM fixed_patients WHERE member_id = ? AND dow = ? AND time = ? AND name = ?").bind(id, off.dow, off.time, off.name)] : []),
+    ...(on ? [db.prepare("INSERT OR REPLACE INTO fixed_patients (member_id, dow, time, name, type, tx, equip, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, on.dow, on.time, on.name, on.x.type === "외래" || on.x.type === "입원" ? on.x.type : "", JSON.stringify(MAIN_TX.filter(t => Array.isArray(on.x.tx) && on.x.tx.includes(t))), clean(on.x.equip, 40), now())] : []),
+  ]);
+  return c.json({ fixed: await readFixed(db, id) });
+});
+
 /** 같은 환자의 미실시를 다른 팀원이 먼저 적어 둔 것. 그날 것이 먼저이고, 없으면 30일 안의 가장 최근 것. */
 app.get("/reports/missed-hint", async c => {
   const date = c.req.query("date"), key = nameKey(clean(c.req.query("name"), 60)), me = c.get("me").id, db = c.env.DB;
@@ -892,9 +928,9 @@ app.get("/schedule/bases", async c => {
   const date = c.req.query("date"), db = c.env.DB, me = c.get("me").id;
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const all = await canEditAll(c);
+  const all = await canEditAll(c), lunch = (await readConfig(db)).lunch;
   const { results } = await db.prepare(`SELECT id FROM members m WHERE active = 1 ${all ? "" : "AND id = ?2"} AND NOT EXISTS (SELECT 1 FROM reports WHERE work_date = ?1 AND member_id = m.id AND kind = 'start')`).bind(...(all ? [date] : [date, me])).all<{ id: number }>();
-  return c.json({ bases: await Promise.all(results.map(async x => { const r = await lastStart(db, x.id); return { member_id: x.id, data: r && date >= todayKst() ? carryStart(r.data) : null }; })) });
+  return c.json({ bases: await Promise.all(results.map(async x => { const [r, fixed] = await Promise.all([lastStart(db, x.id), readFixed(db, x.id)]); return { member_id: x.id, data: (r || fixed.length) && date >= todayKst() ? applyFixed(carryStart(r?.data), r ? String((r as { work_date?: unknown }).work_date) : null, date, fixed, lunch) : null }; })) });
 });
 /**
  * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건, 엑셀을 올리면 하루치 여러 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.

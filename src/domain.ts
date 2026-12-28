@@ -483,15 +483,15 @@ export const slotPatients = (s: StartReport, slot: { time: string; part: SlotPar
 export const schedulePatients = (s: StartReport, lunch: Config["lunch"]) =>
   makeSlots(s.interval, lunch).flatMap(slot => slotPatients(s, slot).map(p => ({ ...p, time: slot.time })));
 /** 장비를 쓰는 환자 한 명. from·to 는 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
-export type EquipUse = { time: string; i: number; from: number; to: number; name: string; equip: string; /** 외래·입원. 고르지 않았으면 없다 */ type?: Patient["type"] };
-/** 한 사람의 시작 전 보고에서 장비를 쓰는 환자들. 미실시 환자와 반휴로 쉬는 시간에 남은 환자는 장비를 쓰지 않는다. */
+export type EquipUse = { time: string; i: number; from: number; to: number; name: string; equip: string; /** 외래·입원. 고르지 않았으면 없다 */ type?: Patient["type"]; /** 미실시. 이름은 남지만 장비를 쓰지 않으므로 겹침으로 보지 않는다 */ missed?: true };
+/** 한 사람의 시작 전 보고에서 장비를 쓰는 환자들. 미실시로 체크해도 이름은 남고(missed), 반휴로 쉬는 시간에 남은 환자는 뺀다. */
 export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
   makeSlots(s.interval, lunch).flatMap(({ time, part }) => part === "lunch" && !s.lunchOn ? [] : (s.slots[time] ?? []).flatMap((p, i): EquipUse[] => {
     const from = toMin(time);
-    return p.equip && p.name.trim() && !p.missed && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: from + s.interval, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}) }] : [];
+    return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: from + s.interval, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
   }));
-/** 같은 시간에 그 장비를 쓰는 환자들 */
-export const sameTime = <T extends { equip: string; from: number; to: number }>(l: T[], equip: string, from: number, to: number) => l.filter(u => u.equip === equip && u.from < to && from < u.to);
+/** 같은 시간에 그 장비를 쓰는 환자들(미실시는 뺀다) */
+export const sameTime = <T extends { equip: string; from: number; to: number; missed?: true }>(l: T[], equip: string, from: number, to: number) => l.filter(u => !u.missed && u.equip === equip && u.from < to && from < u.to);
 
 /** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모는 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
