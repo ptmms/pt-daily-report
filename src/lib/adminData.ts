@@ -103,7 +103,7 @@ export function dayIndex(d: RangeData, future = true) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); if (x.end) x.fill = fillOf(d.fills, date, m); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
+      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.fill = fillOf(d.fills, date, m, { worked, leave: x.leave, ended: !!x.end }); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
       return x;
     },
   };

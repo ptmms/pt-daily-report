@@ -99,17 +99,18 @@ export const satLow = (min: SatCounts, n: SatCounts) => SAT_GROUPS.filter(g => m
 export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | "sat" };
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 /**
- * 그 업무를 하지 않는 치료실(to)의 현황판에 하는 치료실(from)의 1인 그달 평일 평균을 넣는 항목.
+ * 그 업무를 하는 치료실(from)의 그달 평일 평균을 하지 않는 치료실(to)의 팀원에게 부여하는 항목.
  * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 첫째 자리까지 쓴다.
  */
 export const ROOM_FILL = {
   d3: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
   tetrax: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
-  lunch: { to: ["운동치료실", "작업치료실"], from: ["통증물리실"] },
+  lunch: { to: ["작업치료실", "운동치료실"], from: ["통증물리실"] },
 } as const satisfies Record<string, { to: readonly Part[]; from: readonly Part[] }>;
 export type FillKey = keyof typeof ROOM_FILL;
 export const FILL_KEYS = Object.keys(ROOM_FILL) as FillKey[];
-export const fillHow = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 그달 평일 1인 평균`;
+export const fillAvg = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 그달 평일 평균`;
+export const fillHow = (k: FillKey) => `${fillAvg(k)}을 ${ROOM_FILL[k].to.join("과 ")} 팀원에게 부여함`;
 export type Config = {
   journalItems: JournalItem[];
   /** 팀장일지 처음 항목의 판(JOURNAL_V) */
@@ -771,9 +772,12 @@ export function roomFills(rows: RoomDay[], cfg: Config): Fills {
     return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, round1(s[0] / s[1])]))];
   })) as Fills;
 }
-/** 이 사람의 그날에 넣을 평균. 마감 보고를 낸 날에만 부르고, 평일에만 넣는다. */
-export function fillOf(fills: Fills | undefined, date: string, m: { part: string; role: string } | undefined): Fill | undefined {
-  if (!fills || !m || m.role === "leader" || !isWorkday(date)) return undefined;
+/**
+ * 이 사람의 그날에 부여할 평균. 본인이 마감 보고를 냈는지와 상관없이 근무한 평일(workDay)이면 부여한다.
+ * 휴가인 날은 빼되, 휴가인데도 마감 보고를 냈으면(ended) 근무한 것으로 본다.
+ */
+export function fillOf(fills: Fills | undefined, date: string, m: { part: string; role: string; created_at?: string } | undefined, day: { worked: Set<string>; leave: boolean; ended: boolean }): Fill | undefined {
+  if (!fills || !m || m.role === "leader" || !isWorkday(date) || !(day.ended || (!day.leave && workDay(date, m, day.worked)))) return undefined;
   const out: Fill = {};
   for (const k of FILL_KEYS) {
     const v = fills[k]?.[date.slice(0, 7)];
@@ -781,7 +785,7 @@ export function fillOf(fills: Fills | undefined, date: string, m: { part: string
   }
   return Object.keys(out).length ? out : undefined;
 }
-/** 현황판에 적는 수치: 보고에 적은 건수에 치료실 평균(fill)을 넣은 것 */
+/** 현황판에 적는 수치: 보고에 적은 건수에 부여한 평균(fill)을 넣은 것 */
 export const boardMetrics = (day: DayInput, cfg: Config): Metrics => ({ ...metrics(day, cfg), ...day.fill });
 
 /** 소수 둘째 자리에서 반올림. 0.35 × 3 같은 계산의 끝자리 오차를 먼저 없앤다. */
@@ -928,13 +932,17 @@ export function dueNow(now = Date.now()): Expected & { today: string } {
   const k = new Date(now + 9 * 3600e3), hm = k.toISOString().slice(11, 16);
   return { today: k.toISOString().slice(0, 10), start: hm >= DUE.start, end: hm >= DUE.end };
 }
+/** 팀이 근무한 날인가: 오늘까지의 평일, 팀에서 누구라도 보고한 날(공휴일 제외), 명단에 들어온 뒤. 팀장은 보지 않는다. */
+function workDay(date: string, m: { role: string; created_at?: string }, worked: Set<string>, today = dueNow().today) {
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return dow >= 1 && dow <= 5 && date <= today && m.role !== "leader" && worked.has(date) && (!m.created_at || date >= kstDate(m.created_at));
+}
 /**
- * 보고를 냈어야 하는가: 평일, 팀에서 누구라도 보고한 날(공휴일 제외), 명단에 들어온 뒤. 오늘은 DUE 시각부터. 팀장은 보지 않는다.
+ * 보고를 냈어야 하는가: 팀이 근무한 날(workDay). 오늘은 DUE 시각부터.
  * 휴가는 따로 본다(dutyPoints).
  */
 export function reportExpected(date: string, m: { role: string; created_at?: string }, worked: Set<string>, now = Date.now()): Expected {
-  const dow = new Date(`${date}T00:00:00Z`).getUTCDay(), t = dueNow(now);
-  const ok = dow >= 1 && dow <= 5 && date <= t.today && m.role !== "leader" && worked.has(date) && (!m.created_at || date >= kstDate(m.created_at));
+  const t = dueNow(now), ok = workDay(date, m, worked, t.today);
   return { start: ok && (date < t.today || t.start), end: ok && (date < t.today || t.end) };
 }
 

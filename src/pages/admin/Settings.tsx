@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, ROOM_FILL, fillHow, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, fillHow, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -547,11 +547,11 @@ export default function Settings() {
           ))}
         </div>
         <h3 className="mt-5 border-t border-[#EEF2F4] pt-4 text-[16px] font-semibold">하지 않는 치료실에 평균 넣기</h3>
-        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">「반영」이면 그 치료실의 현황판에 다른 치료실의 1인 평균을 넣고 점수도 매겨요. 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고, 소수 둘째 자리에서 반올림해요. 마감 보고를 낸 평일에만 넣어요. 이번 달은 보고가 쌓이면서 평균이 조금씩 바뀌어요.</p>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">「반영」이면 평균을 팀원마다 현황판에 부여하고 점수도 매겨요. 평균은 마감 보고를 낸 사람(팀장 제외)의 한 사람 하루 건수이고, 소수 둘째 자리에서 반올림해요. 받는 팀원이 마감 보고를 내지 않은 날에도 부여하고, 휴가인 날과 주말·공휴일에는 부여하지 않아요. 이번 달은 보고가 쌓이면서 평균이 조금씩 바뀌어요.</p>
         <div className="mt-3 grid gap-2">
           {FILL_KEYS.map(k => (
             <div key={k} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-[#DCE5EA] px-3 py-2 text-[15px]">
-              <span className="min-w-0 flex-1 basis-72 [word-break:keep-all]"><b className="font-semibold">{itemLabel(cfg, k)}</b> <span className="text-[#5B7180]">{ROOM_FILL[k].to.join("·")} ← {fillHow(k)}</span></span>
+              <span className="min-w-0 flex-1 basis-72 [word-break:keep-all]"><b className="font-semibold">{itemLabel(cfg, k)}</b> <span className="text-[#5B7180]">{fillHow(k)}</span></span>
               {fillButtons(k)}
             </div>
           ))}

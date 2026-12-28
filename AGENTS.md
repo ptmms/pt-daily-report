@@ -69,7 +69,7 @@
 권한: 팀장(role leader) / 위임 관리자(기간 안에 현황판·통계·엑셀, 수정 가능, 설정 불가) / 보기 권한 팀원(받은 메뉴만 읽기, 엑셀은 내려받기만) / 팀원. 현황판·통계·분석·엑셀은 같은 자료(/admin/range)를 쓰므로 서버는 넷 중 하나만 있어도 읽게 하고, 메뉴별 구분은 화면이 한다.
 - 설정값(app_config config)은 이 기능이 든 버전을 처음 켤 때 빠짐없이 한 번 적어 둔다(`keepConfig`, 표시는 config_kept). 그래서 코드의 `DEFAULT_CONFIG` 를 바꿔도 이미 쓰는 곳의 설정은 바뀌지 않는다(새로 만든 곳에만 적용). 공용 PC 의 실제 설정값은 저장소에 넣지 않는다(공개 저장소).
 - 설정 기본값: 보고가 있는 곳에서 이 기능이 든 버전을 처음 켤 때 팀장의 메뉴 순서, 설정(config), 보기 권한, 고치기 권한, 전체 휴가수를 app_config defaults 에 한 번 굳힌다(worker/defaults.ts `keepDefaults`, menu_default 도 같이 다시 적음). dev.mjs 가 켠 직후 GET/PUT /api/defaults(백업과 같은 열쇠)로 HOME/defaults.json 과 맞추고(scripts/defaults.mjs), 아무 기록이 없는 새 폴더면 그 값을 넣는다(`applyDefaults`). 팀원은 번호가 아니라 이름으로 적는다. app_config 의 sms, google 은 절대 담지 않는다.
-- 장비사용·수가(치료항목 묶음 포함)·평가 점수·점심시간(과 roomFill)은 `renewDefaults` 가 defaults 에 한 번 더 굳혔다(2026-12-28 요청, 표시는 defaults_scores). 그 밖의 기본값은 처음 굳힌 그대로다.
+- 장비사용·수가(치료항목 묶음 포함)·평가 점수·점심시간(과 roomFill)은 `renewDefaults` 가 defaults 에 한 번 더 굳혔다(2026-12-28 요청, 표시는 defaults_scores). 토요일 환자 부족 알림(satAlert)도 같은 날 뒤이은 요청으로 따로 한 번 더 굳혔다(표시는 defaults_sat). 그 밖의 기본값은 처음 굳힌 그대로다.
 - 주시환자 기준의 처음 값은 `LIMIT_DEFAULT`(3회 또는 30%). 이미 쓰는 곳에도 한 번 맞췄다(표시는 noshow_limit_set).
 - 위쪽 메뉴는 모두에게 다 보이고, 권한이 없는 것은 열면 안내만 나온다(`NoAccess`). 끌어서(또는 Shift+←→) 순서를 바꾼다. 안내 글은 민상의 요청으로 없앴고, 항목 사이 간격은 예전의 두 배(화면 너비에 따라 셋)다. 사람마다 member_prefs 의 menu 에 저장한다(`menuOrder`). 바꾼 적이 없는 사람은 app_config menu_default 의 순서를 본다(이 기능이 든 버전을 처음 켤 때 팀장의 순서를 한 번 적어 둔 것, `prepare`). 두 번 누르거나 F2 로 메뉴마다 글씨 색을 정한다(바탕은 칠하지 않음. 옅은 색은 `menuInk` 가 읽힐 만큼 진하게, 보고 있는 메뉴는 흰 바탕에 남색 테두리. menuColors, components/MenuColor.tsx, 처음은 무색, 본인 화면에만).
 
@@ -92,7 +92,7 @@
 - 추가처방 점수는 입원(구분 안 고른 환자 포함, weights.extra)과 외래(weights.extraOut)를 따로 매긴다. extraOutDays 가 켜져 있으면 외래는 점수 × 일수(`extraPoints`). extraOut 이 없던 설정은 extra 값을 이어받는다.
 - 점심시간 치료에 치료실 구분이 없던 예전 기록은 `lunchGroup` 으로 짐작한다. config.lunchItems 는 그때만 쓴다(설정 화면에는 없음).
 - 점수는 `itemPoints`(하루 한 사람의 항목별 점수, 각각 소수 첫째 자리) 한 곳에서만 계산하고 `score` 는 그 합이다. 현황판(「건수 (점수)」, 저절로 붙는 점수는 맨 아래 줄 `DUTY_LABEL`)·통계·분석·내 이력·엑셀이 같이 쓴다. 모두 감춘 항목(config.hidden)은 점수도 매기지 않는다.
-- 하지 않는 치료실의 평균(`ROOM_FILL`, config.roomFill, 처음은 반영): 3D·TETRAX(작업치료실 ← 그달 평일 운동·통증), 점심(운동·작업 ← 그달 평일 통증). 서버 `readFills` 가 마감 보고를 낸 사람(팀장 제외)의 1인 평균을 주고 `fillOf` 가 마감 보고를 낸 날에 DayInput.fill 로 넣는다. 본인이 적은 건수보다 평균이 먼저다. 현황판 건수(`boardMetrics`)와 점수에만 쓰고, 통계·분석의 건수(`metrics`)는 보고에 적은 그대로다.
+- 하지 않는 치료실의 평균(`ROOM_FILL`, config.roomFill, 처음은 반영): 3D·TETRAX(작업치료실 ← 그달 평일 운동·통증), 점심(운동·작업 ← 그달 평일 통증). 서버 `readFills` 가 마감 보고를 낸 사람(팀장 제외)의 1인 평균을 주고 `fillOf` 가 받는 치료실 팀원 모두에게 DayInput.fill 로 부여한다: 팀이 근무한 평일(`workDay`, 「보고 보내지 않음」과 같은 기준)이면 본인 마감 보고가 없어도 부여하고, 휴가인 날은 뺀다(휴가라도 마감 보고를 냈으면 부여). 반차는 그대로 부여한다. 설정 문구는 `fillHow`. 본인이 적은 건수보다 평균이 먼저다. 현황판 건수(`boardMetrics`)와 점수에만 쓰고, 통계·분석의 건수(`metrics`)는 보고에 적은 그대로다.
 - BID 는 입원만이다(외래를 고르면 BID 칸이 잠긴다). 같은 이름의 외래환자는 치료 구분과 상관없이 항목마다 하루 한 번만 센다(`onceOut`, 셈할 때는 normalizeEnd 대신 `tallyEnd`, 부도율관리의 예약 횟수도 같다). 시간표 칸 수(스케줄 항목)는 그대로 칸마다 센다. 저장된 보고는 고치지 않는다.
 - 설정의 「항목별 평가 점수」 칸(weights, roomFill)만 고치면 0.7초 뒤 저절로 저장한다(`patchScores`). 나머지는 「설정 저장」이다.
 - BID 2회 적용: 설정에서 끈 항목은 rxGroups[].once 에 들어가고 BID 여도 1회로 센다(`itemTimes`, `rxTimes`).
