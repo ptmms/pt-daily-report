@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title PT Daily Report - close this window to stop
+title PT Daily Report
 cd /d "%~dp0"
 set "PATH=%ProgramFiles%\nodejs;%PATH%"
 set WRANGLER_SEND_METRICS=false

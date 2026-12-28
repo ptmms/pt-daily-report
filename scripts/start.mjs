@@ -1,16 +1,17 @@
-// 「업무보고 실행.bat」, 「팀장 PC에 연결.bat」(--connect), 「자동 실행 설정.bat」(--setup), 「백업에서 되돌리기.bat」(--restore)이 부른다.
+// 「업무보고 실행.bat」, 「팀장 PC에 연결.bat」(--connect), 「자동 실행 설정.bat」(--setup), 「백업에서 되돌리기.bat」(--restore), 「업무보고 끄기.bat」(--stop)이 부른다.
+// 켜고 나면 이 창은 닫혀도 된다. 업무보고는 창 없이 server.mjs 가 켜 둔다.
 // 윈도우에 로그인할 때 저절로 켜질 때는 --auto 가 붙는다. 이때는 볼 사람이 없으므로 묻지 않는다.
 // 기록과 설정은 한 PC(보통 팀장 PC)의 쓰던 폴더에만 있다. 다른 PC 나 새 폴더에서 그냥 켜면 처음 상태가 새로 만들어지므로,
 // 기록이 없는 곳에서 켜면 무엇을 할지 먼저 묻는다. 고른 것은 이 PC 에 적어 두어 새 폴더로 받아도 이어진다.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
-import { connect } from "node:net";
+import { cpSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { BACKUPS, describe, listBackups, readBackup, restore, sizeOf } from "./backup.mjs";
 import { ensureInstalled } from "./install.mjs";
 import { PORT, alive, parseAddress, startLink } from "./link.mjs";
-import { autoOn, hasData, readPc, root, setAuto, takeLock, writePc } from "./pc.mjs";
+import { anyBusy, autoOn, hasData, readPc, readRunning, root, setAuto, stopRunning, takeLock, writePc } from "./pc.mjs";
+import { LOG } from "./server.mjs";
 import { ACCESS, addresses, writeAccess } from "./share.mjs";
 
 const AUTO = process.argv.includes("--auto"), LOCAL = `http://127.0.0.1:${PORT}/`;
@@ -35,42 +36,69 @@ let rl;
 const ask = async q => { rl ??= createInterface({ input: process.stdin, output: process.stdout }); return (await rl.question(q)).trim(); };
 const done = () => { rl?.close(); rl = undefined; };
 
-/** 이 PC 에 기록을 두고 프로그램을 켠다. */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const LINE = "────────────────────────────────────────";
+/** 켜져 있다는 안내와 다른 PC 에서 들어올 주소 */
+async function tell(...head) {
+  const ips = await writeAccess();
+  say("", LINE, ...head.map(x => `  ${x}`), `  다른 PC에서는 이 폴더의 「${ACCESS}」을 복사해 두 번 누르세요.`, "  이 PC의 주소",
+    ...(ips.length ? ips.map(x => `      http://${x}:${PORT}`) : ["      (내부망에 아직 연결되지 않았어요. 연결되면 「자동 실행 설정.bat」에서 볼 수 있어요)"]), LINE, "");
+}
+/** 켜지지 않은 까닭을 볼 수 있게 기록의 끝을 보인다. */
+function tail() {
+  try { say("", ...readFileSync(LOG, "utf8").trimEnd().split("\n").slice(-15), "", `자세한 기록: ${LOG}`); } catch { /* 아직 적은 것이 없다 */ }
+}
+
+/** 이 PC 에 기록을 두고 프로그램을 켠다. 설치처럼 볼 것이 있는 일은 이 창에서 끝내고, 켜 두는 것은 창 없는 server.mjs 에 맡긴다. */
 async function serve() {
   done();
+  const unlock = await takeLock();
+  let bg;
   // 자동 실행과 직접 누른 것이 겹치면, 먼저 켜지고 있는 쪽을 기다렸다가 화면만 연다.
-  if (!await takeLock()) {
-    say("업무보고가 켜지고 있어요. 잠시만 기다려 주세요…");
-    for (let i = 0; i < 180; i++) { if (await alive("127.0.0.1", PORT, 2000)) { openBrowser(); return 0; } await new Promise(r => setTimeout(r, 1000)); }
-    say("아직 켜지지 않았어요. 켜져 있는 다른 검은 창을 확인해 주세요.");
-    return 1;
+  if (unlock) {
+    if (await anyBusy([PORT, 8787])) { say(`이 PC의 다른 프로그램이 업무보고가 쓰는 자리(${PORT}, 8787)를 쓰고 있어요. PC를 다시 시작한 뒤 다시 눌러 주세요.`); return 1; }
+    if (!ensureInstalled()) return 1;
+    writePc({ mode: "server", folder: root });
+    // 새 버전을 새 폴더에 받아 켰으면, 자동 실행도 이 폴더를 켜게 바꾼다. 그러지 않으면 다음에 예전 폴더가 켜져 기록이 나뉜다.
+    if (autoOn()) try { setAuto(true); } catch (e) { console.warn(`자동 실행을 이 폴더로 바꾸지 못했어요 (${e.message}).`); }
+    await unlock();
+    bg = spawn(process.execPath, [join(root, "scripts", "server.mjs"), "--run"], { cwd: root, stdio: "ignore", detached: true, windowsHide: true });
+    bg.on("error", e => { console.error(e.message); });
+    bg.unref();
   }
-  if (!ensureInstalled()) return 1;
-  writePc({ mode: "server", folder: root });
-  // 새 버전을 새 폴더에 받아 켰으면, 자동 실행도 이 폴더를 켜게 바꾼다. 그러지 않으면 다음에 예전 폴더가 켜져 기록이 나뉜다.
-  if (autoOn()) try { setAuto(true); } catch (e) { console.warn(`자동 실행을 이 폴더로 바꾸지 못했어요 (${e.message}).`); }
-  const p = spawn(process.execPath, [join(root, "scripts", "dev.mjs")], { cwd: root, stdio: "inherit" });
-  let over = false;
-  const code = new Promise(ok => { p.on("exit", c => { over = true; ok(c ?? 0); }); p.on("error", e => { over = true; console.error(e.message); ok(1); }); });
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => p.kill(s));
-  for (let i = 0; i < 180 && !over; i++) {
+  if (AUTO) { await wait(500); return bg && !bg.pid ? 1 : 0; }
+  say("업무보고를 켜고 있어요. 잠시만 기다려 주세요…");
+  for (const end = Date.now() + 240_000; Date.now() < end;) {
     if (await alive("127.0.0.1", PORT, 2000)) {
-      let ips = await writeAccess();
-      const where = () => ips.length ? ips.map(x => `      http://${x}:${PORT}`) : ["      (내부망에 아직 연결되지 않았어요. 연결되면 1분 안에 알려 드릴게요)"];
-      say("", "────────────────────────────────────────", "  업무보고가 켜졌어요. 이 창을 닫으면 꺼져요. 기록은 매일 저절로 백업돼요.", `  다른 PC에서는 이 폴더의 「${ACCESS}」을 복사해 두 번 누르세요.`, "  이 PC의 주소", ...where(), "────────────────────────────────────────", "");
-      // 켜져 있는 동안 주소가 바뀌거나 늦게 연결돼도 파일과 안내가 맞게 한다.
-      setInterval(async () => {
-        const now = await writeAccess();
-        if (!now.length || now.join() === ips.join()) return;
-        ips = now;
-        say("", `이 PC의 주소가 바뀌었어요. 「${ACCESS}」을 다른 PC에 다시 복사해 주세요.`, ...where(), "");
-      }, 60_000).unref();
+      await tell("업무보고가 켜졌어요. 이 창을 닫아도 뒤에서 계속 켜져 있어요.", "끄려면 「업무보고 끄기.bat」을 누르세요. 기록은 매일 저절로 백업돼요.");
       openBrowser();
-      break;
+      return 0;
     }
-    await new Promise(r => setTimeout(r, 1000));
+    if (bg && (!bg.pid || bg.exitCode)) break; // 0 이면 다른 쪽이 먼저 켠 것이니 기다린다.
+    await wait(1000);
   }
-  return code;
+  if (bg) await stopRunning();
+  tail();
+  say("", "업무보고가 켜지지 않았어요. 「업무보고 끄기.bat」을 누른 뒤 다시 켜 주세요. 그래도 안 되면 위의 내용을 사진으로 보내 주세요.");
+  return 1;
+}
+
+/** 켜져 있는 업무보고를 끈다. 껐거나 이미 꺼져 있으면 true. */
+async function turnOff() {
+  say("끄고 있어요…");
+  if (await stopRunning()) return true;
+  say("끄지 못했어요. 업무보고의 검은 창이 열려 있으면 그 창을 닫고, 없으면 PC를 다시 시작한 뒤 다시 눌러 주세요.");
+  return false;
+}
+
+/** 「업무보고 끄기.bat」 */
+async function off() {
+  if (!await anyBusy()) { say("업무보고가 꺼져 있어요."); return 0; }
+  say("업무보고가 켜져 있어요. 끄면 다른 PC에서도 모두 접속이 끊겨요.", "적던 내용은 먼저 저장해 주세요.", "");
+  if (await ask("끄려면 1, 그대로 두려면 Enter: ") !== "1") { say("그대로 켜 뒀어요."); return 0; }
+  if (!await turnOff()) return 1;
+  say("업무보고를 껐어요. 다시 켜려면 「업무보고 실행.bat」을 누르세요.");
+  return 0;
 }
 
 /** 팀장 PC 에 연결한다. 연결이 안 되면 주소를 다시 묻는다. */
@@ -88,7 +116,7 @@ async function link(saved) {
         openBrowser();
         return new Promise(() => {});
       }
-      say("", "연결하지 못했어요. 확인해 주세요.", "  · 팀장 PC에서 「업무보고 실행.bat」이 켜져 있나요?", "  · 팀장 PC의 주소가 바뀌지 않았나요? (팀장 PC의 검은 창에 적혀 있어요)", "  · 팀장 PC의 윈도우 방화벽이 막고 있지 않나요?", "");
+      say("", "연결하지 못했어요. 확인해 주세요.", "  · 팀장 PC에서 「업무보고 실행.bat」이 켜져 있나요?", "  · 팀장 PC의 주소가 바뀌지 않았나요? (팀장 PC에서 「자동 실행 설정.bat」을 누르면 나와요)", "  · 팀장 PC의 윈도우 방화벽이 막고 있지 않나요?", "");
     } else if (address) say("주소를 읽을 수 없어요. 10.0.0.5 처럼 적어 주세요.");
     if (!process.stdin.isTTY) return 1;
     const next = await ask(`팀장 PC의 주소${at ? ` (그대로 다시 하려면 Enter, 그만두려면 0)` : " (그만두려면 0)"}: `);
@@ -119,8 +147,8 @@ async function choose(pc) {
 
 /** 「자동 실행 설정.bat」. 켜면 이어서 프로그램도 켠다. */
 async function setup(pc) {
-  const last = listBackups().find(b => b.kind === "daily"), on = autoOn();
-  say("", "자동 실행 설정", `  자동 실행: ${on ? "켜져 있음" : "꺼져 있음"}`, `  마지막 백업: ${last ? last.at : "아직 없음"}`, `  백업 폴더: ${BACKUPS}`, `  이 PC의 주소: ${(await addresses()).map(x => `http://${x}:${PORT}`).join(", ") || "내부망에 연결되지 않음"}`, "");
+  const running = await alive("127.0.0.1", PORT, 1500), last = listBackups().find(b => b.kind === "daily"), on = autoOn();
+  say("", "자동 실행 설정", `  업무보고: ${running ? "켜져 있음" : "꺼져 있음"}`, `  자동 실행: ${on ? "켜져 있음" : "꺼져 있음"}`, `  마지막 백업: ${last ? last.at : "아직 없음"}`, `  백업 폴더: ${BACKUPS}`, `  이 PC의 주소: ${(await addresses()).map(x => `http://${x}:${PORT}`).join(", ") || "내부망에 연결되지 않음"}`, "");
   if (on) {
     if (await ask("그대로 두려면 Enter, 이 PC의 자동 실행을 끄려면 0: ") !== "0") return 0;
     setAuto(false);
@@ -133,14 +161,19 @@ async function setup(pc) {
   setAuto(true);
   writePc({ mode: "server", folder: root });
   say("", "이제 이 PC에서 윈도우에 로그인하면 업무보고가 저절로 켜져요.", "PC가 다시 시작되면 로그인까지는 해 주세요. 로그인하기 전에는 켜지지 않아요.", "");
-  if (await alive("127.0.0.1", PORT, 1500)) return 0;
+  if (running) return 0;
   return serve();
 }
 
 /** 「백업에서 되돌리기.bat」 */
 async function restoreFrom() {
-  const busy = port => new Promise(ok => { const s = connect(port, "127.0.0.1"); s.once("connect", () => { s.destroy(); ok(true); }); s.once("error", () => ok(false)); });
-  if (!await takeLock() || await busy(PORT) || await busy(8787)) { say("업무보고가 켜져 있어요. 켜져 있는 검은 창을 모두 닫은 뒤 다시 눌러 주세요."); return 1; }
+  if (await anyBusy()) {
+    say("업무보고가 켜져 있어요. 되돌리려면 먼저 꺼야 하고, 끄면 다른 PC에서도 모두 접속이 끊겨요.");
+    if (await ask("끄고 이어서 하려면 1, 그만두려면 Enter: ") !== "1") return 0;
+    if (!await turnOff()) return 1;
+  }
+  // 되돌리는 동안 다른 쪽에서 켜지지 않게 잡아 둔다.
+  if (!await takeLock()) { say("업무보고가 다시 켜지고 있어요. 잠시 뒤에 다시 눌러 주세요."); return 1; }
   const all = listBackups();
   say("", "되돌릴 백업을 고르세요. 고른 때의 기록으로 바뀌고, 그 뒤에 적은 것은 사라져요.", `  이 폴더: ${root}`, "", ...all.map((b, i) => `  ${String(i + 1).padStart(2)}. ${b.at}  ${sizeOf(b.path)}${b.kind === "before" ? "  (되돌리기 직전)" : ""}`), ...(all.length ? [] : ["  이 PC에는 백업이 없어요."]), "");
   for (;;) {
@@ -164,11 +197,21 @@ async function main() {
   const pc = readPc(), wantLink = process.argv.includes("--connect");
   if (process.argv.includes("--setup")) return setup(pc);
   if (process.argv.includes("--restore")) return restoreFrom();
+  if (process.argv.includes("--stop")) return off();
   if (await alive("127.0.0.1", PORT, 1500)) {
-    if (wantLink) { say("업무보고가 이미 켜져 있어요. 그 검은 창을 닫은 뒤 다시 눌러 주세요."); return 1; }
-    say("업무보고가 이미 켜져 있어서 화면만 열게요.", "새 버전으로 바꾸는 중이면, 먼저 켜져 있는 검은 창을 닫고 다시 눌러 주세요.");
-    openBrowser();
-    return 0;
+    if (wantLink) { say("업무보고가 이미 켜져 있어요. 「업무보고 끄기.bat」으로 끈 뒤(검은 창이 열려 있으면 그 창을 닫은 뒤) 다시 눌러 주세요."); return 1; }
+    if (AUTO) return 0;
+    // 새 버전을 새 폴더에 받아 눌렀는데 예전 폴더의 것이 뒤에서 켜져 있으면, 창이 없어 알아채기 어려우므로 묻는다.
+    const { folder } = readRunning(), other = folder && pc.mode === "server" && resolve(folder) !== root && !hasData(root) && process.stdin.isTTY;
+    if (other) say("", "다른 폴더의 업무보고가 켜져 있어요.", `  켜져 있는 폴더: ${folder}`, `  지금 누른 폴더: ${root}`, "새 버전으로 바꾸는 중이면 1을 적으세요. 켜져 있는 것을 끄고 이 폴더로 이어서 켜요.", "");
+    if (!other || await ask("바꾸려면 1, 화면만 열려면 Enter: ") !== "1") {
+      done();
+      if (pc.mode === "client") say("업무보고가 이미 켜져 있어서 화면만 열게요.");
+      else await tell("업무보고가 이미 켜져 있어서 화면만 열게요.", readRunning().key ? "새 버전으로 바꾸었으면 「업무보고 끄기.bat」으로 끄고 다시 눌러 주세요." : "새 버전으로 바꾸었으면 켜져 있는 검은 창을 닫고 다시 눌러 주세요.");
+      openBrowser();
+      return 0;
+    }
+    if (!await turnOff()) return 1;
   }
   if (wantLink) {
     say("이 PC를 팀장 PC에 연결해요. 앞으로 「업무보고 실행.bat」을 눌러도 팀장 PC의 기록이 열려요.", ...(hasData(root) ? ["이 PC에 따로 적어 둔 기록은 지우지 않고 그대로 두지만, 팀장 PC와 합쳐지지는 않아요."] : []), "이 PC에 기록을 두도록 되돌리려면 9 를 적으세요.", "");
@@ -182,4 +225,9 @@ async function main() {
   return choose(pc);
 }
 
-main().then(code => { done(); process.exit(code); }, e => { console.error(`\n실행하지 못했어요: ${e.message}`); done(); process.exit(1); });
+main().then(async code => {
+  done();
+  // 「업무보고 실행.bat」의 창은 잘 끝나면 저절로 닫힌다. 주소를 읽을 틈을 준다.
+  if (!code && !AUTO && process.stdin.isTTY && !["--setup", "--restore", "--stop"].some(x => process.argv.includes(x))) { say("이 창은 10초 뒤에 저절로 닫혀요."); await wait(10_000); }
+  process.exit(code);
+}, e => { console.error(`\n실행하지 못했어요: ${e.message}`); done(); process.exit(1); });
