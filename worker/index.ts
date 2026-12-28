@@ -32,6 +32,7 @@ app.use("*", async (c, next) => {
       await c.env.DB.batch(stmts);
     }
     await prepare(c.env.DB);
+    await keepConfig(c.env.DB);
     seeded = true;
   }
   await next();
@@ -59,6 +60,19 @@ const prepare = (db: D1Database) => db.batch([
   db.prepare(`INSERT OR IGNORE INTO app_config (key, value, updated_at) SELECT 'menu_default', COALESCE((SELECT CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.menu') END
     FROM members m JOIN member_prefs p ON p.member_id = m.id WHERE m.role = 'leader' AND m.active = 1 ORDER BY m.sort, m.id LIMIT 1), 'null'), ?`).bind(now()),
 ]);
+
+/** 지금 쓰는 설정값을 빠짐없이 한 번 적어 둔다. 손대지 않아 코드의 처음 값을 따르던 항목도, 새 버전에서 처음 값이 바뀌어도 그대로 남는다. */
+async function keepConfig(db: D1Database) {
+  const { results } = await db.prepare("SELECT key, value FROM app_config WHERE key IN ('config', 'config_kept')").all<{ key: string; value: string }>(), raw = results.find(r => r.key === "config")?.value;
+  if (results.some(r => r.key === "config_kept")) return;
+  let old: object | null = null;
+  try { old = raw ? JSON.parse(raw) : null; } catch { return; /* 읽지 못하는 설정은 덮지 않는다 */ }
+  // 그 사이 누가 설정을 바꿨으면 덮지 않게, 읽었던 값 그대로일 때만 바꾼다.
+  await db.batch([
+    db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE app_config.value = ?3").bind(JSON.stringify(mergeConfig(old)), now(), raw ?? ""),
+    db.prepare("INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('config_kept', '1', ?)").bind(now()),
+  ]);
+}
 
 app.get("/health", c => c.json({ ok: true }));
 
