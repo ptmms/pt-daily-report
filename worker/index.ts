@@ -1,5 +1,7 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { LIMIT_DEFAULT } from "../src/noshow";
+import { applyDefaults, keepDefaults, readDefaults } from "./defaults";
 import { type StartReport, ADMIN_VIEWS, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
@@ -32,6 +34,8 @@ app.use("*", async (c, next) => {
       await c.env.DB.batch(stmts);
     }
     await prepare(c.env.DB);
+    await keepConfig(c.env.DB);
+    await keepDefaults(c.env.DB);
     seeded = true;
   }
   await next();
@@ -58,7 +62,24 @@ const prepare = (db: D1Database) => db.batch([
   // 메뉴 순서의 처음 값: 이 버전을 처음 켤 때 팀장이 보고 있던 순서(바꾼 적이 없으면 null = MENUS). 한 번만 적는다.
   db.prepare(`INSERT OR IGNORE INTO app_config (key, value, updated_at) SELECT 'menu_default', COALESCE((SELECT CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.menu') END
     FROM members m JOIN member_prefs p ON p.member_id = m.id WHERE m.role = 'leader' AND m.active = 1 ORDER BY m.sort, m.id LIMIT 1), 'null'), ?`).bind(now()),
+  // 주시환자 기준을 3회 또는 30% 로 한 번 맞춘다(민상의 요청). 그 뒤에 바꾼 기준은 건드리지 않는다.
+  db.prepare(`INSERT INTO app_config (key, value, updated_at) SELECT 'noshow_limit', ?, ? WHERE NOT EXISTS (SELECT 1 FROM app_config WHERE key = 'noshow_limit_set')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(JSON.stringify(LIMIT_DEFAULT), now()),
+  db.prepare("INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('noshow_limit_set', '1', ?)").bind(now()),
 ]);
+
+/** 지금 쓰는 설정값을 빠짐없이 한 번 적어 둔다. 손대지 않아 코드의 처음 값을 따르던 항목도, 새 버전에서 처음 값이 바뀌어도 그대로 남는다. */
+async function keepConfig(db: D1Database) {
+  const { results } = await db.prepare("SELECT key, value FROM app_config WHERE key IN ('config', 'config_kept')").all<{ key: string; value: string }>(), raw = results.find(r => r.key === "config")?.value;
+  if (results.some(r => r.key === "config_kept")) return;
+  let old: object | null = null;
+  try { old = raw ? JSON.parse(raw) : null; } catch { return; /* 읽지 못하는 설정은 덮지 않는다 */ }
+  // 그 사이 누가 설정을 바꿨으면 덮지 않게, 읽었던 값 그대로일 때만 바꾼다.
+  await db.batch([
+    db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('config', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE app_config.value = ?3").bind(JSON.stringify(mergeConfig(old)), now(), raw ?? ""),
+    db.prepare("INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('config_kept', '1', ?)").bind(now()),
+  ]);
+}
 
 app.get("/health", c => c.json({ ok: true }));
 
@@ -206,12 +227,17 @@ app.route("/todos", todoRoutes());
 // 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
 app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });
 /** 매일 백업. scripts/dev.mjs 가 켤 때마다 새로 만든 열쇠를 아는 곳에만 모든 표를 준다. 열쇠가 없는 곳(인터넷 서버)에서는 없는 주소다. */
-app.post("/backup", async c => {
+const localOnly: MiddlewareHandler<Env> = async (c, next) => {
   const key = c.env.BACKUP_KEY, got = c.req.header("x-backup-key") ?? "";
   if (!key || got.length !== key.length) return c.notFound();
   let diff = 0;
   for (let i = 0; i < key.length; i++) diff |= key.charCodeAt(i) ^ got.charCodeAt(i);
-  if (diff) return c.notFound();
+  return diff ? c.notFound() : next();
+};
+// 설정 기본값(worker/defaults.ts)도 같은 열쇠로만 주고받는다.
+app.get("/defaults", localOnly, async c => c.json({ defaults: await readDefaults(c.env.DB) }));
+app.put("/defaults", localOnly, async c => c.json({ applied: await applyDefaults(c.env.DB, await body(c)) }));
+app.post("/backup", localOnly, async c => {
   const schema = (await c.env.DB.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY type = 'table' DESC, rowid").all<{ type: string; name: string; sql: string }>()).results;
   const tables = schema.filter(t => t.type === "table").map(t => t.name);
   // batch 는 한 번에 처리되므로 표마다 읽은 때가 어긋나지 않는다.

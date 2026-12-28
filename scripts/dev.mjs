@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { backupDaily } from "./backup.mjs";
+import { syncDefaults } from "./defaults.mjs";
 import { ensureInstalled } from "./install.mjs";
 
 if (!ensureInstalled()) process.exit(1);
@@ -25,6 +26,10 @@ const tick = setInterval(() => {
   fetch(`${API}/api/sms-tick`, { method: "POST", signal: AbortSignal.timeout(50_000) }).catch(() => {});
   void backupDaily(API, KEY);
 }, 60_000);
-const stop = () => { clearInterval(tick);  for (const p of procs) p.kill("SIGTERM"); process.exit(0); };
+// 설정 기본값은 켠 직후에 한 번 맞춘다. 서버가 뜰 때까지 2초마다 다시 묻는다.
+let first = 0, tries = 0;
+const start = () => { first = setTimeout(async () => { if (!await syncDefaults(API, KEY) && ++tries < 90) start(); }, 2000); };
+start();
+const stop = () => { clearInterval(tick); clearTimeout(first); for (const p of procs) p.kill("SIGTERM"); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

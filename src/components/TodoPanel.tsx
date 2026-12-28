@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WEEKDAYS, addDays, dateKo } from "../domain";
-import { NTH, type Todo, type TodoRepeat, repeatText, ruleOf } from "../todo";
+import { NTH, type Todo, type TodoRepeat, SPAN_MAX, repeatText, ruleOf, spanRule } from "../todo";
 import { api } from "../lib/api";
 import { useDraft } from "../lib/draft";
 import { useSession } from "../lib/session";
 import { inputCls } from "./fields";
 
 /** 넣는 칸. on 은 반복할 날: now 는 보고 있는 날(현재일), pick 은 특정요일 */
-type Draft = { text: string; repeat: "" | "day" | "week" | "month"; on: "now" | "pick"; days: number[]; nth: number; dow: number };
+type Draft = { text: string; repeat: "" | "day" | "span" | "week" | "month"; /** 기간의 처음과 끝. 비면 보고 있는 날 */ from?: string; to?: string; on: "now" | "pick"; days: number[]; nth: number; dow: number };
 const BLANK: Draft = { text: "", repeat: "", on: "now", days: [], nth: 1, dow: 1 };
 const pill = (on: boolean) => `rounded-md border px-2.5 py-1 text-[14px] font-semibold ${on ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`;
 const mini = "whitespace-nowrap rounded border border-[#C9D6DE] bg-white px-1.5 py-0.5 text-[13px] text-[#3B5566] hover:border-[#0E6B78] disabled:opacity-50";
@@ -34,10 +34,11 @@ export default function TodoPanel() {
     setBusy(true); setMsg({});
     try { await fn(); done?.(); setMsg({ ok }); await load(); } catch (e) { setMsg({ error: (e as Error).message }); load().catch(() => { /* 위의 알림으로 충분하다 */ }); } finally { setBusy(false); }
   }
+  const span = f.repeat === "span", from = f.from || date, to = f.to || from, spanOk = from >= "2000-01-01" && to >= from && to <= addDays(from, SPAN_MAX);
   const pick = f.on === "pick", repeat: TodoRepeat = f.repeat === "month" && pick ? "monthw" : f.repeat;
-  const rules = !repeat ? [] : repeat === "day" ? [0] : !pick ? [ruleOf(repeat, date)] : repeat === "week" ? f.days : [f.nth * 10 + f.dow];
+  const rules = !repeat ? [] : repeat === "day" ? [0] : span ? (spanOk ? [spanRule(to)] : []) : !pick ? [ruleOf(repeat, date)] : repeat === "week" ? f.days : [f.nth * 10 + f.dow];
   const ready = !!f.text.trim() && (!repeat || rules.length > 0);
-  const add = () => { if (ready) run(() => api("/api/todos", { method: "POST", json: { text: f.text, day: date, repeat, rules } }), repeat === "day" ? `${dateKo(date)}부터 매일 나와요` : repeat ? `${rules.map(r => repeatText({ repeat, rule: r })).join(", ")}마다 나와요` : "", () => setF({ ...f, text: "" })); };
+  const add = () => { if (ready) run(() => api("/api/todos", { method: "POST", json: { text: f.text, day: span ? from : date, repeat, rules } }), repeat === "day" ? `${dateKo(date)}부터 매일 나와요` : span ? `${dateKo(from)}부터 ${dateKo(to)}까지 날마다 나와요` : repeat ? `${rules.map(r => repeatText({ repeat, rule: r })).join(", ")}마다 나와요` : "", () => setF({ ...f, text: "", from: "", to: "" })); };
   const move = (t: Todo, from: string, to: string) => run(() => api(`/api/todos/${t.id}/move`, { method: "POST", json: { from, to } }), `「${t.text.slice(0, 20)}」을 ${dateKo(to)}로 연장했어요`);
   const check = (t: Todo, day: string, done: boolean) => {
     // 누르자마자 바뀐 것처럼 보이고, 저장하지 못하면 다시 읽어 되돌린다.
@@ -45,7 +46,7 @@ export default function TodoPanel() {
     run(() => api(`/api/todos/${t.id}/state`, { method: "PUT", json: { day, done } }));
   };
   const saveEdit = () => { if (edit?.text.trim()) run(() => api(`/api/todos/${edit.id}`, { method: "PUT", json: { text: edit.text } }), "", () => setEdit(null)); };
-  const del = (t: Todo) => { if (confirm(t.repeat ? `「${t.text}」을 지울까요? ${repeatText(t)} 반복도 모두 없어져요.` : `「${t.text}」을 지울까요?`)) run(() => api(`/api/todos/${t.id}`, { method: "DELETE" })); };
+  const del = (t: Todo) => { if (confirm(t.repeat ? `「${t.text}」을 지울까요? ${t.repeat === "span" ? `기간(${repeatText(t)})의 모든 날에서` : `${repeatText(t)} 반복도 모두`} 없어져요.` : `「${t.text}」을 지울까요?`)) run(() => api(`/api/todos/${t.id}`, { method: "DELETE" })); };
   const list = data?.date === date ? data.todos : null, late = data?.date === date ? data.late : [], left = list?.filter(t => t.state !== "done").length ?? 0;
   const next = addDays(date, 1), isToday = date === today, nextName = isToday ? "내일로" : "다음 날로";
 
@@ -59,12 +60,12 @@ export default function TodoPanel() {
             : <span className={`min-w-0 flex-1 text-[15px] leading-6 [overflow-wrap:anywhere] ${done ? "text-[#8FA2AE] line-through" : ""}`}>{t.text}</span>}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-7">
-          {t.repeat && <span className="rounded bg-[#EAF0F8] px-1.5 py-0.5 text-[12px] font-semibold text-[#1D4E89]">↻ {repeatText(t)}</span>}
+          {t.repeat && <span className="rounded bg-[#EAF0F8] px-1.5 py-0.5 text-[12px] font-semibold text-[#1D4E89]">{t.repeat === "span" ? "기간" : "↻"} {repeatText(t)}</span>}
           {isLate && <span className="text-[13px] text-[#A86A00]">{dateKo(t.day)}</span>}
           <span className="ml-auto flex flex-wrap gap-1">
             {on ? <><button type="button" onClick={() => setEdit(null)} className={mini}>취소</button><button type="button" disabled={busy} onClick={saveEdit} className={mini}>저장</button></> : <>
               {isLate && <button type="button" disabled={busy} onClick={() => move(t, day, today)} className={mini}>오늘로 옮기기</button>}
-              {!done && t.repeat !== "day" && <button type="button" disabled={busy} title={t.repeat ? "이날 것만 넘기고 반복은 그대로 둬요" : undefined} onClick={() => move(t, day, next)} className={`${mini} !border-[#D9B36A] !bg-[#FFF7E3] font-semibold !text-[#7A5200]`}>{nextName} 연장하기</button>}
+              {!done && t.repeat !== "day" && !(t.repeat === "span" && spanRule(day) < t.rule) && <button type="button" disabled={busy} title={t.repeat === "span" ? "기간의 마지막 날에 못 한 일을 다음 날로 넘겨요" : t.repeat ? "이날 것만 넘기고 반복은 그대로 둬요" : undefined} onClick={() => move(t, day, next)} className={`${mini} !border-[#D9B36A] !bg-[#FFF7E3] font-semibold !text-[#7A5200]`}>{nextName} 연장하기</button>}
               <button type="button" onClick={() => setEdit({ id: t.id, text: t.text })} className={mini}>수정</button>
               <button type="button" disabled={busy} onClick={() => del(t)} className={`${mini} !text-[#A42A22]`}>삭제</button></>}
           </span>
@@ -93,9 +94,17 @@ export default function TodoPanel() {
           <button disabled={busy || !ready} className="shrink-0 rounded-md bg-[#0E6B78] px-3.5 text-[15px] font-semibold text-white disabled:opacity-40">추가</button>
         </div>
         <div role="radiogroup" aria-label="반복" className="flex flex-wrap gap-1.5">
-          {([["", "반복 안 함"], ["day", "매일반복"], ["week", "주간반복"], ["month", "월간반복"]] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.repeat === k} onClick={() => setF({ ...f, repeat: k })} className={pill(f.repeat === k)}>{l}</button>)}
+          {([["", "반복 안 함"], ["day", "매일반복"], ["span", "기간선택"], ["week", "주간반복"], ["month", "월간반복"]] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.repeat === k} onClick={() => setF({ ...f, repeat: k })} className={pill(f.repeat === k)}>{l}</button>)}
         </div>
-        {f.repeat && f.repeat !== "day" && <>
+        {span && <div role="group" aria-label="기간" className="grid gap-1.5 border-t border-[#E6ECF0] pt-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[15px]">
+            <input type="date" aria-label="시작일" value={from} max="2099-12-31" onChange={e => { const v = e.target.value; setF({ ...f, from: v, to: v && to < v ? v : f.to || to }); }} className={`${inputCls} min-w-[130px] flex-1 py-1`} />
+            <span aria-hidden="true">~</span>
+            <input type="date" aria-label="종료일" value={to} min={from} max={addDays(from, SPAN_MAX)} onChange={e => setF({ ...f, from, to: e.target.value })} className={`${inputCls} min-w-[130px] flex-1 py-1`} />
+          </div>
+          <p className={`text-[13px] ${spanOk ? "text-[#5B7180]" : "text-[#A42A22]"}`}>{spanOk ? "이 기간 동안 날마다 나와요." : "종료일은 시작일부터 1년 안으로 골라 주세요."}</p>
+        </div>}
+        {f.repeat && f.repeat !== "day" && !span && <>
           <div role="radiogroup" aria-label="반복할 날" className="flex flex-wrap items-center gap-1.5 border-t border-[#E6ECF0] pt-2">
             <button type="button" role="radio" aria-checked={!pick} onClick={() => setF({ ...f, on: "now" })} className={pill(!pick)}>현재일 ({repeatText({ repeat: f.repeat, rule: ruleOf(f.repeat, date) })})</button>
             <button type="button" role="radio" aria-checked={pick} onClick={() => setF({ ...f, on: "pick" })} className={pill(pick)}>특정요일</button>
