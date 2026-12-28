@@ -92,7 +92,7 @@
 - 추가처방 점수는 입원(구분 안 고른 환자 포함, weights.extra)과 외래(weights.extraOut)를 따로 매긴다. extraOutDays 가 켜져 있으면 외래는 점수 × 일수(`extraPoints`). extraOut 이 없던 설정은 extra 값을 이어받는다.
 - 점심시간 치료에 치료실 구분이 없던 예전 기록은 `lunchGroup` 으로 짐작한다. config.lunchItems 는 그때만 쓴다(설정 화면에는 없음).
 - 점수는 `itemPoints`(하루 한 사람의 항목별 점수, 각각 소수 첫째 자리) 한 곳에서만 계산하고 `score` 는 그 합이다. 현황판(「건수 (점수)」, 저절로 붙는 점수는 맨 아래 줄 `DUTY_LABEL`)·통계·분석·내 이력·엑셀이 같이 쓴다. 모두 감춘 항목(config.hidden)은 점수도 매기지 않는다.
-- 하지 않는 치료실의 평균(`ROOM_FILL`, config.roomFill, 처음은 반영): 3D(작업치료실 ← 그날 운동·통증), TETRAX(작업치료실 ← 그달 평일 운동·통증), 점심(운동·작업 ← 그달 평일 통증). 서버 `readFills` 가 마감 보고를 낸 사람(팀장 제외)의 1인 평균을 주고 `fillOf` 가 마감 보고를 낸 날에 DayInput.fill 로 넣는다. 본인이 적은 건수보다 평균이 먼저다. 현황판 건수(`boardMetrics`)와 점수에만 쓰고, 통계·분석의 건수(`metrics`)는 보고에 적은 그대로다.
+- 하지 않는 치료실의 평균(`ROOM_FILL`, config.roomFill, 처음은 반영): 3D·TETRAX(작업치료실 ← 그달 평일 운동·통증), 점심(운동·작업 ← 그달 평일 통증). 서버 `readFills` 가 마감 보고를 낸 사람(팀장 제외)의 1인 평균을 주고 `fillOf` 가 마감 보고를 낸 날에 DayInput.fill 로 넣는다. 본인이 적은 건수보다 평균이 먼저다. 현황판 건수(`boardMetrics`)와 점수에만 쓰고, 통계·분석의 건수(`metrics`)는 보고에 적은 그대로다.
 - BID 는 입원만이다(외래를 고르면 BID 칸이 잠긴다). 같은 이름의 외래환자는 치료 구분과 상관없이 항목마다 하루 한 번만 센다(`onceOut`, 셈할 때는 normalizeEnd 대신 `tallyEnd`, 부도율관리의 예약 횟수도 같다). 시간표 칸 수(스케줄 항목)는 그대로 칸마다 센다. 저장된 보고는 고치지 않는다.
 - 설정의 「항목별 평가 점수」 칸(weights, roomFill)만 고치면 0.7초 뒤 저절로 저장한다(`patchScores`). 나머지는 「설정 저장」이다.
 - BID 2회 적용: 설정에서 끈 항목은 rxGroups[].once 에 들어가고 BID 여도 1회로 센다(`itemTimes`, `rxTimes`).
