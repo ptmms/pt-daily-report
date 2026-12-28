@@ -1,7 +1,7 @@
 // 직무관리(주업무·보조업무)와 오늘할일. 쓰기는 모두 본인 것만이고, 팀장은 직무관리만 모두의 것을 본다. 오늘할일은 누구에게도 남의 것을 보내지 않는다.
 import { Hono, type Context } from "hono";
 import { addDays, todayKst } from "../src/domain";
-import { type Todo, type TodoRepeat, todoOn, validRule } from "../src/todo";
+import { type Todo, type TodoRepeat, SPAN_MAX, spanEnd, spanRule, todoOn, validRule } from "../src/todo";
 import { type Env, bad, clean, isDate, now, realDate } from "./lib";
 
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -56,7 +56,7 @@ export function todoRoutes() {
     if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
     const [t, l] = await db.batch<Omit<Todo, "state"> & { state: string | null }>([
       db.prepare(`SELECT t.id, t.text, t.day, t.repeat, t.rule, s.state FROM todos t LEFT JOIN todo_state s ON s.todo_id = t.id AND s.day = ?1
-        WHERE t.member_id = ?2 AND (t.day = ?1 OR (t.repeat <> '' AND t.day < ?1)) ORDER BY t.id`).bind(date, me),
+        WHERE t.member_id = ?2 AND (t.day = ?1 OR (t.repeat <> '' AND t.day < ?1 AND (t.repeat <> 'span' OR t.rule >= ?3))) ORDER BY t.id`).bind(date, me, spanRule(date)),
       db.prepare(`SELECT t.id, t.text, t.day, t.repeat, t.rule, NULL state FROM todos t WHERE t.member_id = ?2 AND t.repeat = '' AND t.day < ?1
         AND NOT EXISTS (SELECT 1 FROM todo_state s WHERE s.todo_id = t.id AND s.day = t.day) ORDER BY t.day, t.id LIMIT 100`).bind(date, me),
     ]);
@@ -68,7 +68,8 @@ export function todoRoutes() {
     const rules = repeat ? [...new Set((Array.isArray(b.rules) ? b.rules : []).map(Number))] : [0];
     if (!text) return bad(c, "할 일을 적어 주세요");
     if (!realDate(day)) return bad(c, "날짜를 골라 주세요");
-    if (!["", "day", "week", "month", "monthw"].includes(repeat) || !rules.length || rules.length > 7 || !rules.every(r => validRule(repeat, r))) return bad(c, "반복할 날을 골라 주세요");
+    if (!["", "day", "span", "week", "month", "monthw"].includes(repeat) || !rules.length || rules.length > 7 || !rules.every(r => validRule(repeat, r))) return bad(c, "반복할 날을 골라 주세요");
+    if (repeat === "span" && (rules.length > 1 || !realDate(spanEnd(rules[0])) || spanEnd(rules[0]) < day || spanEnd(rules[0]) > addDays(day, SPAN_MAX))) return bad(c, "기간은 시작일부터 1년 안으로 골라 주세요");
     await db.batch(rules.map(r => db.prepare("INSERT INTO todos (member_id, text, day, repeat, rule, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(c.get("me").id, text, day, repeat, r, now())));
     return c.json({ ok: true }, 201);
   });
@@ -92,6 +93,7 @@ export function todoRoutes() {
     if (!t) return bad(c, GONE, 404);
     if (!realDate(from) || !realDate(to) || to <= from || to > addDays(todayKst(), 366) || !todoOn(t, from)) return bad(c, "날짜를 확인해 주세요");
     if (t.repeat === "day") return bad(c, "매일 반복하는 일은 다음 날에도 나와서 넘기지 않아도 돼요");
+    if (t.repeat === "span" && spanRule(from) < t.rule) return bad(c, "기간 안에서는 다음 날에도 나와서 넘기지 않아도 돼요");
     if (!t.repeat) await db.batch([db.prepare("DELETE FROM todo_state WHERE todo_id = ?").bind(t.id), db.prepare("UPDATE todos SET day = ?, updated_at = ? WHERE id = ?").bind(to, now(), t.id)]);
     else {
       // 두 번 눌러도 한 번만 넘어가게, 표시가 새로 들어갔을 때만 다음 날에 넣는다.

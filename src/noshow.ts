@@ -44,6 +44,7 @@ export type Kind = "" | "입원" | "외래";
 
 /** 주시환자 기준. 횟수와 비율 가운데 하나만 넘어도 주시환자다. 비운 기준은 보지 않는다. */
 export type Limit = { count: number | null; rate: number | null };
+export const LIMIT_DEFAULT: Limit = { count: 3, rate: 30 };
 export function cleanLimit(v: unknown): Limit | null {
   // 예전에는 횟수(숫자)만 저장했다.
   const r = (typeof v === "number" ? { count: v } : v ?? {}) as Record<string, unknown>;

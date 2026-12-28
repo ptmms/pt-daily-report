@@ -1,7 +1,7 @@
 // 부도율관리: 명단, 주시 기준, 전화번호, 엑셀로 넣은 기록, 문자(직접·자동).
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { type Config, addDays, cleanIds, nameKey, todayKst } from "../src/domain";
-import { AUTO_HOURS, type Kakao, type Limit, type NoShow, type NoShowPatient, SMS_MAX, byPatient, cleanAuto, cleanLimit, cleanWatch, collect, fillKakao, fillText, kakaoUnknown, kakaoVars, mobile, senderNumber } from "../src/noshow";
+import { AUTO_HOURS, LIMIT_DEFAULT, type Kakao, type Limit, type NoShow, type NoShowPatient, SMS_MAX, byPatient, cleanAuto, cleanLimit, cleanWatch, collect, fillKakao, fillText, kakaoUnknown, kakaoVars, mobile, senderNumber } from "../src/noshow";
 import { bad, clean, type Env, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { type SmsKeys, type SmsMessage, SmsUnsure, sendSms } from "./sms";
 
@@ -10,7 +10,7 @@ type Setting = { limit: Limit; sms: Partial<SmsKeys> & { auto?: unknown; from?: 
 async function readSetting(db: D1Database): Promise<Setting> {
   const { results } = await db.prepare("SELECT key, value FROM app_config WHERE key IN ('noshow_limit', 'sms')").all<{ key: string; value: string }>();
   const get = (k: string) => { try { return JSON.parse(results.find(r => r.key === k)?.value ?? "null"); } catch { return null; } };
-  return { limit: cleanLimit(get("noshow_limit")) ?? { count: 3, rate: null }, sms: get("sms") ?? {} };
+  return { limit: cleanLimit(get("noshow_limit")) ?? LIMIT_DEFAULT, sms: get("sms") ?? {} };
 }
 const keysOf = (s: Setting["sms"]): SmsKeys | null => (s.apiKey && s.apiSecret && s.sender ? { apiKey: s.apiKey, apiSecret: s.apiSecret, sender: s.sender } : null);
 const kakaoOf = (s: Setting["sms"]): Kakao | null => { const k = s.kakao; return keysOf(s) && k?.pfId && k.templateId && k.text ? { pfId: k.pfId, templateId: k.templateId, text: k.text } : null; };
