@@ -35,7 +35,7 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
 export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, busy, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame, pin }: {
-  /** 장비 앞에 「고정」 단추를 둔다(일일 보고에서만) */
+  /** 이름 바로 오른쪽에 「고정」 단추를 둔다(일일 보고에서만). 화살표로 가서 스페이스바로 켜고 끈다 */
   pin?: Pin;
   /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
   equipment?: Equip[];
@@ -182,20 +182,20 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#10263A]/[0.045] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
       <span className="w-[3.6rem] shrink-0">시간</span>
       <span className="min-w-0 flex-1">환자명</span>
+      {pin && <span className="-my-1 grid w-9 shrink-0 place-items-center self-stretch bg-[#E4DFF7] text-[11.5px] font-semibold tracking-[-0.03em] text-[#4B3A8C]"><Tip text={HELP.pin}>고정</Tip></span>}
       <span className={`${checkGrid} text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
         {PATIENT_TYPES.map(t => <span key={t}>{t}</span>)}
         <Bar hide />
         {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
       </span>
-      {pin && <span className="-my-1 grid w-9 shrink-0 place-items-center self-stretch bg-[#E4DFF7] text-[11.5px] font-semibold tracking-[-0.03em] text-[#4B3A8C]"><Tip text={HELP.pin}>고정</Tip></span>}
       {equipment && <span className="-my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#D9F0DF] text-[11.5px] font-semibold tracking-[-0.03em] text-[#1F6B43]"><Tip text={HELP.equip}>장비</Tip></span>}
       {withMissed && <span className="relative -my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#FAD7E3] text-[11.5px] font-semibold tracking-[-0.03em] text-[#8A1F44]"><Tip text={HELP.missed}>미실시</Tip></span>}
       <span className="w-6 shrink-0 text-center text-[11.5px] tracking-[-0.03em]">삭제</span>
     </div>
   );
   /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 고정 보라, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + 삭제 24 + 사이 6, 고정 칸 36 + 사이 6, 나머지 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
-  const gear = 38 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), right = gear + (pin ? 42 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
-  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{pin && band(gear, 36, "#F5F2FD")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
+  const right = 38 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
+  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{pin && band(right + 230, 36, "#F5F2FD")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
   const wide = `relative isolate ${withMissed ? (equipment ? (pin ? "min-w-[35.25rem]" : "min-w-[34.25rem]") : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
@@ -220,6 +220,12 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 onBlur={e => { const name = e.target.value.trim(); if (name !== before.current) { pin?.rename(s.time, before.current, name); askName(latest.current.value, s.time, i); } }} onChange={e => setPatient(s.time, i, { name: e.target.value })}
                 aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
                 className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
+              {pin && (on => (
+                <span className="grid w-9 shrink-0 place-items-center self-stretch">
+                  <button type="button" data-nav aria-pressed={on} disabled={disabled || pin.locked || !p.name.trim()} onClick={() => togglePin(s.time, i)} title={HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정`}
+                    className={`h-[22px] w-9 rounded border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${on ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : "border-[#CFC7EA] bg-white text-[#5B4BA8] enabled:hover:border-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:border-[#E6E1F4] disabled:bg-transparent disabled:text-[#B9B2D3]"}`}>고정</button>
+                </span>
+              ))(pin.has(s.time, p.name))}
               <span className={checkGrid} style={checkCols}>
                 {PATIENT_TYPES.map(t => (
                   <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
@@ -234,12 +240,6 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                   </Fragment>
                 ))}
               </span>
-              {pin && (on => (
-                <span className="grid w-9 shrink-0 place-items-center self-stretch">
-                  <button type="button" aria-pressed={on} disabled={disabled || pin.locked || !p.name.trim()} onClick={() => togglePin(s.time, i)} title={HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정`}
-                    className={`h-[22px] w-9 rounded border text-[11.5px] font-semibold tracking-[-0.03em] ${on ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : "border-[#CFC7EA] bg-white text-[#5B4BA8] enabled:hover:border-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:border-[#E6E1F4] disabled:bg-transparent disabled:text-[#B9B2D3]"}`}>고정</button>
-                </span>
-              ))(pin.has(s.time, p.name))}
               {equipment && <EquipCell patient={p} equipment={equipment} known={config.equipment} disabled={disabled} at={s.time} onPick={equip => pickEquip(s.time, i, equip)} />}
               {withMissed && (
                 <label title={HELP.missed} className="relative grid w-10 shrink-0 cursor-pointer place-items-center self-stretch">

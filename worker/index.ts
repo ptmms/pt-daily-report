@@ -55,6 +55,9 @@ const prepare = (db: D1Database) => db.batch([
   db.prepare(`INSERT OR IGNORE INTO own_starts (member_id, work_date, data, saved_at) SELECT member_id, work_date, data, submitted_at FROM reports
     WHERE kind = 'start' AND edited_by = '' AND submitted_at <> '' AND NOT EXISTS (SELECT 1 FROM app_config WHERE key = 'own_starts_ready')`),
   db.prepare("INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('own_starts_ready', '1', ?)").bind(now()),
+  // 메뉴 순서의 처음 값: 이 버전을 처음 켤 때 팀장이 보고 있던 순서(바꾼 적이 없으면 null = MENUS). 한 번만 적는다.
+  db.prepare(`INSERT OR IGNORE INTO app_config (key, value, updated_at) SELECT 'menu_default', COALESCE((SELECT CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.menu') END
+    FROM members m JOIN member_prefs p ON p.member_id = m.id WHERE m.role = 'leader' AND m.active = 1 ORDER BY m.sort, m.id LIMIT 1), 'null'), ?`).bind(now()),
 ]);
 
 app.get("/health", c => c.json({ ok: true }));
@@ -222,7 +225,7 @@ const ownGrants = async (c: Context<Env>): Promise<Grant[]> => {
   const has = await Promise.all(GRANTS.map(async g => (await readEditors(c.env.DB, g.key)).includes(c.get("me").id)));
   return GRANTS.filter((_, i) => has[i]).map(g => g.key);
 };
-app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await readPrefs(c.env.DB, c.get("me").id).then(p => ({ menu: menuOrder(p.menu), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth), ui: cleanUi(p.ui) }))), today: todayKst() }));
+app.get("/me", async c => c.json({ me: c.get("me"), admin: c.get("admin"), leader: c.get("leader"), views: c.get("views"), grants: await ownGrants(c), ...(await Promise.all([readPrefs(c.env.DB, c.get("me").id), defaultMenu(c.env.DB)]).then(([p, first]) => ({ menu: menuOrder(p.menu ?? first), menuColors: cleanMenuColors(p.menuColors), journalWidth: cleanWidth(p.journalWidth), ui: cleanUi(p.ui) }))), today: todayKst() }));
 
 // 마지막으로 확인한 뒤 내 권한에서 달라진 것. 처음 묻는 사람은 지금 권한을 적어 두기만 한다.
 app.get("/me/access", async c => {
@@ -259,6 +262,11 @@ app.post("/me/pin", async c => {
 
 app.get("/config", async c => c.json({ config: await readConfig(c.env.DB) }));
 
+/** 메뉴를 끌어서 바꾼 적이 없는 사람에게 보일 순서 */
+async function defaultMenu(db: D1Database): Promise<unknown> {
+  const r = await db.prepare("SELECT value FROM app_config WHERE key = 'menu_default'").first<{ value: string }>();
+  try { return r && JSON.parse(r.value); } catch { return null; }
+}
 // 개인 설정: 추가처방·토요외래·점심시간 치료의 묶음 버튼, 메뉴 순서(menu), 팀장일지 달력 너비(journalWidth). 따로 저장하고 서로 지우지 않는다.
 async function readPrefs(db: D1Database, id: number): Promise<Record<string, unknown>> {
   const r = await db.prepare("SELECT value FROM member_prefs WHERE member_id = ?").bind(id).first<{ value: string }>();

@@ -45,7 +45,7 @@ const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px
 const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[14px] font-semibold", tallyNo = "text-[18px] font-extrabold leading-[1.3] tabular-nums";
 const gearTone = (type: Patient["type"] | undefined) => (type === "외래" ? "border-[#3F8E5C] bg-[#93D3A7] text-[#0B3A1F]" : "border-[#A9D3B6] bg-[#E3F5E8] text-[#17512F]");
 const KINDS = [["", "전체보기"], ["외래", "외래환자만 보기"], ["입원", "입원환자만 보기"]] as const;
-const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#C8662F] bg-[#F6B48C]" : "border-[#D3DEE5] bg-white");
+const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#2B63AB] bg-[#8FBCEC]" : "border-[#D3DEE5] bg-white");
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해진 날만 그릴 때 */ fixed?: string }) {
@@ -349,7 +349,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         <b className="text-[17px] text-[#10263A]">{dateKo(date)}</b>
         <div role="group" aria-label="치료별로 보기" className="flex flex-wrap items-center gap-1.5">
           <button type="button" data-xl="keep" aria-pressed={!tx && !kind} onClick={() => { setTx(""); setKind(""); }} title={`${part || "전체"} 치료사의 ${kind || "모든"} 환자 수예요. 누르면 모든 환자를 보여요`}
-            className={`${tally} border hover:shadow-[0_0_0_2px_#9DB2C0] ${tx ? "border-[#10263A] bg-white text-[#10263A]" : `border-transparent text-white ${kind === "외래" ? "bg-[#B4552B]" : kind === "입원" ? "bg-[#2C5F9E]" : "bg-[#10263A]"}`}`}>{kind && `${kind} `}환자 <b className={tallyNo}>{sum(c => c.count)}</b>명</button>
+            className={`${tally} border hover:shadow-[0_0_0_2px_#9DB2C0] ${tx ? "border-[#10263A] bg-white text-[#10263A]" : `border-transparent text-white ${kind === "외래" ? "bg-[#174A8B]" : kind === "입원" ? "bg-[#2C5F9E]" : "bg-[#10263A]"}`}`}>{kind && `${kind} `}환자 <b className={tallyNo}>{sum(c => c.count)}</b>명</button>
           {MAIN_TX.map(t => { const n = sum(c => c.tx.find(x => x[0] === t)?.[1] ?? 0), on = tx === t; return <button key={t} type="button" data-xl="keep" aria-pressed={on} onClick={() => setTx(on ? "" : t)} title={on ? "다시 누르면 모두 보여요" : `누르면 ${t} 환자만 보여요. 치료를 여러 개 고른 환자는 치료마다 한 번씩 세요`}
             className={`${tally} border hover:shadow-[0_0_0_2px_#8CC3CA] ${on ? "border-[#0B5862] bg-[#0B5862] text-white" : n ? "border-[#8CC3CA] bg-[#DDF0F2] text-[#0B4B55]" : "border-[#DCE5EA] bg-white text-[#6B8090]"}`}>{t} <b className={tallyNo}>{n}</b>명</button>; })}
         </div>
@@ -365,9 +365,9 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
       </p>}
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px] text-[#4C6373]">
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
-          {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#B4552B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
+          {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#174A8B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
-        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#C8662F] bg-[#F6B48C]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
+        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#2B63AB] bg-[#8FBCEC]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
         <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
       </div>
 
