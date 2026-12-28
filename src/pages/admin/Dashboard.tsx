@@ -14,6 +14,7 @@ import { useSession } from "../../lib/session";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
 import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import { useActivityGate } from "../../components/ActivityGate";
+import CumScore from "./CumScore";
 import ActivityDecision from "../../components/ActivityDecision";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra } from "../../lib/extraStats";
 
@@ -30,7 +31,25 @@ const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 �
 );
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
+/** 현황판과 누적점수를 오가는 단추 */
+const VIEWS = [["board", "현황판"], ["cum", "누적점수"]] as const;
+type BoardView = (typeof VIEWS)[number][0];
+function ViewTabs({ view, onView }: { view: BoardView; onView: (v: BoardView) => void }) {
+  return (
+    <div data-xl="skip" role="group" aria-label="현황판 보기" className="inline-flex shrink-0 overflow-hidden rounded-md border border-[#0E6B78]">
+      {VIEWS.map(([k, l]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => view !== k && onView(k)}
+        className={`px-3.5 py-1.5 text-[15px] font-semibold ${view === k ? "bg-[#0E6B78] text-white" : "bg-white text-[#0B5862] hover:bg-[#E3F0F2]"}`}>{l}</button>)}
+    </div>
+  );
+}
+
 export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해진 기간만 그릴 때 */ fixed?: { from: string; to: string } }) {
+  const [view, setView] = useState<BoardView>("board");
+  if (view === "cum" && !fixed) return <CumScore tabs={<ViewTabs view={view} onView={setView} />} />;
+  return <Board fixed={fixed} onCum={() => setView("cum")} />;
+}
+
+function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: () => void }) {
   const { me, today, admin, leader, can } = useSession();
   // 고치다 만 칸이 있으면(창이 꺼졌거나 다른 메뉴에 다녀온 경우) 그날 그 칸을 다시 펴 준다.
   const [left] = useState(() => (admin && me && !fixed ? readKeep<{ date: string; key: string; memberId: number }>(me.id, "board-open") : null));
@@ -146,6 +165,7 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
       {busy && data && <span data-xl="skip" className={refreshingCls} aria-live="polite">새 보고 확인 중</span>}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <h1 className="text-[22px] font-bold tracking-[-0.02em]">통합 현황판</h1>
+        {!fixed && <ViewTabs view="board" onView={() => gate.close(onCum)} />}
         <PeriodPicker p={span} small onPeriod={() => show(null)} />
         {can("excel") && <div data-xl="skip" className="ml-auto"><ExcelTools from={from} to={to} canUpload={admin} onImported={reload} make={make} disabled={!view || stale} /></div>}
       </div>
