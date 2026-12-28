@@ -34,6 +34,27 @@ export async function keepDefaults(db: D1Database) {
   await writeSetting(db, "defaults", d);
 }
 
+/** 이 네 가지(장비사용, 치료항목 수가, 항목별 평가 점수, 점심시간)를 기본값에 다시 굳힌 것의 표시 */
+const AGAIN = "defaults_scores";
+/**
+ * 민상의 요청(2026-12-28): 장비사용, 치료항목 수가, 항목별 평가 점수, 점심시간은 이 버전을 처음 켤 때의 값을 기본값으로 한 번 더 굳힌다.
+ * 나머지 기본값은 처음 굳힌 그대로 둔다. at 이 새로워져 scripts/defaults.mjs 가 파일도 고친다.
+ */
+export async function renewDefaults(db: D1Database) {
+  const [{ results }, team] = await Promise.all([db.prepare("SELECT key, value FROM app_config WHERE key IN ('config', 'defaults', ?)").bind(AGAIN).all<{ key: string; value: string }>(), people(db)]);
+  const of = (k: string) => results.find(r => r.key === k)?.value, was = of("defaults"), raw = of("config");
+  if (!was || !raw || of(AGAIN)) return;
+  let d: Defaults, c: Config;
+  try { d = JSON.parse(was); c = mergeConfig(JSON.parse(raw)); } catch { return; /* 읽지 못하는 값은 덮지 않는다 */ }
+  const name = new Map(team.map(m => [m.id, m.key]));
+  const next: Defaults = {
+    ...d, at: now(), config: { ...d.config, equipment: c.equipment, fees: c.fees, feesAt: c.feesAt, rxGroups: c.rxGroups, weights: c.weights, lunch: c.lunch, roomFill: c.roomFill },
+    equip: Object.fromEntries(c.equipment.map(e => [e.id, e.users.flatMap(id => name.get(id) ?? [])])),
+  };
+  await writeSetting(db, "defaults", next);
+  await writeSetting(db, AGAIN, 1);
+}
+
 export async function readDefaults(db: D1Database): Promise<Defaults | null> {
   const r = await db.prepare("SELECT value FROM app_config WHERE key = 'defaults'").first<{ value: string }>();
   try { return r ? JSON.parse(r.value) : null; } catch { return null; }

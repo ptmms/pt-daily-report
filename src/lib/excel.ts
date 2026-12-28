@@ -197,7 +197,7 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
       return { group: g ? s(sub) : "", items: g ? picks : s(sub) ? [s(sub)] : [], etc: s(text) };
     };
     const rx = () => {
-      const bid = /bid/i.test(s(kind)), t = bid ? "입원" as const : (!s(type) && pt(kind)) || pt(type);
+      const bid = /bid/i.test(s(kind)) && pt(type) !== "외래", t = bid ? "입원" as const : (!s(type) && pt(kind)) || pt(type);
       return { name: s(patient), type: t, days: t === "외래" ? cleanDays(value) : 0, bid, ...room() };
     };
     switch (s(item)) {
@@ -218,7 +218,7 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
         const reason = list(pick)[0] ?? "";
         // 예전 양식은 내용 칸에 사유를 글로 적었다.
         const known = reason || (cfg.missedReasons.includes(s(text)) ? s(text) : s(text) ? OTHER : "");
-        const bid = /bid/i.test(s(kind));
+        const bid = /bid/i.test(s(kind)) && pt(type) !== "외래"; // BID 는 입원만
         end().missed.push({ name: s(patient), type: bid ? "입원" : pt(type), bid, reason: known, etc: known === OTHER ? s(text) : "" });
         break;
       }

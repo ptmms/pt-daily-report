@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from "react";
 import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, rxHeads,
+  blankRx, choiceText, cleanDays, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, onceOut, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -97,7 +97,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   missedFrom?: Record<string, string>;
 }) {
   const set = <K extends keyof EndReport>(k: K, val: EndReport[K]) => onChange({ ...v, [k]: val });
-  const heads = (rows: { name: string; bid?: boolean }[]) => rows.filter(r => r.name.trim()).reduce((n, r) => n + (r.bid ? 2 : 1), 0);
+  // 제목 옆의 수는 현황판과 같은 방법으로 센다(외래환자는 항목마다 하루 한 번).
+  const t = onceOut(v);
   const severe = v.incidents.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length;
   // 한 항목만 그릴 때는 감춘 항목이라도 보여 준다(지난 보고 고치기).
   const show = (...keys: string[]) => (only ? keys.includes(only) : keys.some(k => !isHidden(config, k)));
@@ -109,11 +110,11 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const typeBand = (r: { type: PatientType; bid?: boolean }, put: (p: { type: PatientType; bid?: boolean }) => void, who: string, bid = false) => {
     const box = (t: "외래" | "입원") => <Boxes label={`${who} 외래/입원`} tone="pink" options={[t]} value={r.type} compact
       onChange={x => { const type: PatientType = x.length ? t : ""; put(bid ? { type, bid: type === "입원" ? r.bid : false } : { type }); }} />;
-    return <TypeBand>{box("외래")}<Split />{box("입원")}{bid && bidBox(!!r.bid, on => put(on ? { bid: true, type: "입원" } : { bid: false, type: r.type }), who)}</TypeBand>;
+    return <TypeBand>{box("외래")}<Split />{box("입원")}{bid && bidBox(!!r.bid, on => put(on ? { bid: true, type: "입원" } : { bid: false, type: r.type }), who, r.type === "외래")}</TypeBand>;
   };
-  const bidBox = (on: boolean, put: (on: boolean) => void, who: string) => (
-    <label className="inline-flex cursor-pointer items-center gap-1 text-[14px] leading-none">
-      <input type="checkbox" checked={on} className={boxCls("pink")} aria-label={`${who} BID`} onChange={e => put(e.target.checked)} />
+  const bidBox = (on: boolean, put: (on: boolean) => void, who: string, out: boolean) => (
+    <label title={out ? "BID는 입원환자에게만 적용해요" : undefined} className={`inline-flex items-center gap-1 text-[14px] leading-none ${out ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
+      <input type="checkbox" checked={on} disabled={out} className={boxCls("pink")} aria-label={`${who} BID`} onChange={e => put(e.target.checked)} />
       <span className={on ? "font-medium text-[#A9446B]" : "text-[#3B5566]"}>BID</span>
     </label>
   );
@@ -129,7 +130,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
         </span>
         <Split />
         <Boxes label={`${who} 외래/입원`} tone="pink" options={["입원"]} value={r.type} onChange={x => put({ type: x.length ? "입원" : "", days: 0, bid: x.length ? r.bid : false })} compact />
-        {bidBox(r.bid, on => put(on ? { bid: true, type: "입원", days: 0 } : { bid: false, type: r.type, days: r.days }), who)}
+        {bidBox(r.bid, on => put(on ? { bid: true, type: "입원", days: 0 } : { bid: false, type: r.type, days: r.days }), who, r.type === "외래")}
       </TypeBand>
     );
   };
@@ -175,7 +176,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("missed") && (
-        <Section id="end-missed" no="3" title={L("missed")} count={`총 ${heads(v.missed)}명`}>
+        <Section id="end-missed" no="3" title={L("missed")} count={`총 ${heads(t.missed)}명`}>
           {!only && !v.missed.length && !open.includes("missed") && <p className="mb-1.5 text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</p>}
           <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (<>
@@ -204,7 +205,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("lunch") && (
-        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${v.lunch.filter(r => r.name.trim()).length}명`}>
+        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`}>
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put)}
@@ -217,13 +218,13 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("saturday") && (
-        <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(v.saturday, config)}명`}>
+        <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(t.saturday, config)}명`}>
           <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(partGroup)} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
             render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, put))} />
         </Section>
       )}
 
-      {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(v.extra, config)}명`}>
+      {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(t.extra, config)}명`}>
         <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(partGroup)} addLabel="추가처방 환자 추가"
           render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put)}{extraType(r, put)}</>)} />
       </Section>}

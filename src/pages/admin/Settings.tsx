@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, ROOM_FILL, fillHow, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -102,6 +102,28 @@ export default function Settings() {
     const diff = changed(c);
     writeKeep(id, "settings", Object.keys(diff).length ? diff : null);
   };
+  // 평가 점수와 평균 반영은 「설정 저장」을 누르지 않아도 고친 뒤 잠시 있으면 저장한다(현황판에 바로 반영). 다른 칸은 그대로 저장을 기다린다.
+  const cfgNow = useRef<Config | null>(null), scoreTimer = useRef(0), [scoreMsg, setScoreMsg] = useState("");
+  cfgNow.current = cfg;
+  const saveScores = useCallback(async () => {
+    window.clearTimeout(scoreTimer.current); scoreTimer.current = 0;
+    const c = cfgNow.current;
+    if (!c || !savedCfg.current) return;
+    try {
+      const { config: r } = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: { weights: c.weights, roomFill: c.roomFill } } });
+      savedCfg.current = { ...savedCfg.current, weights: r.weights, roomFill: r.roomFill };
+      const own = savedCfg.current as unknown as Record<string, unknown>, left = Object.fromEntries(Object.entries(cfgNow.current ?? c).filter(([k, v]) => k !== "stayAuto" && k !== "stayRx" && JSON.stringify(v) !== JSON.stringify(own[k])));
+      writeKeep(id, "settings", Object.keys(left).length ? left : null);
+      setSessionConfig(r); setCfgDirty(Object.keys(left).length > 0); setScoreMsg("저장했어요. 현황판에 바로 반영돼요.");
+    } catch (e) { setCfgDirty(true); setScoreMsg(`저장하지 못했어요: ${(e as Error).message}`); }
+  }, [id, setSessionConfig]);
+  // 저장하기 전에 다른 메뉴로 가면 그때 저장한다.
+  useEffect(() => () => { if (scoreTimer.current) saveScores(); }, [saveScores]);
+  const patchScores = (c: Config) => {
+    const dirty = cfgDirty;
+    patchCfg(c); setCfgDirty(dirty); setScoreMsg("저장하는 중…"); cfgNow.current = c;
+    window.clearTimeout(scoreTimer.current); scoreTimer.current = window.setTimeout(saveScores, 700);
+  };
   const dropCfg = () => { writeKeep(id, "settings", null); setCfg(savedCfg.current); setCfgDirty(false); setRestored(false); };
   const saveCfg = () => run(async () => {
     const r = await api<{ config: Config }>("/api/admin/config", { method: "PUT", json: { config: cfg ? changed(cfg) : {} } });
@@ -135,7 +157,7 @@ export default function Settings() {
     setCfg(c => c && { ...c, personColors: r.config.personColors }); setSessionConfig(r.config);
   }, `${members.find(m => m.id === id)?.name}님의 이름 색을 ${color ? "바꿨어요" : "처음 색으로 돌렸어요"}`);
   const w = cfg.weights, rxAuto = stay?.rx.days ?? 0;
-  const setW = (k: keyof Weights, v: number) => patchCfg({ ...cfg, weights: { ...w, [k]: v } });
+  const setW = (k: keyof Weights, v: number) => { if (w[k] !== v) patchScores({ ...cfg, weights: { ...w, [k]: v } }); };
   const staff = members.filter(m => m.role !== "leader");
   const active = (d: Delegation) => !d.revoked_at && d.start_date <= today && (!d.end_date || d.end_date >= today);
 
@@ -148,6 +170,15 @@ export default function Settings() {
         return <button key={p} type="button" disabled={cfg.hidden.includes(k)} aria-pressed={on} onClick={() => togglePart(p, k)} title={on ? `누르면 ${p}의 보고에서 감춰요` : `누르면 ${p}의 보고에 다시 보여요`}
           className={`border-l border-[#C9D6DE] px-2.5 py-1 text-sm first:border-l-0 disabled:cursor-not-allowed ${on ? "bg-[#E3F0F2] font-semibold text-[#0B5862]" : "bg-white text-[#8A9BA7] line-through"}`}>{p}</button>;
       })}
+    </span>
+  );
+  /** 치료실 평균 반영·미반영 */
+  const fillButtons = (k: FillKey) => (
+    <span role="radiogroup" aria-label={`${itemLabel(cfg, k)} 평균 넣기`} className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
+      {([[true, "반영"], [false, "미반영"]] as const).map(([on, label]) => (
+        <button key={label} type="button" role="radio" aria-checked={cfg.roomFill[k] === on} onClick={() => cfg.roomFill[k] !== on && patchScores({ ...cfg, roomFill: { ...cfg.roomFill, [k]: on } })}
+          className={`border-l border-[#C9D6DE] px-3.5 py-1 text-[14px] font-semibold first:border-l-0 ${cfg.roomFill[k] === on ? (on ? "bg-[#0E6B78] text-white" : "bg-[#5B7180] text-white") : "bg-white text-[#5B7180] hover:bg-[#EEF3F6]"}`}>{label}</button>
+      ))}
     </span>
   );
   const toggleHidden = (k: string) => patchCfg({ ...cfg, hidden: cfg.hidden.includes(k) ? cfg.hidden.filter(x => x !== k) : [...cfg.hidden, k] });
@@ -431,7 +462,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="bid" title="BID 2회 적용 항목" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">체크한 항목은 BID를 누르면 2회로 세고, 체크를 뺀 항목은 BID를 눌러도 1회만 세요. 목록은 위의 추가처방 항목과 같아요. 바꾸면 지난 보고의 인원·수가·점수도 이 기준으로 다시 계산돼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">BID는 입원환자에게만 적용해요. 외래환자는 치료 구분과 상관없이 항목마다 하루 한 번만 세요. 체크한 항목은 BID를 누르면 2회로 세고, 체크를 뺀 항목은 BID를 눌러도 1회만 세요. 목록은 위의 추가처방 항목과 같아요. 바꾸면 지난 보고의 인원·수가·점수도 이 기준으로 다시 계산돼요.</p>
         <div className="mt-4 grid gap-3">
           {cfg.rxGroups.map((g, i) => {
             const setOnce = (once: string[]) => patchCfg({ ...cfg, rxGroups: cfg.rxGroups.map((x, j) => (j === i ? { ...x, once } : x)) });
@@ -489,10 +520,11 @@ export default function Settings() {
       </Fold>
 
       <Fold id="weights" title="항목별 평가 점수" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요.</p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요. <b className="font-semibold text-[#0B5862]">여기서 고친 것은 「설정 저장」을 누르지 않아도 바로 저장돼 현황판에 반영돼요.</b></p>
+        <p role="status" className={`mt-1 min-h-5 text-sm font-medium ${scoreMsg.startsWith("저장하지") ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{scoreMsg}</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
-            ["noStart", `업무 시작 전 보고 보내지 않음 (${DUE.start}부터)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}부터)`],
+            ["noStart", `업무 시작 전 보고 보내지 않음(${DUE.start}에 적용함)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}에 적용함)`],
             ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
             ["noMissed", "3. 미실시 없음 (마감 보고한 날)"], ["d3", "4. 3D 건당"], ["tetrax", "4. TETRAX 건당"], ["lunch", "5. 점심치료 명당"], ["saturday", "6. 토요외래 명당"],
             ["extra", "7. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "7. 외래환자 추가처방 명당"], ["consult", "8. 상담 건당"], ["experience", "8. 환자경험 설명 명당"], ["praise", "9. 칭찬 건당"], ["complaint", "9. 불만 건당"],
@@ -501,7 +533,7 @@ export default function Settings() {
             <div key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">
               <span>{l}
                 {k === "extraOut" && (
-                  <button type="button" role="switch" aria-checked={w.extraOutDays} onClick={() => patchCfg({ ...cfg, weights: { ...w, extraOutDays: !w.extraOutDays } })}
+                  <button type="button" role="switch" aria-checked={w.extraOutDays} onClick={() => patchScores({ ...cfg, weights: { ...w, extraOutDays: !w.extraOutDays } })}
                     title="켜면 점수 × 일수, 끄면 일수와 상관없이 한 번만 더해요"
                     className={`ml-2 rounded-md border px-2 py-0.5 text-[13px] font-medium ${w.extraOutDays ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
                     {w.extraOutDays ? "✓ 일수 곱하기" : "일수 곱하기 꺼짐"}
@@ -509,8 +541,18 @@ export default function Settings() {
                 )}
               </span>
               {k.startsWith("incident:")
-                ? numInput(w.incident[k.slice(9)] ?? 0, n => patchCfg({ ...cfg, weights: { ...w, incident: { ...w.incident, [k.slice(9)]: n } } }), l)
+                ? numInput(w.incident[k.slice(9)] ?? 0, n => { if (w.incident[k.slice(9)] !== n) patchScores({ ...cfg, weights: { ...w, incident: { ...w.incident, [k.slice(9)]: n } } }); }, l)
                 : numInput(w[k as keyof Weights] as number, n => setW(k as keyof Weights, n), l)}
+            </div>
+          ))}
+        </div>
+        <h3 className="mt-5 border-t border-[#EEF2F4] pt-4 text-[16px] font-semibold">하지 않는 치료실에 평균 넣기</h3>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">「반영」이면 그 치료실의 현황판에 다른 치료실의 1인 평균을 넣고 점수도 매겨요. 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고, 소수 둘째 자리에서 반올림해요. 마감 보고를 낸 날에만 들어가고, 그달 평균은 평일에만 넣어요. 이번 달은 보고가 쌓이면서 평균이 조금씩 바뀌어요.</p>
+        <div className="mt-3 grid gap-2">
+          {FILL_KEYS.map(k => (
+            <div key={k} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-[#DCE5EA] px-3 py-2 text-[15px]">
+              <span className="min-w-0 flex-1 basis-72 [word-break:keep-all]"><b className="font-semibold">{itemLabel(cfg, k)}</b> <span className="text-[#5B7180]">{ROOM_FILL[k].to.join("·")} ← {fillHow(k)}</span></span>
+              {fillButtons(k)}
             </div>
           ))}
         </div>

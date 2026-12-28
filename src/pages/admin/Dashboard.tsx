@@ -5,8 +5,8 @@ import ExcelTools from "../../components/ExcelTools";
 import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
-  type StartReport, HALF_LABEL, addDays, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, metrics, normalizeEnd, normalizeStart, num, onLeave, score, timeKo, won,
+  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_LABEL, type DutyKey, type FillKey, fillHow, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type StartReport, HALF_LABEL, addDays, boardMetrics, duties, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, round1, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
@@ -24,6 +24,10 @@ function TwoLines({ good, bad }: { good: number | string; bad: number | string }
   const show = (v: number | string, color: string) => <span className={v === 0 ? "text-[#C2CFD7]" : color}>{typeof v === "number" ? num(v) : v}</span>;
   return <span className="inline-grid gap-0.5 text-right leading-tight tabular-nums [button[aria-expanded=true]_&_span]:text-white">{show(good, "text-[#1F7A45]")}{show(bad, "text-[#B3261E]")}</span>;
 }
+/** 건수와 점수: 1 (3점) */
+const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 다 0 이면 옅게 */ zero?: boolean }) => (
+  <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? "text-[#0B5862]" : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
+);
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
 export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해진 기간만 그릴 때 */ fixed?: { from: string; to: string } }) {
@@ -58,22 +62,24 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
       const days = dates.map(d => ({ date: d, day: idx.get(d, m.id) as Day }));
       const sum: Record<string, number> = {};
       const base: Record<string, number> = {};
-      let f = 0, s = 0, started = 0, ended = 0;
+      const points: Record<string, number> = {}, duty: Record<DutyKey, number> = { noStart: 0, noEnd: 0, noMissed: 0 };
+      let f = 0, started = 0, ended = 0;
       for (const { day } of days) {
         if (day.startRow) started++;
         if (day.endRow) ended++;
+        for (const [k, v] of Object.entries(itemPoints(day, data.config))) points[k] = round1((points[k] ?? 0) + v);
+        for (const [k, on] of Object.entries(duties(day, data.config))) if (on) duty[k as DutyKey]++;
         // 보고가 없는 날은 미제출 점수와 팀장이 아래쪽 추가 항목에 넣은 것만 더한다.
         if (!day.start && !day.end && day.attendance == null) {
-          s += score(day, data.config);
           for (const it of day.board ? data.config.boardItems : []) sum[boardKey(it.id)] = (sum[boardKey(it.id)] ?? 0) + (day.board![it.id] ?? 0);
           continue;
         }
-        for (const [k, v] of Object.entries(metrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
+        for (const [k, v] of Object.entries(boardMetrics(day, data.config))) sum[k] = (sum[k] ?? 0) + v;
         addBase(base, baseCounts(day, data.config));
-        f += fee(day, data.config); s += score(day, data.config);
+        f += fee(day, data.config);
       }
       const acts = days.flatMap(x => (x.day.end ? normalizeEnd(x.day.end).activities : []));
-      return [m.id, { good: acts.filter(x => x.kind === "긍정").length, bad: acts.filter(x => x.kind === "부정").length, days, m: sum, base, fee: f, score: Math.round(s * 10) / 10, started, ended }];
+      return [m.id, { good: acts.filter(x => x.kind === "긍정").length, bad: acts.filter(x => x.kind === "부정").length, days, m: sum, base, fee: f, /** 항목마다의 점수. 총 평가 점수는 이것의 합계 */ points, duty, score: round1(Object.values(points).reduce((a, b) => a + b, 0)), started, ended }];
     }));
     const off = new Set(ordered.filter(m => isOff(m.id)).map(m => m.id));
     const half = new Map(ordered.flatMap(m => { const h = leaveDate && halfOf(data.halves, m.id, leaveDate); return h ? [[m.id, h] as const] : []; }));
@@ -130,7 +136,7 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
   );
 
   const th = "sticky left-0 z-10 bg-white px-3 py-1.5 text-left font-medium whitespace-nowrap";
-  const td = "border-l border-[#E6ECF0] px-3 py-1.5 text-right tabular-nums";
+  const td = "border-l border-[#E6ECF0] px-2 py-1.5 text-right tabular-nums";
   const muted = <span className="text-[#C2CFD7]">0</span>;
 
   return (
@@ -154,7 +160,7 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
         {view && data && <VoicePopup reports={data.reports} members={data.members} />}
         {pending.length > 0 && <button type="button" onClick={() => setOpen({ key: "activity", memberId: pending[0].id })} className="rounded-md bg-[#FFE3A3] px-3 py-0.5 font-semibold text-[#5E4500] hover:brightness-95">기타 활동 수락 전: {pending.map(m => m.name).join(", ")}</button>}
         {severe.length > 0 && <span className="rounded-md bg-[#C0352B] px-3 py-0.5 font-semibold text-white">위해·적신호사건 {severe.map(m => m.name).join(", ")}</span>}
-        <span data-xl="skip" className="text-[14px] text-[#6B8392]">숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
+        <span data-xl="skip" className="text-[14px] text-[#6B8392]">「건수 (점수)」예요. 숫자를 누르면 그 아래에 내용이 펼쳐져요{admin ? ". 그 자리에서 고칠 수 있어요" : ""}.</span>
       </div>
       {countError && <p role="alert" className="mt-2 text-[#A42A22]">{countError}</p>}
       {error && !data && <p className="mt-4 text-[#A42A22]">{error}</p>}
@@ -207,7 +213,7 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
             <tbody>
               {rows.map(r => {
                 const vals = view.ordered.map(m => view.per.get(m.id)!.m[r.key] ?? 0);
-                const sum = vals.reduce((a, b) => a + b, 0);
+                const sum = vals.reduce((a, b) => a + b, 0), pts = view.ordered.map(m => view.per.get(m.id)!.points[r.key] ?? 0), ptSum = round1(pts.reduce((a, b) => a + b, 0));
                 const each = view.ordered.map(m => view.per.get(m.id)!), acts = { good: each.reduce((n, x) => n + x.good, 0), bad: each.reduce((n, x) => n + x.bad, 0) };
                 const openHere = open?.key === r.key ? view.ordered.find(m => m.id === open.memberId) : undefined;
                 return (
@@ -216,27 +222,29 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
                       <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{r.no}</span>{r.key === "activity" ? <span className="inline-flex items-center gap-3 align-middle">{r.label}<TwoLines good="긍정" bad="부정" /></span> : r.label}</th>
                       {view.ordered.map((m, i) => {
                         const d = view.per.get(m.id)!.days[0]?.day;
-                        let shown: React.ReactNode = vals[i] ? num(vals[i]) : muted;
+                        let shown: React.ReactNode = num(vals[i]);
                         if (r.key === "am830" && single) shown = d?.end ? (normalizeEnd(d.end).am830 || <span className="text-[#C2CFD7]">—</span>) : <span className="text-[#C2CFD7]">—</span>;
                         if (r.key === "incident" && view.per.get(m.id)!.days.some(x => x.day.end?.incidents?.some(y => SEVERE_INCIDENTS.includes(y.kind))))
                           shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
+                        if (r.key !== "activity" && !(r.key === "am830" && single && !d?.end)) shown = <Both n={shown} p={pts[i]} />;
                         if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.leave ? "휴가" : d.start.halfAm && d.start.halfPm ? "오전·오후반휴" : d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
                         if (r.key === "activity") shown = <TwoLines good={view.per.get(m.id)!.good} bad={view.per.get(m.id)!.bad} />;
                         if (r.key === "activity" && view.per.get(m.id)!.days.some(x => waiting(x.day)))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFE3A3] px-1.5 text-xs font-semibold text-[#7A5200]">수락 전</span>{shown}</span>;
+                        const filled = view.per.get(m.id)!.days.some(x => x.day.fill?.[r.key as FillKey] !== undefined);
                         // 이 치료실에서 감춘 항목이고 적힌 것도 없으면 0 대신 빈 표시
                         if (!vals[i] && isHidden(view.config, r.key, m.part)) shown = <span className="text-[#C2CFD7]" title="이 치료실의 보고에는 없는 항목이에요">—</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className="border-l border-[#E6ECF0] p-0">
-                            <button type="button" aria-expanded={on} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
-                              className={`block w-full px-3 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white" : "hover:bg-[#D3E8EC]"}`}>{shown}</button>
+                            <button type="button" aria-expanded={on} title={filled ? `${fillHow(r.key as FillKey)}으로 넣은 값이에요` : r.key === "activity" ? "수락한 점수는 아래 근태확인에 들어가요" : undefined} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
+                              className={`block w-full px-2 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white [&_span]:text-white" : "hover:bg-[#D3E8EC]"}`}>{filled && <span className="mr-1 rounded bg-[#E9E3F5] px-1 text-[11px] font-semibold text-[#5B3F8C]">평균</span>}{shown}</button>
                           </td>
                         );
                       })}
-                      <td className={`${td} font-semibold`}>{r.key === "activity" ? <TwoLines good={acts.good} bad={acts.bad} /> : num(sum)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{r.key === "activity" ? <TwoLines good={acts.good / people(r.key)} bad={acts.bad / people(r.key)} /> : num(sum / people(r.key))}</td>
+                      <td className={`${td} font-semibold`}>{r.key === "activity" ? <TwoLines good={acts.good} bad={acts.bad} /> : <Both n={num(sum)} p={ptSum} />}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{r.key === "activity" ? <TwoLines good={acts.good / people(r.key)} bad={acts.bad / people(r.key)} /> : <Both n={num(sum / people(r.key))} p={ptSum / people(r.key)} />}</td>
                       {countCell(r.key, r.label)}
                     </tr>
                     {openHere && (
@@ -263,14 +271,14 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
                         onBlur={e => { if (e.target.value.trim() !== String(att ?? "")) saveAttendance(m.id, e.target.value.trim()); }}
                         onKeyDown={e => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                         className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
-                      {!!p.days[0]?.day.activity && <span className="mt-0.5 block text-right text-[12px] tabular-nums text-[#5E4500]">활동 {p.days[0].day.activity! > 0 ? "+" : ""}{num(p.days[0].day.activity!)} = <b>{num(p.m.attendance ?? 0)}</b></span>}
+                      {(!!p.days[0]?.day.activity || !!p.points.attendance) && <span className="mt-0.5 block text-right text-[12px] tabular-nums text-[#5E4500]">{!!p.days[0]?.day.activity && <>활동 {p.days[0].day.activity! > 0 ? "+" : ""}{num(p.days[0].day.activity!)} = </>}<Both n={<b>{num(p.m.attendance ?? 0)}</b>} p={p.points.attendance ?? 0} /></span>}
                     </td>
-                  ) : <td key={m.id} className={td}>{num(p.m.attendance ?? 0)}</td>;
+                  ) : <td key={m.id} className={td}><Both n={num(p.m.attendance ?? 0)} p={p.points.attendance ?? 0} /></td>;
                 })}
-                {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / people("attendance"))}</td>{countCell("attendance", "근태확인")}</>; })()}
+                {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); const q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}><Both n={num(s)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(s / people("attendance"))} p={q / people("attendance")} /></td>{countCell("attendance", "근태확인")}</>; })()}
               </tr>
               {view.config.boardItems.map(it => {
-                const key = boardKey(it.id), vals = view.ordered.map(m => view.per.get(m.id)!.m[key] ?? 0), s = vals.reduce((a, b) => a + b, 0);
+                const key = boardKey(it.id), vals = view.ordered.map(m => view.per.get(m.id)!.m[key] ?? 0), s = vals.reduce((a, b) => a + b, 0), pts = view.ordered.map(m => view.per.get(m.id)!.points[key] ?? 0), q = pts.reduce((a, b) => a + b, 0);
                 return (
                   <tr key={key} className="border-t border-[#E6ECF0] bg-[#FBF8EF]">
                     <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5" />{it.label} <span className="text-sm text-[#8A7A4A]">{it.weight === 1 ? "" : `× ${num(it.weight)}점`}</span></th>
@@ -282,10 +290,22 @@ export default function Dashboard({ fixed }: { /** 엑셀에 옮기려고 정해
                             onBlur={e => { if (e.target.value.trim() !== String(v ?? "")) saveBoard(m.id, it.id, e.target.value.trim()); }}
                             onKeyDown={e => e.key === "Enter" && e.currentTarget.blur()}
                             className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
+                          {!!pts[i] && <span className="mt-0.5 block text-right text-[12px]"><Both n={num(vals[i])} p={pts[i]} /></span>}
                         </td>
-                      ) : <td key={m.id} className={td}>{vals[i] ? num(vals[i]) : muted}</td>;
+                      ) : <td key={m.id} className={td}><Both n={num(vals[i])} p={pts[i]} /></td>;
                     })}
-                    <td className={`${td} font-semibold`}>{num(s)}</td><td className="px-3 py-2 text-right tabular-nums">{num(s / people(key))}</td>{countCell(key, it.label)}
+                    <td className={`${td} font-semibold`}><Both n={num(s)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(s / people(key))} p={q / people(key)} /></td>{countCell(key, it.label)}
+                  </tr>
+                );
+              })}
+              {/* 항목 없이 저절로 붙는 점수. 설정에서 점수를 정한 것만 보인다. */}
+              {(Object.keys(DUTY_LABEL) as DutyKey[]).filter(k => view.config.weights[k]).map(k => {
+                const n = view.ordered.reduce((a, m) => a + view.per.get(m.id)!.duty[k], 0), q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points[k] ?? 0), 0);
+                return (
+                  <tr key={k} className="border-t border-[#E6ECF0] bg-[#F5F8FA]">
+                    <th scope="row" className={`${th} bg-[#F5F8FA]`}><span className="mr-2 inline-block w-5" />{DUTY_LABEL[k]}</th>
+                    {view.ordered.map(m => { const p = view.per.get(m.id)!; return <td key={m.id} className={td}><Both n={num(p.duty[k])} p={p.points[k] ?? 0} /></td>; })}
+                    <td className={`${td} font-semibold`}><Both n={num(n)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(n / people(k))} p={q / people(k)} /></td>{countCell(k, DUTY_LABEL[k])}
                   </tr>
                 );
               })}
@@ -355,12 +375,14 @@ function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onS
   days: { date: string; day: Day }[]; single: boolean; onSaved: () => void; onClose: () => void;
 }) {
   const kind = itemKey === "schedule" ? "start" : "end";
+  const filled = days.filter(x => x.day.fill?.[itemKey as FillKey] !== undefined);
   const shown = single ? days : days.filter(({ day }) => (metrics(day, config)[itemKey] ?? 0) !== 0 || (itemKey === "am830" && day.end && normalizeEnd(day.end).am830));
   return (
     <div>
       <div className="mb-2 flex items-center gap-3">
         <h3 className="text-[16px] font-semibold"><span style={{ color: PART_COLOR[member.part] }}>{member.name}</span> · {label}</h3>
         {!single && <span className="text-[14px] text-[#5B7180]">값이 있는 날 {shown.length}일</span>}
+        {filled.length > 0 && <span className="text-[14px] text-[#5B3F8C]">현황판에는 {fillHow(itemKey as FillKey)}{single ? ` ${num(filled[0].day.fill![itemKey as FillKey]!)}` : ""}을 넣었어요. 아래는 보고에 적은 그대로예요.</span>}
         <button data-xl="skip" onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
       </div>
       {!shown.length && <p className="text-[15px] text-[#5B7180]">이 기간에는 적힌 내용이 없어요.</p>}
