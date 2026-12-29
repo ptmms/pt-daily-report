@@ -19,7 +19,7 @@ export async function readBook(src: Source): Promise<XLSX.WorkBook> {
   try { return XLSX.read(await src.arrayBuffer(), { cellHTML: false, cellFormula: false }); } catch { throw new Error("엑셀 파일을 읽을 수 없어요. .xlsx 파일인지 확인해 주세요"); }
 }
 export const str = (v: unknown) => String(v ?? "").trim();
-export type Row = { /** 엑셀의 줄 번호 */ no: number; raw: (head: string) => unknown; get: (head: string) => string };
+export type Row = { /** 엑셀의 줄 번호 */ no: number; raw: (head: string) => unknown; has: (head: string) => boolean; get: (head: string) => string };
 const tight = (s: unknown) => str(s).replace(/\s/g, "");
 
 /** 시트의 줄들. 칸은 첫 줄의 이름으로 찾으므로 순서가 바뀌거나 칸이 더 있어도 된다. 시트가 없으면 null */
@@ -32,7 +32,7 @@ export function readRows(wb: XLSX.WorkBook, sheet: string, must: string[]): Row[
   return all.slice(1).flatMap((r, i) => {
     if (!r?.some(x => str(x))) return [];
     const raw = (h: string) => { const j = at.get(tight(h)); return j === undefined ? undefined : r[j]; };
-    return [{ no: i + 2, raw, get: (h: string) => str(raw(h)) }];
+    return [{ no: i + 2, raw, has: (h: string) => at.has(tight(h)), get: (h: string) => str(raw(h)) }];
   });
 }
 /** 엑셀이 시각을 숫자(하루의 몇 분의 몇)로 바꿔 둔 칸도 읽는다. */

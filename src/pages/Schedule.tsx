@@ -1,10 +1,10 @@
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScheduleExcel from "../components/ScheduleExcel";
 import SameGear, { type GearUser } from "../components/SameGear";
-import { inputCls } from "../components/fields";
+import { OFF, inputCls } from "../components/fields";
 import {
   HALF_LABEL, MAIN_TX, type Member, PARTS, PART_COLOR, PATIENT_TYPES, type Patient, type StartReport,
-  addDays, blankPatient, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, makeSlots, normalizeStart, onLeave, sameTime, schedulePatients, timeKo,
+  addDays, blankPatient, cptType, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, isCpt, makeSlots, normalizeStart, onLeave, sameTime, schedulePatients, timeKo,
 } from "../domain";
 import { ApiError, api } from "../lib/api";
 import { type DayData, type Report, canEditSchedule, dayStart, fitTime, placed } from "../lib/schedule";
@@ -38,8 +38,8 @@ const PAIR = 5.5;
 /** 표의 30분 칸들 */
 const slots30 = Array.from({ length: (LAST - FIRST) / 30 }, (_, i) => FIRST + i * 30);
 const nav = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px] hover:border-[#0E6B78]";
-/** 휴가와 반차 칸. 둘을 같은 색으로 칠한다. */
-const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
+/** 이름이 CPT 인 환자의 옅은 빗금. 외래·입원 색 위에 겹쳐 그린다. */
+const CPT = "bg-[repeating-linear-gradient(135deg,transparent_0_8px,rgb(16_38_58/0.17)_8px_9.5px)]";
 /** 장비사용의 이름표. 외래환자는 더 진한 녹색이다. */
 /** 날짜 옆 인원 칸과 그 숫자 */
 const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[14px] font-semibold", tallyNo = "text-[18px] font-extrabold leading-[1.3] tabular-nums";
@@ -367,7 +367,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#174A8B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
-        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#2B63AB] bg-[#8FBCEC]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
+        <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#2B63AB] bg-[#8FBCEC]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원<i className={`ml-1.5 h-3 w-6 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC] ${CPT}`} />CPT{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
         <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
       </div>
 
@@ -403,7 +403,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   const pair = beside(u, here);
                   const late = u.from !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
                   const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
-                  const cls = `block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : "col-span-2 truncate px-1 text-[13px] leading-5"} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : gearTone(u.p.type)}`, at = { member: u.c.m.id, time: u.time, i: u.i };
+                  const cls = `block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : "col-span-2 truncate px-1 text-[13px] leading-5"} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : gearTone(u.p.type)} ${isCpt(u.p.name) ? CPT : ""}`, at = { member: u.c.m.id, time: u.time, i: u.i };
                   const held = drag && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === at.i;
                   return u.c.can ? <button key={id} type="button" title={title} aria-label={`${title.split("\n")[0]} 고치기`} onPointerDown={ev => grab(ev, at, u.p, u.c)}
                     onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: u.p, gear: e.id }); }}
@@ -433,7 +433,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   {c.start.interval === 20 && !shut && <span className="pointer-events-none px-0.5 text-[10.5px] leading-3 text-[#8FA3B0] tabular-nums">{s.time}</span>}
                   {list.length > 0 && <div className={`my-auto grid gap-0.5 ${two ? "grid-cols-2" : ""} ${open ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{list.map(({ p, i }) => {
                     const at = { member: c.m.id, time: s.time, i }, label = `${s.time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}`;
-                    const cls = `flex w-full min-w-0 rounded border py-px text-center ${c.onlyMoved ? "border-dashed" : ""} ${two && col < COL ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${two ? "flex-col items-center justify-center px-[3px] leading-4" : "items-center justify-center gap-1 px-1.5 leading-5"} ${typeTone(p)}`;
+                    const cls = `flex w-full min-w-0 rounded border py-px text-center ${c.onlyMoved ? "border-dashed" : ""} ${two && col < COL ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${two ? "flex-col items-center justify-center px-[3px] leading-4" : "items-center justify-center gap-1 px-1.5 leading-5"} ${typeTone(p)} ${isCpt(p.name) ? CPT : ""}`;
                     const inside = two
                       ? <><b className="max-w-full truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="max-w-full truncate text-[10.5px] leading-3 opacity-80">{p.tx.join("·")}</span>}</>
                       : <><b className="shrink-0 font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="min-w-0 truncate text-[11.5px] opacity-80">{p.tx.join("·")}</span>}</>;
@@ -484,7 +484,7 @@ function PatientDialog({ from: first, to, patient, gear, others = [], cols: list
           <span className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{others.map(o => { const on = !!from && Object.values(from).join() === Object.values(o.at).join(); return <button key={Object.values(o.at).join()} type="button" aria-pressed={on} onClick={() => { if (on) { setFrom(null); setSpot(to); setP(patient); } else { setFrom(o.at); setSpot(o.at); setP({ ...o.p, equip: gear }); } }}
             className={`rounded-md border px-2.5 py-1 text-[14px] font-medium ${on ? "border-[#2F7A4B] bg-[#2F7A4B] text-white" : "border-[#A9D3B6] bg-white text-[#17512F] hover:border-[#2F7A4B]"}`}>{o.at.time !== others[0].at.time || others.some(x => x.at.time !== o.at.time) ? `${o.at.time} ` : ""}{o.p.name}/{o.staff}</button>; })}</span>
         </div>}
-        <label className="grid gap-1 text-sm font-medium">환자명<input autoFocus value={p.name} maxLength={40} onChange={e => setP({ ...p, name: e.target.value })} className={inputCls} /></label>
+        <label className="grid gap-1 text-sm font-medium">환자명<input autoFocus value={p.name} maxLength={40} onChange={e => setP({ ...p, name: e.target.value, ...cptType(p.name, e.target.value) })} className={inputCls} /></label>
         <div className="grid grid-cols-2 gap-3">
           <label className="grid gap-1 text-sm font-medium">치료사
             <select value={spot.member} onChange={e => setSpot({ ...spot, member: Number(e.target.value) })} className={inputCls}>{cols.map(c => <option key={c.m.id} value={c.m.id}>{c.m.name}{c.off ? " (휴가)" : c.report ? "" : " (아직 안 냄)"}</option>)}</select></label>

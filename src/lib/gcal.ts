@@ -85,7 +85,7 @@ export function toEvents(entries: JournalEntry[], goals: Goal[], items: JournalI
   return [
     ...entries.map(e => {
       const first = e.text.split("\n")[0].slice(0, 100), done = !e.repeat && !!e.checked?.includes(e.work_date);
-      return make(`ptj${String(e.id).padStart(5, "0")}`, e.work_date, `${done ? "✓ " : ""}${names.get(e.item) ?? e.item_name}${first ? ` · ${first}` : ""}`, e.text, rruleFor(e.repeat, e.work_date, e.repeat_until));
+      return make(`ptj${String(e.id).padStart(5, "0")}`, e.work_date, `${done ? "✓ " : ""}${e.time ? `${e.time} ` : ""}${names.get(e.item) ?? e.item_name}${first ? ` · ${first}` : ""}`, e.text, rruleFor(e.repeat, e.work_date, e.repeat_until));
     }),
     // 중점사항은 그 달 첫날의 종일 일정으로 넣는다.
     ...goals.map(g => make(`ptg${String(g.id).padStart(5, "0")}`, `${g.month}-01`, `${!g.yearly && g.state === "done" ? "✓ " : ""}[중점] ${g.text}`, "월별 중점사항", g.yearly ? rruleFor("year", `${g.month}-01`, null) : undefined)),

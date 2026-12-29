@@ -1,12 +1,19 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, onceOut, rxHeads,
+  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, onceOut, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
 const NAME_HINT = "환자이름";
 const nameCls = `${inputCls} w-32 py-1`;
+/** 환자이름 칸. CPT 라고 적으면 입원이 골라지고(patch.type), 이름을 지운 채 칸을 떠나면 onClear 로 그 줄에서 고른 것을 비운다. */
+function NameInput({ label, value, onChange, onClear, onDone }: { label: string; value: string; onChange: (patch: { name: string; type?: "입원" }) => void; onClear: () => void; /** 이름을 다 적었을 때(칸을 벗어나거나 Enter) */ onDone?: () => void }) {
+  const was = useRef("");
+  return <input aria-label={label} placeholder={NAME_HINT} value={value} onFocus={e => { was.current = e.target.value.trim(); }} onChange={e => onChange({ name: e.target.value, ...cptType(value, e.target.value) })}
+    onBlur={e => { const gone = was.current && !e.target.value.trim(); was.current = e.target.value.trim(); if (gone) onClear(); else onDone?.(); }}
+    onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onDone?.(); }} className={nameCls} />;
+}
 const FEEDBACK_CHIPS = {
   칭찬: "border-[#B5E2C6] bg-[#EAF7EF] has-[:checked]:bg-[#CDEFD9]",
   불만: "border-[#F1C2BC] bg-[#FDEEEC] has-[:checked]:bg-[#F8D3CE]",
@@ -80,7 +87,7 @@ function BundleButtons({ row, group, groups, prefs, onPrefs, apply }: {
 }
 
 /** 외래·입원 칸을 앞의 내용과 띄우고 옅은 바탕으로 묶는다. */
-const TypeBand = ({ children }: { children: ReactNode }) => <span className="my-0.5 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#EFE3B4] bg-[#FFFAE3] px-2 py-1 sm:mx-5 sm:gap-x-3 sm:px-3">{children}</span>;
+const TypeBand = ({ children }: { children: ReactNode }) => <span className="my-0.5 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#EFE3B4] bg-[#FFFAE3] px-2 py-0.5 sm:mx-5 sm:gap-x-3 sm:px-3">{children}</span>;
 /** 외래와 입원 사이의 경계선 */
 const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#CDBB78]" />;
 
@@ -113,7 +120,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
     return <TypeBand>{box("외래")}<Split />{box("입원")}{bid && bidBox(!!r.bid, on => put(on ? { bid: true, type: "입원" } : { bid: false, type: r.type }), who, r.type === "외래")}</TypeBand>;
   };
   const bidBox = (on: boolean, put: (on: boolean) => void, who: string, out: boolean) => (
-    <label title={out ? "BID는 입원환자에게만 적용해요" : undefined} className={`inline-flex items-center gap-1 text-[14px] leading-none ${out ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
+    <label title={out ? "BID는 입원환자에게만 적용해요" : undefined} className={`min-h-6 inline-flex items-center gap-1 text-[14px] leading-none ${out ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
       <input type="checkbox" checked={on} disabled={out} className={boxCls("pink")} aria-label={`${who} BID`} onChange={e => put(e.target.checked)} />
       <span className={on ? "font-medium text-[#A9446B]" : "text-[#3B5566]"}>BID</span>
     </label>
@@ -163,8 +170,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       </PickRow>
     </>);
   };
-  const nameInput = (key: RxKey, name: string, put: (p: { name: string }) => void) => (
-    <input aria-label={`${L(key)} 환자명`} placeholder={NAME_HINT} value={name} onChange={e => put({ name: e.target.value })} className={nameCls} />
+  const nameInput = (key: RxKey, name: string, put: (p: { name: string; type?: "입원"; days?: number }) => void, clear: () => void) => (
+    <NameInput label={`${L(key)} 환자명`} value={name} onClear={clear} onChange={p => put(p.type && key === "extra" ? { ...p, days: 0 } : p)} />
   );
 
   return (
@@ -181,8 +188,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
           <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (<>
               <Line>
-                <input aria-label="미실시 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value, auto: undefined })}
-                  onBlur={onMissedName} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onMissedName?.(); }} className={nameCls} />
+                <NameInput label="미실시 환자명" value={r.name} onChange={p => put({ ...p, auto: undefined })} onDone={onMissedName}
+                  onClear={() => put({ name: "", type: "", bid: false, reason: "", etc: "", auto: undefined })} />
                 {typeBand(r, put, "미실시 환자", true)}
                 {!only && !r.name.trim() && <span className="text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</span>}
               </Line>
@@ -208,8 +215,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
         <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`}>
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
-              {nameInput("lunch", r.name, put)}
-              <label className="inline-flex items-center gap-1 text-[14px]">
+              {nameInput("lunch", r.name, put, () => put({ name: "", staff: false, type: "", items: [], etc: "" }))}
+              <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 text-[14px]">
                 <input type="checkbox" checked={r.staff} onChange={e => put({ staff: e.target.checked })} className={boxCls()} />교직원
               </label>
               <Boxes label="점심 치료 환자 외래/입원" tone="pink" options={PATIENT_TYPES} value={r.type} onChange={x => put({ type: (x[0] ?? "") as PatientType })} compact />
@@ -220,13 +227,13 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       {show("saturday") && (
         <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(t.saturday, config)}명`}>
           <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(partGroup)} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
-            render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, put))} />
+            render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, p => put({ name: p.name }), () => put(blankRx(r.group))))} />
         </Section>
       )}
 
       {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(t.extra, config)}명`}>
         <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(partGroup)} addLabel="추가처방 환자 추가"
-          render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put)}{extraType(r, put)}</>)} />
+          render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put, () => put(blankRx(r.group)))}{extraType(r, put)}</>)} />
       </Section>}
 
       {show("consult", "experience") && (
@@ -234,10 +241,10 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
           <Rows rows={v.consults} minOne={open.includes("consult")} onChange={r => set("consults", r)} blank={() => ({ name: "", type: "" as PatientType, topics: [], etc: "", always: false })} addLabel="상담 추가" note={only ? undefined : `${BD} 상담내용은 정확하게 기입해 주세요`}
             render={(r, put) => (<>
               <Line>
-                <input aria-label="상담 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value })} className={nameCls} />
+                <NameInput label="상담 환자명" value={r.name} onChange={put} onClear={() => put({ name: "", type: "", topics: [], etc: "", always: false })} />
                 {typeBand(r, put, "상담 환자")}
                 {(only === "experience" || !isHidden(config, "experience")) && (
-                  <label className="inline-flex items-center gap-2 rounded-md bg-[#FBF3F6] px-2 py-0.5 text-[14px] font-medium text-[#8A1F44]">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-[#FBF3F6] px-2 py-0.5 text-[14px] font-medium text-[#8A1F44]">
                     환자경험 "항상 그랬다"를 설명함
                     <input type="checkbox" checked={r.always} onChange={e => put({ always: e.target.checked })} className={boxCls("pink", "h-[1cm] w-[1cm]")} />
                   </label>
@@ -256,7 +263,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
           <Rows rows={v.feedback} minOne={open.includes("feedback")} onChange={r => set("feedback", r)} blank={() => ({ name: "", type: "" as PatientType, kind: fbKinds[0], reason: "" })} addLabel="칭찬/불만 추가"
             render={(r, put) => (
               <Line>
-                <input aria-label="칭찬/불만 환자명" placeholder={NAME_HINT} value={r.name} onChange={e => put({ name: e.target.value })} className={nameCls} />
+                <NameInput label="칭찬/불만 환자명" value={r.name} onChange={put} onClear={() => put({ name: "", type: "", kind: fbKinds[0] })} />
                 {typeBand(r, put, "칭찬/불만 환자")}
                 <Boxes label="칭찬/불만 구분" options={fbKinds} value={r.kind} chips={FEEDBACK_CHIPS} tone={r.kind === "불만" ? "red" : "green"}
                   onChange={x => put({ kind: (x[0] as "칭찬" | "불만") ?? r.kind })} compact />
@@ -276,7 +283,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                     <Boxes label="환자사건 구분" options={INCIDENT_KINDS} value={r.kind} tone={SEVERE_INCIDENTS.includes(r.kind) ? "red" : "green"}
                       onChange={x => put({ kind: x[0] ?? r.kind })} compact />
                     {typeBand(r, put, "환자사건")}
-                    <label className="inline-flex items-center gap-1 text-[14px]">
+                    <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 text-[14px]">
                       <input type="checkbox" checked={r.reported} onChange={e => put({ reported: e.target.checked })} className={boxCls()} />보고서 작성
                     </label>
                   </Line>

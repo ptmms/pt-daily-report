@@ -1,6 +1,13 @@
-import { useId, type ReactNode } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 import { OTHER } from "../domain";
 
+export const SURE = "정말로 삭제하겠습니까?";
+/** 켜면 그 안의 줄 「삭제」가 한 번 더 묻는다(현황판). 일일 보고에서는 묻지 않는다. */
+export const AskDelete = createContext(false);
+export function useSure() { const ask = useContext(AskDelete); return (go: () => void) => { if (!ask || confirm(SURE)) go(); }; }
+
+/** 휴가와 반차 칸의 옅은 빗금. 전체스케줄과 현황판이 같이 쓴다. */
+export const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
 export const inputCls =
   "min-w-0 rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[15px] outline-none focus:border-[#0E6B78] focus:ring-2 focus:ring-[#0E6B78]/20 disabled:bg-[#F5F8FA]";
 
@@ -102,10 +109,11 @@ export function Boxes({ options, value, onChange, label, multiple, tone = "green
     onChange(multiple ? (on ? picked.filter(x => x !== o) : [...picked, o]) : on ? [] : [o]);
   };
   return (
-    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-0.5 gap-y-1" : "gap-x-3 gap-y-1.5"}`}>
+    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-0" : "gap-x-2 gap-y-0.5"}`}>
       {options.map(o => (
         <span key={o} className={`inline-flex items-center ${compact ? "gap-0.5 pr-0.5" : "gap-1"}`}>
-          <label className={`inline-flex cursor-pointer items-center ${compact ? "gap-0.5" : "gap-1"} text-[14px] leading-none whitespace-nowrap ${chips?.[o] ? `rounded-md border px-2 py-1 ${chips[o]}` : ""}`}>
+          {/* 네모 밖(위아래와 옆의 빈 곳)을 눌러도 체크되게 칸을 넓힌다. 옆 칸과는 겹치지 않는다. */}
+          <label className={`inline-flex cursor-pointer items-center ${compact ? "gap-0.5" : "gap-1"} text-[14px] leading-none whitespace-nowrap ${chips?.[o] ? `mx-px rounded-md border px-2 py-1 ${chips[o]}` : `min-h-6 ${compact ? "px-px" : "px-0.5"}`}`}>
             <input type="checkbox" checked={picked.includes(o)} onChange={() => flip(o)} className={boxCls(tone)} aria-label={`${label} ${o}`} />
             <span className={picked.includes(o) ? TONE[tone].on : "text-[#3B5566]"}>{o}</span>
           </label>
@@ -130,13 +138,13 @@ export function Rows<R>({ rows, onChange, blank, addLabel = "추가", render, mi
   note?: string;
   render: (row: R, set: (patch: Partial<R>) => void, i: number) => ReactNode;
 }) {
-  const shown = rows.length || !minOne ? rows : [blank()];
+  const shown = rows.length || !minOne ? rows : [blank()], sure = useSure();
   return (
     <div className="grid gap-1.5">
       {shown.map((r, i) => (
         <div key={i} data-row={i} className="relative grid gap-1 rounded-md border border-[#E3EAEE] bg-[#FAFCFD] px-2 py-1.5 [&>div:first-child]:pr-11">
           {render(r, p => onChange(shown.map((x, j) => (j === i ? { ...x, ...p } : x))), i)}
-          <button type="button" onClick={() => onChange(shown.filter((_, j) => j !== i))} aria-label={`${i + 1}번째 줄 삭제`}
+          <button type="button" onClick={() => sure(() => onChange(shown.filter((_, j) => j !== i)))} aria-label={`${i + 1}번째 줄 삭제`}
             className="absolute right-1 top-1 rounded px-2 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]">삭제</button>
         </div>
       ))}
@@ -166,6 +174,7 @@ export function ListEditor<R extends Record<string, string | boolean>>({ rows, c
   const listId = useId();
   const set = (i: number, k: string, v: string | boolean) => onChange(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const grid = cols.map(c => c.width ?? "minmax(0,1fr)").join(" ") + " 2.75rem";
+  const sure = useSure();
   return (
     <div className="grid gap-1.5">
       {rows.map((r, i) => (
@@ -193,7 +202,7 @@ export function ListEditor<R extends Record<string, string | boolean>>({ rows, c
               </span>
             );
           })}
-          <button type="button" onClick={() => onChange(rows.filter((_, j) => j !== i))} aria-label={`${i + 1}번째 줄 삭제`}
+          <button type="button" onClick={() => sure(() => onChange(rows.filter((_, j) => j !== i)))} aria-label={`${i + 1}번째 줄 삭제`}
             className="rounded-md text-sm text-[#A42A22] hover:bg-[#FDECEA]">삭제</button>
         </div>
       ))}

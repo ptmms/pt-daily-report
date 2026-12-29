@@ -2,11 +2,11 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { LIMIT_DEFAULT } from "../src/noshow";
 import { applyDefaults, keepDefaults, readDefaults, renewDefaults } from "./defaults";
-import { type Config, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, FILL_KEYS, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type Config, type EndReport, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, ROOM_FILL, dutyId, fillId, metrics, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
-import { FIXED_MAX, type Fixed, applyFixed } from "../src/fixed";
+import { EVERY, FIXED_MAX, type Fixed, applyFixed } from "../src/fixed";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
 import { compRoutes } from "./comp";
@@ -83,6 +83,16 @@ async function keepConfig(db: D1Database) {
 }
 
 app.get("/health", c => c.json({ ok: true }));
+// 「업무보고 접속.bat」이 쓰던 크롬에 탭으로 연 뒤, 화면이 정말 열렸는지 확인하는 번호표. 이 컴퓨터의 메모리에만 잠깐 둔다.
+const opened = new Set<string>();
+const ticket = (v: string | undefined) => (/^\d{1,12}$/.test(v ?? "") ? v! : "");
+app.get("/open", c => {
+  const k = ticket(c.req.query("k"));
+  if (k) { opened.add(k); if (opened.size > 100) opened.delete(opened.values().next().value!); }
+  c.header("cache-control", "no-store");
+  return c.redirect("/");
+});
+app.get("/opened", c => { c.header("cache-control", "no-store"); return opened.has(ticket(c.req.query("k"))) ? c.json({ ok: true }) : bad(c, "아직 열리지 않았어요", 404); });
 
 async function isDelegate(db: D1Database, memberId: number) {
   const t = todayKst();
@@ -536,7 +546,7 @@ app.get("/journal", async c => {
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
   const db = c.env.DB;
   const [e, d] = await db.batch([
-    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, o.sort FROM journal j
+    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, o.sort, t.time FROM journal j LEFT JOIN journal_time t ON t.entry_id = j.id
       LEFT JOIN journal_order o ON o.entry_id = j.id
       WHERE j.work_date BETWEEN ? AND ? OR (j.repeat <> '' AND j.work_date <= ? AND (j.repeat_until IS NULL OR j.repeat_until >= ?)) ORDER BY j.work_date, j.id`).bind(from, to, to, from),
     db.prepare("SELECT entry_id, day FROM journal_done WHERE day BETWEEN ? AND ?").bind(from, to),
@@ -561,6 +571,8 @@ app.get("/journal/stamp", async c => {
   return c.json({ stamp: r.map(x => { const v = (x.results[0] ?? {}) as { n?: number; t?: number | string }; return `${v.n ?? 0}:${v.t ?? ""}`; }).join("|") });
 });
 type JournalValues = [string, string, string, string, JournalRepeat, string | null, string];
+/** 시각. 보내지 않았으면(undefined) 적어 둔 시각을 그대로 둔다. */
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, timeOf = (v: unknown): string | undefined => (v === undefined ? undefined : clean(v, 5));
 /** 저장할 값들. 잘못됐으면 까닭을 글로 돌려준다. */
 function journalRows(b: Record<string, unknown>): JournalValues[] | string {
   // 새로 적을 때는 여러 날(dates)을 한꺼번에 보낼 수 있다. 날마다 따로 저장해 하나씩 고치고 지울 수 있게 한다.
@@ -569,20 +581,28 @@ function journalRows(b: Record<string, unknown>): JournalValues[] | string {
   if (!dates.length || !dates.every(realDate)) return "날짜를 골라 주세요";
   if (dates.length > 366) return "일지는 한 번에 366일까지만 넣을 수 있어요";
   if (!item || !itemName) return "항목을 골라 주세요";
+  if (b.time && !HHMM.test(String(b.time))) return "시간을 09:30 처럼 적어 주세요";
   if (until !== null && (!realDate(until) || dates.some(d => until < d))) return "반복이 끝나는 날을 확인해 주세요";
   const t = now();
   return dates.map(d => [d, item, itemName, text, repeat, until, t]);
 }
-async function checkJournal(c: Context<Env>): Promise<{ res: Response; rows?: undefined } | { res?: undefined; rows: JournalValues[] }> {
-  const rows = journalRows(await body(c));
-  return typeof rows === "string" ? { res: bad(c, rows) } : { rows };
+async function checkJournal(c: Context<Env>): Promise<{ res: Response; rows?: undefined; time?: undefined } | { res?: undefined; rows: JournalValues[]; time?: string }> {
+  const b = await body(c), rows = journalRows(b);
+  return typeof rows === "string" ? { res: bad(c, rows) } : { rows, time: timeOf(b.time) };
 }
-const addJournal = (db: D1Database, v: JournalValues) => db.prepare("INSERT INTO journal (work_date, item, item_name, text, repeat, repeat_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...v);
+const addJournal = (db: D1Database, v: JournalValues, time?: string) => [
+  db.prepare("INSERT INTO journal (work_date, item, item_name, text, repeat, repeat_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...v),
+  ...(time ? [db.prepare("INSERT OR REPLACE INTO journal_time (entry_id, time) SELECT MAX(id), ? FROM journal").bind(time)] : []),
+];
+const putJournal = (db: D1Database, v: JournalValues, id: number, time?: string) => [
+  db.prepare(PUT_JOURNAL).bind(...v, id),
+  ...(time === undefined ? [] : [time ? db.prepare("INSERT OR REPLACE INTO journal_time (entry_id, time) SELECT id, ? FROM journal WHERE id = ?").bind(time, id) : db.prepare("DELETE FROM journal_time WHERE entry_id = ?").bind(id)]),
+];
 const PUT_JOURNAL = "UPDATE journal SET work_date = ?, item = ?, item_name = ?, text = ?, repeat = ?, repeat_until = ?, updated_at = ? WHERE id = ?";
 app.post("/journal", async c => {
   const x = await checkJournal(c);
   if (x.res) return x.res;
-  await c.env.DB.batch(x.rows.map(v => addJournal(c.env.DB, v)));
+  await c.env.DB.batch(x.rows.flatMap(v => addJournal(c.env.DB, v, x.time)));
   return c.json({ ok: true }, 201);
 });
 /** 엑셀에서 고친 줄(id 있음)과 새 줄을 한꺼번에 저장한다. 하나라도 잘못되면 아무것도 저장하지 않는다. */
@@ -594,7 +614,7 @@ app.post("/journal/import", async c => {
   for (const x of entries) {
     const v = journalRows(x);
     if (typeof v === "string") return bad(c, v);
-    stmts.push(x.id === undefined ? addJournal(db, v[0]) : db.prepare(PUT_JOURNAL).bind(...v[0], Number(x.id)));
+    stmts.push(...(x.id === undefined ? addJournal(db, v[0], timeOf(x.time)) : putJournal(db, v[0], Number(x.id), timeOf(x.time))));
   }
   for (const g of goals) {
     const text = clean(g.text, 200);
@@ -603,12 +623,12 @@ app.post("/journal/import", async c => {
       : db.prepare("UPDATE goals SET text = ?, yearly = ?, updated_at = ? WHERE id = ?").bind(text, g.yearly ? 1 : 0, t, Number(g.id)));
   }
   await db.batch(stmts);
-  return c.json({ saved: stmts.length }, 201);
+  return c.json({ saved: entries.length + goals.length }, 201);
 });
 app.put("/journal/:id", async c => {
   const x = await checkJournal(c);
   if (x.res) return x.res;
-  const r = await c.env.DB.prepare(PUT_JOURNAL).bind(...x.rows[0], Number(c.req.param("id"))).run();
+  const [r] = await c.env.DB.batch(putJournal(c.env.DB, x.rows[0], Number(c.req.param("id")), x.time));
   return r.meta.changes ? c.json({ ok: true }) : bad(c, "이미 지워진 일지예요", 404);
 });
 app.delete("/journal/:id", async c => {
@@ -617,6 +637,7 @@ app.delete("/journal/:id", async c => {
     c.env.DB.prepare("DELETE FROM journal WHERE id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM journal_order WHERE entry_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM journal_done WHERE entry_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM journal_time WHERE entry_id = ?").bind(id),
   ]);
   return c.json({ ok: true });
 });
@@ -665,7 +686,7 @@ app.get("/journal/google", leaderOnly, async c => {
   const db = c.env.DB;
   const [g, e, m] = await Promise.all([
     readGoogle(db),
-    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, d.day FROM journal j
+    db.prepare(`SELECT j.id, j.work_date, j.item, j.item_name, j.text, j.repeat, j.repeat_until, t.time, d.day FROM journal j LEFT JOIN journal_time t ON t.entry_id = j.id
       LEFT JOIN journal_done d ON d.entry_id = j.id AND d.day = j.work_date ORDER BY j.id`).all<Record<string, unknown>>(),
     db.prepare("SELECT g.id, g.month, g.text, g.yearly, s.state FROM goals g LEFT JOIN goal_state s ON s.goal_id = g.id AND s.period = g.month ORDER BY g.id").all(),
   ]);
@@ -765,23 +786,24 @@ async function readFixed(db: D1Database, id: number): Promise<Fixed[]> {
   return results.map(({ equip, ...r }) => { let tx: unknown = []; try { tx = JSON.parse(r.tx); } catch { /* 못 읽는 값은 비운다 */ } return { ...r, type: r.type as Fixed["type"], tx: Array.isArray(tx) ? tx.map(String) : [], ...(equip ? { equip } : {}) }; });
 }
 app.get("/reports/fixed", async c => c.json({ fixed: await readFixed(c.env.DB, c.get("me").id) }));
-/** remove 를 풀고 add 를 고정한다(옮기거나 고친 것은 둘 다 온다). 한 건씩 바꾸므로 다른 화면에서 고정한 것을 지우지 않는다. */
+/** remove 를 풀고 add 를 고정한다(옮기거나 고친 것은 둘 다 온다. 하나이거나 여러 개. dow 7 은 매일). 한 건씩 바꾸므로 다른 화면에서 고정한 것을 지우지 않는다. */
 app.put("/reports/fixed", async c => {
   const b = await body(c), db = c.env.DB, id = c.get("me").id;
   const key = (v: unknown) => {
     const x = (v ?? {}) as Record<string, unknown>, dow = Number(x.dow), time = clean(x.time, 5), name = clean(x.name, 60);
-    return Number.isInteger(dow) && dow >= 0 && dow <= 6 && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) && name ? { dow, time, name, x } : null;
+    return Number.isInteger(dow) && dow >= 0 && dow <= EVERY && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) && name ? { dow, time, name, x } : null;
   };
-  const off = b.remove ? key(b.remove) : null, on = b.add ? key(b.add) : null;
-  if ((b.remove && !off) || (b.add && !on) || (!off && !on)) return bad(c, "고정할 환자를 확인해 주세요");
-  if (on && !off) {
-    const n = await db.prepare("SELECT COUNT(*) AS n FROM fixed_patients WHERE member_id = ? AND dow = ?").bind(id, on.dow).first<{ n: number }>();
-    if ((n?.n ?? 0) >= FIXED_MAX) return bad(c, `한 요일에 ${FIXED_MAX}명까지 고정할 수 있어요`);
+  const all = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []), offs = all(b.remove).map(key), ons = all(b.add).map(key);
+  if ([...offs, ...ons].some(x => !x) || !(offs.length + ons.length) || offs.length + ons.length > 32) return bad(c, "고정할 환자를 확인해 주세요");
+  for (const on of ons) {
+    if (offs.some(x => x!.dow === on!.dow)) continue;
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM fixed_patients WHERE member_id = ? AND dow = ?").bind(id, on!.dow).first<{ n: number }>();
+    if ((n?.n ?? 0) >= FIXED_MAX) return bad(c, `${on!.dow === EVERY ? "매일반복은" : "한 요일에"} ${FIXED_MAX}명까지 고정할 수 있어요`);
   }
   await db.batch([
-    ...(off ? [db.prepare("DELETE FROM fixed_patients WHERE member_id = ? AND dow = ? AND time = ? AND name = ?").bind(id, off.dow, off.time, off.name)] : []),
-    ...(on ? [db.prepare("INSERT OR REPLACE INTO fixed_patients (member_id, dow, time, name, type, tx, equip, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, on.dow, on.time, on.name, on.x.type === "외래" || on.x.type === "입원" ? on.x.type : "", JSON.stringify(MAIN_TX.filter(t => Array.isArray(on.x.tx) && on.x.tx.includes(t))), clean(on.x.equip, 40), now())] : []),
+    ...offs.map(off => db.prepare("DELETE FROM fixed_patients WHERE member_id = ? AND dow = ? AND time = ? AND name = ?").bind(id, off!.dow, off!.time, off!.name)),
+    ...ons.map(o => o!).map(on => db.prepare("INSERT OR REPLACE INTO fixed_patients (member_id, dow, time, name, type, tx, equip, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, on.dow, on.time, on.name, on.x.type === "외래" || on.x.type === "입원" ? on.x.type : "", JSON.stringify(MAIN_TX.filter(t => Array.isArray(on.x.tx) && (on.x.tx as unknown[]).includes(t))), clean(on.x.equip, 40), now())),
   ]);
   return c.json({ fixed: await readFixed(db, id) });
 });
@@ -1104,15 +1126,29 @@ app.delete("/admin/instructions/:id", async c => {
 app.put("/admin/reports/:memberId/:date/:kind", async c => {
   const { date, kind } = c.req.param(), memberId = Number(c.req.param("memberId"));
   if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
-  const row = await saveReport(c.env.DB, date, memberId, kind, (await body(c)).data, c.get("me").name);
+  const b = await body(c), db = c.env.DB;
+  // 다른 치료실의 평균이 들어가는 항목을 고치면, 고친 값이 평균 대신 현황판과 점수에 들어간다. 항목을 삭제하면(toAvg) 다시 평균이다.
+  const read = kind === "end" ? await db.batch<{ v: string }>([
+    db.prepare("SELECT data v FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'end'").bind(date, memberId),
+    db.prepare("SELECT part v FROM members WHERE id = ?").bind(memberId),
+  ]) : null;
+  const row = await saveReport(db, date, memberId, kind, b.data, c.get("me").name);
+  if (read) {
+    const cfg = await readConfig(db), part = read[1].results[0]?.v ?? "", was = metrics({ end: read[0].results[0] ? JSON.parse(read[0].results[0].v) : null }, cfg), is = metrics({ end: (b.data ?? {}) as EndReport }, cfg);
+    const fixed = FILL_KEYS.filter(k => (b.toAvg === k || was[k] !== is[k]) && (ROOM_FILL[k].to as readonly string[]).includes(part));
+    if (fixed.length) await db.batch(fixed.map(k => (b.toAvg === k ? dropBoard : putBoard)(db, date, memberId, fillId(k), is[k])));
+  }
   return c.json({ report: row ? parseRow(row) : null });
 });
 
-app.delete("/admin/reports/:memberId/:date/:kind", async c => {
+// 보고 하나를 통째로 지운다. 팀장만, 지난 날짜도 된다.
+app.delete("/admin/reports/:memberId/:date/:kind", leaderOnly, async c => {
   const { date, kind } = c.req.param();
+  if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
   const id = Number(c.req.param("memberId")), db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM reports WHERE member_id = ? AND work_date = ? AND kind = ?").bind(id, date, kind),
+    ...(kind === "end" ? FILL_KEYS.map(k => dropBoard(db, date, id, fillId(k))) : []),
     ...(kind === "start" ? [dropUses(c.env.DB, date, id), db.prepare("DELETE FROM own_starts WHERE member_id = ? AND work_date = ?").bind(id, date)] : []),
   ]);
   return c.json({ ok: true });
@@ -1133,21 +1169,25 @@ app.put("/admin/attendance/:memberId/:date", async c => {
   return c.json({ ok: true });
 });
 
-// 현황판 추가 항목의 값 한 칸. 비우면 지운다.
+const putBoard = (db: D1Database, date: string, id: number, item: string, value: number) =>
+  db.prepare("INSERT INTO board_scores (work_date, member_id, item_id, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(work_date, member_id, item_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(date, id, item, value, now());
+const dropBoard = (db: D1Database, date: string, id: number, item: string) => db.prepare("DELETE FROM board_scores WHERE work_date = ? AND member_id = ? AND item_id = ?").bind(date, id, item);
+// 현황판 추가 항목의 값 한 칸. 비우면 지운다. 「보고 보내지 않음·미실시 없음」(duty:…, 팀장만)과 평균을 대신하는 값(fill:…)도 여기에 둔다.
 app.put("/admin/board-score/:memberId/:date/:item", async c => {
   const { date, item } = c.req.param(), memberId = Number(c.req.param("memberId")), db = c.env.DB;
   if (!isDate(date)) return bad(c, "날짜가 잘못됐어요");
-  const b = await body(c);
+  const b = await body(c), duty = DUTY_KEYS.some(k => dutyId(k) === item), fixed = duty || FILL_KEYS.some(k => fillId(k) === item);
+  if (duty && !c.get("leader")) return bad(c, "팀장만 고칠 수 있어요", 403);
   if (b.value === null || b.value === "") {
-    await db.prepare("DELETE FROM board_scores WHERE work_date = ? AND member_id = ? AND item_id = ?").bind(date, memberId, item).run();
+    await dropBoard(db, date, memberId, item).run();
     return c.json({ ok: true });
   }
   const value = Number(b.value);
   if (typeof b.value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1000) return bad(c, "숫자로 적어 주세요(−1000~1000)");
-  if (!(await readConfig(db)).boardItems.some(x => x.id === item)) return bad(c, "설정에서 지운 항목이에요", 404);
+  if (fixed ? value < 0 || (duty && (value > 9 || !Number.isInteger(value))) : false) return bad(c, duty ? "0부터 9까지의 횟수로 적어 주세요(0은 없음)" : "0 이상으로 적어 주세요");
+  if (!fixed && !(await readConfig(db)).boardItems.some(x => x.id === item)) return bad(c, "설정에서 지운 항목이에요", 404);
   if (!(await db.prepare("SELECT 1 FROM members WHERE id = ?").bind(memberId).first())) return bad(c, "없는 팀원이에요", 404);
-  await db.prepare("INSERT INTO board_scores (work_date, member_id, item_id, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(work_date, member_id, item_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(date, memberId, item, value, now()).run();
+  await putBoard(db, date, memberId, item, value).run();
   return c.json({ ok: true });
 });
 
