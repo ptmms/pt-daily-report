@@ -77,7 +77,7 @@ export async function planJournal(src: Source, cfg: Config): Promise<Plan | null
       const x: Entry = { ...(id ? { id } : {}), date, item, itemName: name, time, text, repeat, until: repeat ? until : null };
       if (id ? keyOf(x) === keyOf(of(old!)) : have.has(keyOf(x))) { same++; continue; }
       have.add(keyOf(x)); entries.push(x);
-      lines.push({ kind: id ? "수정" : "추가", text: `${date} ${time ? `${time} ` : ""}${name} ${cut(text)}${id ? ` (전: ${old!.work_date} ${nameOf(old!)} ${cut(old!.text)})` : ""}` });
+      lines.push({ kind: id ? "수정" : "추가", text: `${date} ${time ? `${time} ` : ""}${name} ${cut(text)}${id ? ` (전: ${old!.work_date} ${old!.time ? `${old!.time} ` : ""}${nameOf(old!)} ${cut(old!.text)})` : ""}` });
     }
   }
   if (goals?.length) {

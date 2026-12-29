@@ -249,8 +249,13 @@ export default function LeavePage() {
 
       <form onSubmit={e => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-x-3 gap-y-1.5 rounded-lg bg-white px-4 py-1.5 shadow-[0_0_0_1px_#DCE5EA]">
         <div className="grid min-w-0 justify-items-start gap-1">
+        {/* 지우기와 취소는 이 줄의 빈 자리에 둔다. 나타나고 사라져도 아래 달력이 움직이지 않는다. */}
+        <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" aria-pressed={onlyKind} onClick={toggleKind} title={onlyKind ? "모든 종류를 다시 보여요" : "달력과 목록에 아래에서 고른 종류만 보여요. 이름을 고르면 그 사람 것만 보여요"}
           className={`rounded-md border px-3 text-[13px] leading-[22px] font-semibold ${onlyKind ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C4CDD3] bg-[#E9EDF0] text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyKind ? `✓ ${whoOnly && !isNote && !isBirth ? `${members.find(m => m.id === whoOnly)?.name ?? me.name} ` : ""}${KIND_LABEL[form.kind]}만 보는 중` : "선택한 항목만 보기"}</button>
+        {form.from && <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 text-[13px] leading-[22px] font-semibold text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => { const l = everyRow.find(x => picked(x)); if (l) remove(l, form.from?.day); }}>{form.from.day ? "이날만 지우기" : "지우기"}</button>}
+        {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className="rounded-md border border-[#C9D6DE] bg-white px-3 text-[13px] leading-[22px] font-semibold text-[#3B5566] hover:border-[#0E6B78]">취소</button>}
+        </div>
         <div role="radiogroup" aria-label="종류" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE]">
           {([...(["leave", "am", "pm", "comp", "event", "birthday", "memo"] as Kind[]), ...(duty?.canEdit || onlyKind || isDuty ? ["duty" as const] : [])]).map(k => (
             // 고치는 중에는 휴가, 행사, 생일, 메모를 서로 바꾸지 않는다.
@@ -337,10 +342,8 @@ export default function LeavePage() {
             </ul>
           </div>
         )}
-        {!viewOnly && <button disabled={busy || !ready} title={personOk ? undefined : admin || isDuty || isComp ? "이름을 골라야 넣을 수 있어요" : "내 이름을 골라야 넣을 수 있어요"} className="rounded-md bg-[#0E6B78] px-4 py-2 text-[15px] font-semibold text-white disabled:opacity-50">{form.from ? "고친 내용 저장" : `${KIND_LABEL[form.kind]} 넣기`}</button>}
-        {isComp ? comp && <CompSumText sum={comp.sums[who]} name={comp.canEdit ? members.find(m => m.id === who)?.name : undefined} /> : <p className="min-w-56 max-w-md flex-1 rounded-md border-l-4 border-[#D9962B] bg-[#FFF7E3] px-3 py-1 text-[13px] font-medium leading-[1.3] text-[#6B4A00] [word-break:keep-all]">{MEMO}</p>}
-        {form.from && <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-2 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => { const l = everyRow.find(x => picked(x)); if (l) remove(l, form.from?.day); }}>{form.from.day ? "이날만 지우기" : "지우기"}</button>}
-        {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className={`${btn} py-2`}>취소</button>}
+        {!viewOnly && <button disabled={busy || !ready} title={personOk ? undefined : admin || isDuty || isComp ? "이름을 골라야 넣을 수 있어요" : "내 이름을 골라야 넣을 수 있어요"} className="rounded-md bg-[#0E6B78] px-3 py-2 text-[15px] font-semibold text-white disabled:opacity-50">{form.from ? "고친 내용 저장" : `${KIND_LABEL[form.kind]} 넣기`}</button>}
+        {isComp ? comp && <CompSumText sum={comp.sums[who]} name={comp.canEdit ? members.find(m => m.id === who)?.name : undefined} /> : <p className="min-w-44 max-w-md flex-1 rounded-md border-l-4 border-[#D9962B] bg-[#FFF7E3] px-2 py-1 text-[13px] tracking-[-0.03em] font-medium leading-[1.3] text-[#6B4A00] [word-break:keep-all]">{MEMO}</p>}
       </form>
 
       <div className="grid items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_13.5rem]">
