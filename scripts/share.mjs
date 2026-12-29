@@ -29,7 +29,8 @@ export async function addresses() {
 
 /**
  * 다른 PC 에 복사해 두 번 누르는 파일. 아무것도 설치하지 않고 관리자 권한도 필요 없다.
- * 주소가 바뀌어도 열리도록 주소 다음에 PC 이름으로도 찾는다. 크롬이 http 를 https 로 바꿔 오류가 나므로 따로 둔 창으로 연다.
+ * 주소가 바뀌어도 열리도록 주소 다음에 PC 이름으로도 찾는다. 쓰던 크롬이 열려 있으면 그 창에 탭으로 붙는다.
+ * 크롬이 http 를 https 로 바꿔 열리지 않는 PC 가 있으므로, 화면이 열렸는지 서버에 물어보고 안 열렸으면 예전처럼 따로 둔 창으로 연다.
  */
 export function accessBat(ips, name = hostname()) {
   const hosts = [...ips, ...(/^[a-z0-9][a-z0-9-]*$/i.test(name) ? [name] : [])];
@@ -49,8 +50,14 @@ export function accessBat(ips, name = hostname()) {
     `set "APP="`,
     ...["%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe",
       "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"].map(p => `if not defined APP if exist "${p}" set "APP=${p}"`),
-    `if defined APP start "" "%APP%" --user-data-dir="%LOCALAPPDATA%\\pt-report" --no-first-run --disable-features=HttpsUpgrades http://%PC%:${PORT}/`,
-    `if not defined APP start "" http://%PC%:${PORT}/`, ""].join("\r\n");
+    `if not defined APP start "" http://%PC%:${PORT}/`,
+    "if not defined APP exit /b 0",
+    `set "KEY=%RANDOM%%RANDOM%"`, `set "SEEN="`,
+    `start "" "%APP%" "http://%PC%:${PORT}/api/open?k=%KEY%"`,
+    `for /l %%I in (1,1,12) do if not defined SEEN (ping -n 2 127.0.0.1 >nul & curl.exe -fs -o nul -m 3 --noproxy %PC% "http://%PC%:${PORT}/api/opened?k=%KEY%" && set "SEEN=1")`,
+    "if defined SEEN exit /b 0",
+    "echo 쓰던 크롬에서 열리지 않아 따로 둔 창으로 열게요.",
+    `start "" "%APP%" --user-data-dir="%LOCALAPPDATA%\\pt-report" --no-first-run --disable-features=HttpsUpgrades http://%PC%:${PORT}/`, ""].join("\r\n");
 }
 
 /** 주소가 달라졌을 때만 파일을 고친다. 주소를 아직 못 받았으면(막 켜진 PC) 전에 만든 것을 그대로 둔다. */

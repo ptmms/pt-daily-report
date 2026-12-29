@@ -6,7 +6,7 @@ import JournalItemEditor from "../components/JournalItemEditor";
 import MonthGoals from "../components/MonthGoals";
 import ExcelBar from "../components/ExcelBar";
 import { inputCls } from "../components/fields";
-import { EMOJI, JOURNAL_RETIRED, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
+import { EMOJI, JOURNAL_RETIRED, JOURNAL_ROWS, type DateRange, type Goal, type JournalEntry, type JournalItem, type JournalRepeat, byJournalTime, dateKo, datesBetween, emojiOf, journalOn, rangeDates, shiftJournal, weekdayText } from "../domain";
 import { holidayOf } from "../holidays";
 import { api } from "../lib/api";
 import { readKeep, useDraft } from "../lib/draft";
@@ -62,7 +62,7 @@ export default function Journal() {
   const dates = useMemo(() => rangeDates(ranges), [ranges]);
   const date = dates[0];
   // face: 항목과 함께 고른 이모티콘. 항목이 있으면 글 앞에 붙고, 이모티콘만 골랐으면 그것이 항목이 된다.
-  const blank = { id: 0, item: "", face: [] as string[], text: "", repeat: "" as JournalRepeat, until: "", start: "" };
+  const blank = { id: 0, item: "", face: [] as string[], text: "", time: "", repeat: "" as JournalRepeat, until: "", start: "" };
   const [form, setForm] = useDraft("journal", blank);
   // 항목별로 모아보기: 켜면 고른 항목만 달력과 목록에 보인다. 아무것도 안 골랐으면 모두 보인다.
   const [filtering, setFiltering] = useState(false);
@@ -116,8 +116,8 @@ export default function Journal() {
   }, [allowed, span, load]);
 
   const byDay = useMemo(() => {
-    // 먼저 입력한 것이 위로 온다. 끌어서 정한 순서(sort)가 있는 일지는 그 순서대로 앞에 둔다.
-    const sorted = [...(entries ?? [])].sort((a, b) => (a.sort ?? 1e9) - (b.sort ?? 1e9) || a.id - b.id);
+    // 시각을 적은 것은 시간순으로 맨 위, 나머지는 먼저 입력한 것이 위로 온다. 끌어서 정한 순서(sort)가 있으면 그 순서를 따른다.
+    const sorted = [...(entries ?? [])].sort(byJournalTime);
     return new Map(span ? datesBetween(span.start, span.end).map(d => [d, sorted.filter(e => journalOn(e, d))]) : []);
   }, [entries, span]);
 
@@ -178,7 +178,7 @@ export default function Journal() {
 
   const was = entries?.find(e => e.id === form.id);
   const out = written(form);
-  const changed = !!was && (out.text !== was.text || out.item !== was.item || form.repeat !== was.repeat || form.start !== was.work_date || form.until !== (was.repeat_until ?? ""));
+  const changed = !!was && (out.text !== was.text || out.item !== was.item || (form.time ?? "") !== (was.time ?? "") || form.repeat !== was.repeat || form.start !== was.work_date || form.until !== (was.repeat_until ?? ""));
   function pick(next: DateRange[]) {
     // 적어도 하루는 골라 둔다.
     if (!next.length || JSON.stringify(next) === JSON.stringify(ranges)) return;
@@ -196,11 +196,11 @@ export default function Journal() {
   const save = () => {
     const old = entries?.find(e => e.id === form.id);
     if (form.id) {
-      const json = { date: form.start, item: out.item, itemName: nameOf(out.item) || old?.item_name || "", text: out.text, repeat: form.repeat, until: form.until || null };
+      const json = { date: form.start, item: out.item, itemName: nameOf(out.item) || old?.item_name || "", time: form.time ?? "", text: out.text, repeat: form.repeat, until: form.until || null };
       return run(() => api(`/api/journal/${form.id}`, { method: "PUT", json }), "고친 내용을 저장했어요");
     }
     // 고른 날마다 한 건씩 넣는다.
-    return run(() => api("/api/journal", { method: "POST", json: { dates, item: out.item, itemName: nameOf(out.item), text: out.text, repeat: form.repeat, until: form.until || null } }),
+    return run(() => api("/api/journal", { method: "POST", json: { dates, item: out.item, itemName: nameOf(out.item), time: form.time ?? "", text: out.text, repeat: form.repeat, until: form.until || null } }),
       dates.length > 1 ? `${dates.length}일에 넣었어요` : "일지에 넣었어요");
   };
   const submit = () => {
@@ -215,7 +215,7 @@ export default function Journal() {
     if (e.ctrlKey || e.metaKey) insertFace("\n");
     else if (!e.repeat) submit();
   }
-  const edit = (e: JournalEntry) => { setFiltering(false); setEditing(null); setPicking(false); setForm({ id: e.id, item: emojiOf(e.item) ? "" : e.item, face: emojiOf(e.item) ? [emojiOf(e.item)] : [], text: e.text, repeat: e.repeat, until: e.repeat_until ?? "", start: e.work_date }); setMsg({}); };
+  const edit = (e: JournalEntry) => { setFiltering(false); setEditing(null); setPicking(false); setForm({ id: e.id, item: emojiOf(e.item) ? "" : e.item, face: emojiOf(e.item) ? [emojiOf(e.item)] : [], text: e.text, time: e.time ?? "", repeat: e.repeat, until: e.repeat_until ?? "", start: e.work_date }); setMsg({}); };
   const remove = (e: JournalEntry) => {
     if (confirm(e.repeat ? `「${look(e).name}」 일지는 ${repeatText(e.repeat, e.work_date)} 반복이에요. 반복되는 날 모두에서 지울까요?` : `「${look(e).name}」 일지를 지울까요?`))
       run(() => api(`/api/journal/${e.id}`, { method: "DELETE" }), "일지를 지웠어요");
@@ -223,7 +223,7 @@ export default function Journal() {
   function move(id: number, from: string, to: string, copy: boolean) {
     const e = entries?.find(x => x.id === id);
     if (!e || busy) return;
-    const base = { item: e.item, itemName: look(e).name, text: e.text }, day = dateKo(to);
+    const base = { item: e.item, itemName: look(e).name, time: e.time ?? "", text: e.text }, day = dateKo(to);
     // 반복 일지를 복사하면 놓은 날에 한 번짜리로 넣는다.
     if (copy) { run(() => api("/api/journal", { method: "POST", json: { ...base, date: to, repeat: "", until: null } }), `${day}에 복사했어요`, true); return; }
     if (form.id === id && changed && !confirm("고치던 내용은 저장되지 않아요. 옮길까요?")) return;
@@ -240,7 +240,7 @@ export default function Journal() {
 
   const toEvent = (e: JournalEntry): IcsEvent => {
     const name = look(e).name, first = e.text.split("\n")[0].slice(0, 100);
-    return { uid: `journal-${e.id}`, date: e.work_date, summary: `${name}${first ? ` · ${first}` : ""}`, description: e.text || undefined, rrule: rruleFor(e.repeat, e.work_date, e.repeat_until) };
+    return { uid: `journal-${e.id}`, date: e.work_date, summary: `${e.time ? `${e.time} ` : ""}${name}${first ? ` · ${first}` : ""}`, description: e.text || undefined, rrule: rruleFor(e.repeat, e.work_date, e.repeat_until) };
   };
   async function exportMonth() {
     setExportMsg("");
@@ -290,12 +290,10 @@ export default function Journal() {
       </div>
       {notice && <p role="status" className="mt-2 rounded-md bg-[#E3F0F2] px-3 py-1.5 text-[14px] text-[#0B4F59]">{notice}</p>}
 
-      <div className="mt-2">
-        <MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} />
-      </div>
-
-      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
-        <div className="relative min-w-0">
+      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 xl:grid-rows-[auto_1fr] ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
+        {/* 넓은 화면에서는 오른쪽 위, 좁은 화면에서는 달력 위에 놓인다. */}
+        <div className="min-w-0 xl:col-start-2 xl:row-start-1"><MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} /></div>
+        <div className="relative min-w-0 xl:col-start-1 xl:row-span-2 xl:row-start-1">
         <div role="separator" aria-orientation="vertical" aria-label="달력 너비" aria-valuemin={30} aria-valuemax={75} aria-valuenow={width || 62} tabIndex={0} title="끌어서 달력 너비를 바꿔요. 두 번 누르면 처음 너비로 돌아가요"
           onPointerDown={resize} onDoubleClick={() => { setWide(null); saveJournalWidth(0); }}
           onKeyDown={e => { const d = e.key === "ArrowLeft" ? -2 : e.key === "ArrowRight" ? 2 : 0; if (d) { e.preventDefault(); saveJournalWidth(Math.min(75, Math.max(30, (width || 62) + d))); } }}
@@ -309,9 +307,9 @@ export default function Journal() {
                 {l.map(e => {
                   const it = look(e);
                   return (
-                    <li key={e.id} data-entry={e.id} title={`${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`flex overflow-hidden rounded-r border-l-[3px] text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
-                      <span className="flex shrink-0 items-center justify-center overflow-hidden whitespace-nowrap py-px" style={{ ...tag(it.color, !!e.text), width: TAG_WIDTH }}>{emojiOf(e.item) ? <b className="emoji text-[14px] leading-[19px]">{it.name}</b> : <CellName name={it.name} />}</span>
-                      {e.text && <span className="min-w-0 flex-1 truncate px-1 py-px text-[#3B5566]">{e.text}</span>}
+                    <li key={e.id} data-entry={e.id} title={`${e.time ? `${e.time} ` : ""}${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`flex overflow-hidden rounded-r border-l-[3px] text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
+                      <span className="flex shrink-0 items-center justify-center overflow-hidden whitespace-nowrap py-px" style={{ ...tag(it.color, !!(e.text || e.time)), width: TAG_WIDTH }}>{emojiOf(e.item) ? <b className="emoji text-[14px] leading-[19px]">{it.name}</b> : <CellName name={it.name} />}</span>
+                      {(e.text || e.time) && <span className="min-w-0 flex-1 truncate px-1 py-px text-[#3B5566]">{e.time && <b className="mr-1 tabular-nums text-[#10263A]">{e.time}</b>}{e.text}</span>}
                     </li>
                   );
                 })}
@@ -321,7 +319,7 @@ export default function Journal() {
         </Calendar>
         </div>
 
-        <section aria-label={`${title} 일지`} className="grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] xl:sticky xl:top-20">
+        <section aria-label={`${title} 일지`} className="grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] xl:sticky xl:top-20 xl:col-start-2 xl:row-start-2">
           <div>
             <h2 className="text-[18px] font-bold tracking-[-0.01em]">{title}</h2>
             {many && <p className="mt-1 max-h-24 overflow-y-auto text-[14px] text-[#4C6373]">{ranges.map(r => (r.start === r.end ? dateKo(r.start) : `${dateKo(r.start)} ~ ${dateKo(r.end)}`)).join(", ")}</p>}
@@ -333,10 +331,11 @@ export default function Journal() {
                   const it = look(e), doneDay = (e.checked ?? []).includes(d);
                   return (
                       <li key={e.id} {...drag.row(e.id)} className={`flex items-start gap-2 rounded-r-md border-l-4 px-2.5 py-1 text-[14px] leading-[1.45] ${form.id === e.id ? "outline-2 outline-[#0E6B78]" : ""} ${drag.movingKey === e.id ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`} style={tint(it.color)}>
-                        {sortable && <span {...drag.handle(e.id)} role="button" tabIndex={-1} aria-label={`${it.name} 순서 바꾸기`} title="끌어서 위아래로 순서 바꾸기" className="mt-0.5 cursor-grab touch-none select-none text-[14px] leading-none text-[#9AACB8]">⋮⋮</span>}
+                        {sortable && !e.time && <span {...drag.handle(e.id)} role="button" tabIndex={-1} aria-label={`${it.name} 순서 바꾸기`} title="끌어서 위아래로 순서 바꾸기" className="mt-0.5 cursor-grab touch-none select-none text-[14px] leading-none text-[#9AACB8]">⋮⋮</span>}
                         <input type="checkbox" checked={doneDay} disabled={!leader || busy} onChange={() => toggleDone(e, d)} aria-label={`${it.name} 실행`} title="실행했으면 체크" className="mt-1 h-4 w-4 shrink-0 accent-[#0E6B78] disabled:opacity-60" />
-                        <p {...(sortable ? drag.handle(e.id) : {})} title={sortable ? "끌어서 위아래로 순서 바꾸기" : undefined}
-                          className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${sortable ? "cursor-grab select-none" : ""} ${doneDay ? "text-[#9AACB8] line-through" : ""}`}>
+                        <p {...(sortable && !e.time ? drag.handle(e.id) : {})} title={sortable && !e.time ? "끌어서 위아래로 순서 바꾸기" : undefined}
+                          className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${sortable && !e.time ? "cursor-grab select-none" : ""} ${doneDay ? "text-[#9AACB8] line-through" : ""}`}>
+                          {e.time && <b className="mr-1.5 tabular-nums text-[#0B5862]">{e.time}</b>}
                           <b className={`mr-1.5 ${emojiOf(e.item) ? "emoji text-[18px]" : ""}`}>{it.name}</b>
                           {many && <span className="mr-1.5 text-[13px] text-[#4C6373]">{Number(d.slice(5, 7))}월 {Number(d.slice(8))}일</span>}
                           {e.text}
@@ -385,6 +384,8 @@ export default function Journal() {
             <textarea ref={noteRef} aria-label="내용" placeholder="내용을 적어주세요 / 줄바꿈 control+enter" rows={2} value={form.text} onKeyDown={noteKey} onChange={e => setForm({ ...form, text: e.target.value })} className={`${inputCls} resize-y`} />
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
               {form.id > 0 && <label className="inline-flex items-center gap-1.5">{form.repeat ? "시작일" : "날짜"}<input type="date" required value={form.start} onChange={e => setForm({ ...form, start: e.target.value })} className={`${inputCls} py-1 text-[14px]`} /></label>}
+              <label className="inline-flex items-center gap-1.5" title="적은 일지는 시간순으로 위에서부터 보여요. 비워도 돼요">시간<input type="time" value={form.time ?? ""} onChange={e => setForm({ ...form, time: e.target.value })} className={`${inputCls} py-1 text-[14px]`} />
+                {form.time && <button type="button" aria-label="시간 지우기" title="시간 지우기" onClick={() => setForm({ ...form, time: "" })} className={`${mini} text-[#A42A22]`}>×</button>}</label>
               <select aria-label="반복" value={form.repeat.replace(/w$/, "")} onChange={e => setForm({ ...form, repeat: e.target.value as JournalRepeat })} className={`${inputCls} py-1 text-[14px]`}>
                 {REPEAT_MAIN.map(k => <option key={k} value={k}>{REPEAT_LABEL[k]}</option>)}
               </select>

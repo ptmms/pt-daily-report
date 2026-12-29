@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, sameName, schedulePatients, slotPatients } from "../domain";
+import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, WEEKDAYS, blankPatient, cptType, isCpt, makeSlots, nameKey, sameName, schedulePatients, slotPatients } from "../domain";
 
 import SameGear, { type GearUser } from "./SameGear";
 import SameName from "./SameName";
@@ -10,14 +10,20 @@ const typeBox = boxCls("pink");
 const txBox = boxCls("green");
 
 /** 체크 칸 전체 넓이는 항목이 늘어도 그대로 두고, 그 안을 고르게 나눈다. */
-const checkGrid = "grid w-[224px] shrink-0 items-center justify-items-center gap-x-[2px]";
+const checkGrid = "grid w-[224px] shrink-0 gap-x-[2px]";
+/** 체크 칸은 네모 밖을 눌러도 되게 칸 전체가 눌린다. 옆 칸이나 윗줄까지는 넘어가지 않는다. */
+const hit = "grid h-full w-full cursor-pointer place-items-center has-[:disabled]:cursor-not-allowed";
 const checkCols = { gridTemplateColumns: `repeat(${PATIENT_TYPES.length}, minmax(0,1fr)) 3px ${MAIN_TX.map(t => (t === MAIN_TX_SEP ? "3px minmax(0,1fr)" : "minmax(0,1fr)")).join(" ")}` };
-const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 border-l ${hide ? "border-transparent" : "border-[#DCE5EA]"}`} />;
+const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 self-center justify-self-center border-l ${hide ? "border-transparent" : "border-[#DCE5EA]"}`} />;
 
 /** 머리글과 칸에 커서를 대면 나오는 설명 */
-const HELP = { pin: "해당요일마다 스케줄을 반복합니다", equip: "전체스케줄에 자동 반영됩니다", missed: "업무마감보고에 자동 반영됩니다" };
-/** 고정: 그 요일마다 저절로 들어갈 환자. removed 는 고정한 환자의 줄을 지웠을 때 부른다. */
-type Pin = { locked: boolean; has: (t: string, name: string) => boolean; toggle: (t: string, p: Patient) => void; rename: (t: string, was: string, name: string) => void; removed: (t: string, name: string) => void };
+const HELP = { pin: "한 번 누르면 해당요일마다, 한 번 더 누르면 매일 스케줄을 반복합니다. 또 누르면 해제됩니다", equip: "전체스케줄에 자동 반영됩니다", missed: "업무마감보고에 자동 반영됩니다" };
+/** 어느 요일에(days) 또는 매일(daily) 고정했는가 */
+export type PinState = { days: number[]; daily: boolean };
+/** 고정: 고른 요일마다나 매일 저절로 들어갈 환자. dow 는 보고 있는 날의 요일. removed 는 고정한 환자의 줄을 지웠을 때 부른다. */
+type Pin = { locked: boolean; dow: number; of: (t: string, name: string) => PinState; set: (t: string, p: Patient, to: PinState) => void; rename: (t: string, was: string, name: string) => void; removed: (t: string, name: string) => void };
+/** 요일 메뉴에 늘어놓는 순서 */
+const DAYS = [1, 2, 3, 4, 5, 6, 0];
 type Spot = { t: string; i: number };
 type Drag = Spot & { name: string; x: number; y: number; over: Spot | null };
 
@@ -35,7 +41,7 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
 export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, busy, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame, pin }: {
-  /** 이름 바로 오른쪽에 「고정」 단추를 둔다(일일 보고에서만). 화살표로 가서 스페이스바로 켜고 끈다 */
+  /** 이름 바로 오른쪽에 「고정」 단추를 둔다(일일 보고에서만). 화살표로 가서 스페이스바로 주간반복 → 매일반복 → 해제로 바꾼다 */
   pin?: Pin;
   /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
   equipment?: Equip[];
@@ -75,7 +81,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   // 이름 칸에 들어올 때의 이름, 「그냥 처리함」을 고른 환자(이 화면에서는 다시 묻지 않는다)
   const before = useRef(""), fine = useRef(new Set<string>());
   const askName = (s: StartReport, t: string, i: number) => {
-    const p = s.slots[t]?.[i], hit = askSame && p && !fine.current.has(`${p.name.trim()}|${p.type}`) ? sameName(s, config.lunch, t, i, config.sameMark) : null;
+    const p = s.slots[t]?.[i], hit = askSame && p && nameKey(p.name).toUpperCase() !== "CPT" && !fine.current.has(`${p.name.trim()}|${p.type}`) ? sameName(s, config.lunch, t, i, config.sameMark) : null;
     if (p && hit) setSame({ t, i, name: p.name.trim(), type: p.type, ...hit });
   };
   const pickType = (t: string, i: number, type: Patient["type"]) => {
@@ -83,11 +89,51 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     onChange(next);
     if (type) askName(next, t, i);
   };
-  /** 고정을 켜고 끈다. 켜면 외래가 저절로 골라진다. */
-  const togglePin = (t: string, i: number) => {
-    const p = listOf(t)[i], on = pin!.has(t, p.name);
-    if (!on && p.type !== "외래") pickType(t, i, "외래");
-    pin!.toggle(t, on ? p : { ...p, type: "외래" });
+  // --- 고정: 누를 때마다 주간반복 → 매일반복 → 해제. 주간반복이면 옆에 요일 메뉴가 열린다 ---
+  const [days, setDays] = useState<{ t: string; i: number; left: number; top: number } | null>(null);
+  const daysBox = useRef<HTMLDivElement>(null), daysFrom = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!days) return;
+    const off = () => setDays(null), inside = (n: EventTarget | null) => daysBox.current?.contains(n as Node) || daysFrom.current?.parentElement?.contains(n as Node);
+    const out = (e: Event) => { if (!inside(e.target)) off(); }, esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { daysFrom.current?.focus(); off(); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("focusin", out); document.addEventListener("keydown", esc); window.addEventListener("scroll", off, true); window.addEventListener("resize", off);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("focusin", out); document.removeEventListener("keydown", esc); window.removeEventListener("scroll", off, true); window.removeEventListener("resize", off); };
+  }, [days]);
+  const DAYS_W = 262;
+  const openDays = (t: string, i: number, cell: HTMLElement) => {
+    const r = cell.getBoundingClientRect();
+    daysFrom.current = cell.querySelector("button");
+    setDays({ t, i, left: Math.max(8, Math.min(r.right + 4, window.innerWidth - DAYS_W - 8)), top: r.top + r.height / 2 - 19 });
+  };
+  /** 처음 고정하면 외래가 저절로 골라진다(이름이 CPT 면 입원 그대로). */
+  const pressPin = (t: string, i: number, cell: HTMLElement) => {
+    const p = listOf(t)[i], now = pin!.of(t, p.name), open = days?.t === t && days.i === i;
+    if (now.daily) { pin!.set(t, p, { days: [], daily: false }); setDays(null); return; }
+    if (now.days.length && (open || now.days.includes(pin!.dow))) { pin!.set(t, p, { days: [], daily: true }); setDays(null); return; }
+    const type = isCpt(p.name) ? p.type : "외래";
+    if (type !== p.type) pickType(t, i, type);
+    pin!.set(t, { ...p, type }, { days: [...now.days, pin!.dow], daily: false });
+    openDays(t, i, cell);
+  };
+  const pickDay = (d: number) => {
+    const p = days && listOf(days.t)[days.i];
+    if (!days || !p) return;
+    const now = pin!.of(days.t, p.name).days, next = now.includes(d) ? now.filter(x => x !== d) : [...now, d];
+    pin!.set(days.t, p, { days: next, daily: false });
+    if (!next.length) { daysFrom.current?.focus(); setDays(null); }
+  };
+  /** 이름 칸을 떠날 때. 이름을 지웠으면 그 줄에서 고른 것(외래·입원, 치료, 장비, 미실시, 메모)을 모두 비운다. */
+  const leaveName = (t: string, i: number, raw: string) => {
+    const was = before.current, name = raw.trim();
+    before.current = name;
+    if (name === was) return;
+    if (!name) {
+      const { value: v, onChange: put } = latest.current;
+      pin?.removed(t, was);
+      put({ ...v, slots: { ...v.slots, [t]: (v.slots[t] ?? []).map((x, j) => (j === i ? blankPatient() : x)) } });
+      return;
+    }
+    pin?.rename(t, was, name); askName(latest.current.value, t, i);
   };
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
@@ -182,8 +228,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#10263A]/[0.045] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
       <span className="w-[3.6rem] shrink-0">시간</span>
       <span className="min-w-0 flex-1">환자명</span>
-      {pin && <span className="-my-1 grid w-9 shrink-0 place-items-center self-stretch bg-[#E4DFF7] text-[11.5px] font-semibold tracking-[-0.03em] text-[#4B3A8C]"><Tip text={HELP.pin}>고정</Tip></span>}
-      <span className={`${checkGrid} text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
+      {pin && <span className="-my-1 grid w-[52px] shrink-0 place-items-center self-stretch bg-[#E4DFF7] text-[11.5px] font-semibold tracking-[-0.03em] text-[#4B3A8C]"><Tip text={HELP.pin}>고정</Tip></span>}
+      <span className={`${checkGrid} items-center justify-items-center text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
         {PATIENT_TYPES.map(t => <span key={t}>{t}</span>)}
         <Bar hide />
         {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
@@ -193,10 +239,10 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       <span className="w-6 shrink-0 text-center text-[11.5px] tracking-[-0.03em]">삭제</span>
     </div>
   );
-  /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 고정 보라, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + 삭제 24 + 사이 6, 고정 칸 36 + 사이 6, 나머지 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
+  /** 칸마다 위에서 아래까지 까는 옅은 띠: 외래·입원 노랑, Dys·CCR 회색, 고정 보라, 장비 녹색, 미실시 분홍. 자리는 오른쪽 여백 8 + 삭제 24 + 사이 6, 고정 칸 52 + 사이 6, 나머지 칸 40 + 사이 6, 체크 칸 224(항목마다 25 + 사이 2)에 맞춘다. */
   const right = 38 + (withMissed ? 46 : 0) + (equipment ? 46 : 0), band = (r: number, w: number, bg: string) => <span aria-hidden className="pointer-events-none absolute inset-y-0 -z-10" style={{ right: r, width: w, background: bg }} />;
-  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{pin && band(right + 230, 36, "#F5F2FD")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
-  const wide = `relative isolate ${withMissed ? (equipment ? (pin ? "min-w-[35.25rem]" : "min-w-[34.25rem]") : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
+  const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{pin && band(right + 230, 52, "#F5F2FD")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
+  const wide = `relative isolate ${withMissed ? (equipment ? (pin ? "min-w-[36.25rem]" : "min-w-[34.25rem]") : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
@@ -217,26 +263,33 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
                 className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
               <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onFocus={e => { before.current = e.target.value.trim(); }}
-                onBlur={e => { const name = e.target.value.trim(); if (name !== before.current) { pin?.rename(s.time, before.current, name); askName(latest.current.value, s.time, i); } }} onChange={e => setPatient(s.time, i, { name: e.target.value })}
+                onBlur={e => leaveName(s.time, i, e.target.value)} onChange={e => setPatient(s.time, i, { name: e.target.value, ...cptType(p.name, e.target.value) })}
                 aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
                 className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
-              {pin && (on => (
-                <span className="grid w-9 shrink-0 place-items-center self-stretch">
-                  <button type="button" data-nav aria-pressed={on} disabled={disabled || pin.locked || !p.name.trim()} onClick={() => togglePin(s.time, i)} title={HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정`}
-                    className={`h-[22px] w-9 rounded border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${on ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : "border-[#CFC7EA] bg-white text-[#5B4BA8] enabled:hover:border-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:border-[#E6E1F4] disabled:bg-transparent disabled:text-[#B9B2D3]"}`}>고정</button>
-                </span>
-              ))(pin.has(s.time, p.name))}
-              <span className={checkGrid} style={checkCols}>
+              {pin && (now => {
+                const week = !now.daily && now.days.length > 0, here = week && now.days.includes(pin.dow), off = disabled || pin.locked || !p.name.trim();
+                const text = now.daily ? "매일반복" : week ? `매주 ${DAYS.filter(d => now.days.includes(d)).map(d => WEEKDAYS[d]).join("·")}요일 반복` : "";
+                return (
+                  <span className="flex w-[52px] shrink-0 items-center self-stretch">
+                    <button type="button" data-nav aria-pressed={now.daily || here} disabled={off} onClick={e => pressPin(s.time, i, e.currentTarget.parentElement!)} title={text ? `${text}\n${HELP.pin}` : HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정${text && ` (${text})`}`}
+                      className={`h-[22px] min-w-0 flex-1 border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${week ? "rounded-l border-r-0" : "rounded"} ${now.daily ? "border-[#0E6B78] bg-[#0E6B78] text-white" : here ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : week ? "border-[#8F82CB] bg-[#EDE9FA] text-[#4B3A8C]" : "border-[#CFC7EA] bg-white text-[#5B4BA8] enabled:hover:border-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:border-[#E6E1F4] disabled:bg-transparent disabled:text-[#B9B2D3]"}`}>{now.daily ? "매일" : week ? "주간" : "고정"}</button>
+                    {week && <button type="button" tabIndex={-1} disabled={off} aria-haspopup="true" aria-expanded={days?.t === s.time && days.i === i} title={`${text}\n눌러서 요일 고르기`} aria-label={`${s.time} ${p.name} 반복할 요일 고르기`}
+                      onClick={e => { if (days?.t === s.time && days.i === i) setDays(null); else openDays(s.time, i, e.currentTarget.parentElement!); }}
+                      className="grid h-[22px] w-[19px] shrink-0 place-items-center rounded-r border border-[#5B4BA8] bg-white text-[11px] leading-none text-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:opacity-60">▸</button>}
+                  </span>
+                );
+              })(pin.of(s.time, p.name))}
+              <span className={`${checkGrid} self-stretch`} style={checkCols}>
                 {PATIENT_TYPES.map(t => (
-                  <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
-                    onChange={() => pickType(s.time, i, p.type === t ? "" : t)} />
+                  <label key={t} className={hit}><input type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+                    onChange={() => pickType(s.time, i, p.type === t ? "" : t)} /></label>
                 ))}
                 <Bar />
                 {MAIN_TX.map(t => (
                   <Fragment key={t}>
                     {t === MAIN_TX_SEP && <Bar />}
-                    <input type="checkbox" className={txBox} disabled={disabled} checked={p.tx.includes(t)} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
-                      onChange={() => setPatient(s.time, i, { tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : [...p.tx, t] })} />
+                    <label className={hit}><input type="checkbox" className={txBox} disabled={disabled} checked={p.tx.includes(t)} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+                      onChange={() => setPatient(s.time, i, { tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : [...p.tx, t] })} /></label>
                   </Fragment>
                 ))}
               </span>
@@ -331,6 +384,16 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
       {same && <SameName name={same.name} where={`${same.at} ${same.type}`} next={same.next}
         onKeep={() => { fine.current.add(`${same.name}|${same.type}`); setSame(null); }}
         onOther={() => { if ((value.slots[same.t]?.[same.i]?.name ?? "").trim() === same.name) { pin?.rename(same.t, same.name, same.next); setPatient(same.t, same.i, { name: same.next }); } setSame(null); }} />}
+      {days && pin && (() => {
+        const p = listOf(days.t)[days.i], on = p ? pin.of(days.t, p.name).days : [];
+        return (
+          <div ref={daysBox} role="group" aria-label={`${days.t} ${p?.name ?? ""} 반복할 요일`} style={{ left: days.left, top: days.top, width: DAYS_W }} className="fixed z-50 flex h-[38px] items-center gap-1 rounded-lg border border-[#B9AEE0] bg-white px-1.5 shadow-[0_10px_28px_rgb(16_38_58/0.22)]">
+            <span className="shrink-0 text-[12px] font-semibold text-[#4B3A8C]">매주</span>
+            {DAYS.map(d => <button key={d} type="button" data-nav aria-pressed={on.includes(d)} aria-label={`${WEEKDAYS[d]}요일`} onClick={() => pickDay(d)}
+              className={`h-7 min-w-0 flex-1 rounded border text-[13px] font-semibold ${on.includes(d) ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : `border-[#DDD7F0] bg-white hover:bg-[#EDE9FA] ${d === 0 ? "text-[#C0392B]" : d === 6 ? "text-[#2D5596]" : "text-[#3B5566]"}`}`}>{WEEKDAYS[d]}</button>)}
+          </div>
+        );
+      })()}
       {shared && <SameGear gear={shared.gear} users={shared.users} onNo={() => setShared(null)} onYes={() => { setShared(null); shared.go(); }} />}
       {drag && (
         <div aria-hidden className="pointer-events-none fixed z-50 rounded-md bg-[#0E6B78] px-2.5 py-1 text-[14px] font-semibold text-white shadow-lg" style={{ left: drag.x + 12, top: drag.y + 8 }}>
@@ -353,10 +416,10 @@ function EquipCell({ patient: p, equipment, known, disabled, at, onPick }: { pat
   }, [open]);
   const ask = () => { const r = box.current!.getBoundingClientRect(); setOpen({ left: Math.max(8, Math.min(r.left - 20, window.innerWidth - 128)), top: Math.min(r.bottom + 2, window.innerHeight - equipment.length * 36 - 16) }); };
   return (
-    <span ref={box} className="relative grid w-10 shrink-0 place-items-center self-stretch">
-      <input type="checkbox" className={txBox} checked={!!now} disabled={disabled || !p.name.trim() || (none && !now)} aria-label={`${at} ${p.name || "환자"} 장비${now ? ` ${now.name}` : ""}`}
+    <span ref={box} className={`relative grid w-10 shrink-0 self-stretch ${now ? "grid-rows-[1fr_auto]" : ""}`}>
+      <label className={hit}><input type="checkbox" className={txBox} checked={!!now} disabled={disabled || !p.name.trim() || (none && !now)} aria-label={`${at} ${p.name || "환자"} 장비${now ? ` ${now.name}` : ""}`}
         title={none ? "설정에서 장비를 쓸 사람으로 지정되면 체크할 수 있어요" : now ? `${now.name} · ${HELP.equip}` : HELP.equip}
-        onChange={() => { if (now) onPick(undefined); else if (equipment.length === 1) onPick(equipment[0].id); else ask(); }} />
+        onChange={() => { if (now) onPick(undefined); else if (equipment.length === 1) onPick(equipment[0].id); else ask(); }} /></label>
       {now && <button type="button" disabled={disabled || equipment.length < 2} onClick={ask} title={equipment.length > 1 ? "눌러서 다른 장비로 바꾸기" : now.name} className="-mt-px w-10 truncate text-center text-[10px] font-semibold leading-[11px] text-[#1F6B43] enabled:hover:underline">{now.name}</button>}
       {open && (
         <span role="menu" aria-label="장비 고르기" style={open} className="fixed z-50 grid w-[7.5rem] gap-0.5 rounded-lg border border-[#A9D3B6] bg-white p-1 shadow-[0_10px_28px_rgb(16_38_58/0.22)]">

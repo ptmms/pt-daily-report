@@ -4,7 +4,7 @@ import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
 import { type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
-import { type Fixed, applyFixed, dowOf, fixedAt, followFixed } from "../fixed";
+import { EVERY, type Fixed, applyFixed, dowOf, fixedAt, fixedOf, followFixed, isOn } from "../fixed";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
 import { fromLast, readLast } from "../lib/lastStart";
@@ -152,11 +152,11 @@ export default function Report() {
       else {
         const last = await api<{ report: Row | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
         if (!live) return;
-        const n = pins.current.filter(f => f.dow === dowOf(date)).length, from = last.report && (last.report as Row & { work_date: string }).work_date;
+        const n = pins.current.filter(f => isOn(f, dowOf(date))).length, from = last.report && (last.report as Row & { work_date: string }).work_date;
         if ((from || n) && date >= today) {
           sync.current = { at: "", data: withOff(applyFixed(carryStart(last.report?.data), from, date, pins.current, config.lunch)) };
           setStart(sync.current.data);
-          setNote(`${from ? `내가 마지막에 보낸 ${dateKo(from)} 스케줄${n ? `과 ${WEEKDAYS[dowOf(date)]}요일에 고정한 환자 ${n}명` : ""}을` : `${WEEKDAYS[dowOf(date)]}요일에 고정한 환자 ${n}명을`} 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
+          setNote(`${from ? `내가 마지막에 보낸 ${dateKo(from)} 스케줄${n ? `과 ${WEEKDAYS[dowOf(date)]}요일에 들어가는 고정 환자 ${n}명` : ""}을` : `${WEEKDAYS[dowOf(date)]}요일에 들어가는 고정 환자 ${n}명을`} 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
         } else { sync.current = { at: "", data: withOff(emptyStart()) }; setStart(sync.current.data); }
       }
       setDirty({ start: !!ds || (!!remote && !map.start), end: !!de });
@@ -313,10 +313,11 @@ export default function Report() {
     const missed = syncMissed(end.missed, missedOf(s, config.lunch));
     if (JSON.stringify(missed) !== JSON.stringify(end.missed)) update<EndReport>("end", setEnd)({ ...end, missed });
   }
-  /** 고정을 풀거나(remove) 고정한다(add). 화면에 먼저 보이고, 저장하지 못하면 서버의 것으로 되돌린다. */
-  function savePin(remove: Fixed | null, add: Fixed | null) {
-    const is = (a: Fixed, b: Fixed | null) => !!b && a.dow === b.dow && a.time === b.time && a.name === b.name;
-    putPins([...pins.current.filter(f => !is(f, remove) && !is(f, add)), ...(add ? [add] : [])]);
+  /** 고정을 풀고(remove) 고정한다(add). 한꺼번에 저장한다. 화면에 먼저 보이고, 저장하지 못하면 서버의 것으로 되돌린다. */
+  function savePin(remove: Fixed[], add: Fixed[]) {
+    if (!remove.length && !add.length) return;
+    const is = (a: Fixed, l: Fixed[]) => l.some(b => a.dow === b.dow && a.time === b.time && a.name === b.name);
+    putPins([...pins.current.filter(f => !is(f, remove) && !is(f, add)), ...add]);
     setLoose(null);
     pinRow.current = pinRow.current.then(async () => {
       try { await api("/api/reports/fixed", { method: "PUT", keepalive: true, json: { remove, add } }); }
@@ -330,17 +331,22 @@ export default function Report() {
   const pin = {
     /** 지난 날짜에서는 고정을 바꾸지 않는다 */
     locked: date < today,
-    has: (t: string, name: string) => !!fixedAt(fixed, dow, start.interval, config.lunch, t, name),
-    toggle: (t: string, p: Patient) => {
-      const old = pinOf(t, p.name), name = p.name.trim();
-      savePin(old ?? null, old ? null : { dow, time: t, name, type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}) });
-      setMsg({ ok: old ? `${name}님의 ${dayText} 고정을 풀었어요` : `${name}님을 매주 ${dayText} ${t}에 고정했어요` });
+    dow,
+    of: (t: string, name: string) => { const l = fixedOf(fixed, start.interval, config.lunch, t, name); return { days: l.filter(f => f.dow !== EVERY).map(f => f.dow), daily: l.some(f => f.dow === EVERY) }; },
+    /** 고른 요일들이나 매일로 맞춘다. 이미 고정한 요일의 내용은 그대로 두고, 새로 고른 것은 지금 줄의 내용으로 넣는다. */
+    set: (t: string, p: Patient, to: { days: number[]; daily: boolean }) => {
+      const old = fixedOf(pins.current, now.current.start.interval, config.lunch, t, p.name), name = p.name.trim(), want = to.daily ? [EVERY] : to.days;
+      savePin(old.filter(f => !want.includes(f.dow)), want.filter(d => !old.some(f => f.dow === d)).map(d => ({ dow: d, time: t, name, type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}) })));
+      setMsg({ ok: to.daily ? `${name}님을 매일 ${t}에 고정했어요` : want.length ? `${name}님을 매주 ${[1, 2, 3, 4, 5, 6, 0].filter(d => want.includes(d)).map(d => WEEKDAYS[d]).join("·")}요일 ${t}에 고정했어요` : `${name}님의 고정을 풀었어요` });
     },
-    rename: (t: string, was: string, name: string) => { const old = pinOf(t, was); if (old && name.trim() && !pin.locked) savePin(old, { ...old, name: name.trim() }); },
+    rename: (t: string, was: string, name: string) => {
+      const old = pinOf(t, was), p = now.current.start.slots[t]?.find(x => x.name.trim() === name.trim());
+      if (old && name.trim() && !pin.locked) savePin([old], [{ ...old, name: name.trim(), ...(p ? { type: p.type } : {}) }]);
+    },
     removed: (t: string, name: string) => { const old = pinOf(t, name); if (old && !pin.locked) setLoose(old); },
   };
   const changeStart = (v: StartReport) => {
-    if (!pin.locked) for (const x of followFixed(pins.current, dow, start, v, config.lunch)) savePin(x.from, x.to);
+    if (!pin.locked) for (const x of followFixed(pins.current, dow, start, v, config.lunch)) savePin([x.from], [x.to]);
     update<StartReport>("start", setStart)(v);
     const was = JSON.stringify(missedOf(start, config.lunch)), next = JSON.stringify(missedOf(v, config.lunch));
     if (was === next) return;
@@ -417,7 +423,7 @@ export default function Report() {
     else submit();
   };
   return (
-    <main className="mx-auto max-w-[1240px] px-4 pb-24 pt-4 sm:px-6">
+    <main className="mx-auto max-w-[1272px] px-4 pb-24 pt-4 sm:px-6">
       <div className="flex flex-wrap items-start gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-[-0.02em]">{dateKo(date)}</h1>
@@ -477,12 +483,12 @@ export default function Report() {
 
       {editable && !(ahead && tab === "end") && (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#C9D6DE] bg-white/95 backdrop-blur">
-          <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+          <div className="mx-auto flex max-w-[1272px] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
             <p aria-live="polite" className={`text-[15px] ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
               {msg.error ?? msg.ok ?? (cur ? `${cur.submitted_at ? `${timeKo(cur.submitted_at)}에 처음 제출` : "엑셀로 넣은 보고"}${cur.edited_by ? `, ${cur.edited_by}님이 고침` : ""}` : "아직 제출하지 않았어요")}
             </p>
-            {loose && tab === "start" && <p role="status" className="flex flex-wrap items-center gap-2 text-[15px] text-[#4B3A8C]">{loose.name}님을 이날만 지웠어요. 다음 {dayText}에는 다시 들어가요.
-              <button type="button" onClick={() => { savePin(loose, null); setMsg({ ok: `${loose.name}님의 ${dayText} 고정을 풀었어요` }); }} className="rounded-md border border-[#B9AEE0] bg-white px-2.5 py-0.5 text-[14px] font-semibold hover:border-[#5B4BA8]">고정도 풀기</button></p>}
+            {loose && tab === "start" && <p role="status" className="flex flex-wrap items-center gap-2 text-[15px] text-[#4B3A8C]">{loose.name}님을 이날만 지웠어요. {loose.dow === EVERY ? "다른 날" : `다음 ${dayText}`}에는 다시 들어가요.
+              <button type="button" onClick={() => { savePin([loose], []); setMsg({ ok: `${loose.name}님의 ${loose.dow === EVERY ? "매일" : dayText} 고정을 풀었어요` }); }} className="rounded-md border border-[#B9AEE0] bg-white px-2.5 py-0.5 text-[14px] font-semibold hover:border-[#5B4BA8]">고정도 풀기</button></p>}
             <button onClick={press} disabled={busy || !loaded} className="ml-auto rounded-md bg-[#0E6B78] px-6 py-2.5 text-[16px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-50">
               {busy ? "보내는 중…" : cur ? "수정해서 다시 제출" : tab === "start" ? "시작 전 보고 제출" : "마감 보고 제출"}
             </button>

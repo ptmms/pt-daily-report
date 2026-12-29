@@ -125,6 +125,12 @@ CREATE TABLE IF NOT EXISTS journal_order (
   sort INTEGER NOT NULL
 );
 
+-- 팀장일지의 시각(HH:MM). 적은 것만 있다. 시각이 있는 일지는 시간순으로 맨 앞에 보인다.
+CREATE TABLE IF NOT EXISTS journal_time (
+  entry_id INTEGER PRIMARY KEY,
+  time TEXT NOT NULL
+);
+
 -- 일지를 실행했다고 체크한 날. 반복 일지는 날마다 따로 체크한다.
 CREATE TABLE IF NOT EXISTS journal_done (
   entry_id INTEGER NOT NULL,

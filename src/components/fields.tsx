@@ -1,6 +1,8 @@
 import { useId, type ReactNode } from "react";
 import { OTHER } from "../domain";
 
+/** 휴가와 반차 칸의 옅은 빗금. 전체스케줄과 현황판이 같이 쓴다. */
+export const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
 export const inputCls =
   "min-w-0 rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[15px] outline-none focus:border-[#0E6B78] focus:ring-2 focus:ring-[#0E6B78]/20 disabled:bg-[#F5F8FA]";
 
@@ -102,10 +104,11 @@ export function Boxes({ options, value, onChange, label, multiple, tone = "green
     onChange(multiple ? (on ? picked.filter(x => x !== o) : [...picked, o]) : on ? [] : [o]);
   };
   return (
-    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-0.5 gap-y-1" : "gap-x-3 gap-y-1.5"}`}>
+    <div role="group" aria-label={label} className={`flex flex-wrap items-center ${compact ? "gap-x-0" : "gap-x-2 gap-y-0.5"}`}>
       {options.map(o => (
         <span key={o} className={`inline-flex items-center ${compact ? "gap-0.5 pr-0.5" : "gap-1"}`}>
-          <label className={`inline-flex cursor-pointer items-center ${compact ? "gap-0.5" : "gap-1"} text-[14px] leading-none whitespace-nowrap ${chips?.[o] ? `rounded-md border px-2 py-1 ${chips[o]}` : ""}`}>
+          {/* 네모 밖(위아래와 옆의 빈 곳)을 눌러도 체크되게 칸을 넓힌다. 옆 칸과는 겹치지 않는다. */}
+          <label className={`inline-flex cursor-pointer items-center ${compact ? "gap-0.5" : "gap-1"} text-[14px] leading-none whitespace-nowrap ${chips?.[o] ? `mx-px rounded-md border px-2 py-1 ${chips[o]}` : `min-h-6 ${compact ? "px-px" : "px-0.5"}`}`}>
             <input type="checkbox" checked={picked.includes(o)} onChange={() => flip(o)} className={boxCls(tone)} aria-label={`${label} ${o}`} />
             <span className={picked.includes(o) ? TONE[tone].on : "text-[#3B5566]"}>{o}</span>
           </label>

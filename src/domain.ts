@@ -559,6 +559,10 @@ export function mergeStart(...all: [base: StartReport, theirs: StartReport, mine
   return { interval: mine.interval, halfAm: pick(base.halfAm, theirs.halfAm, mine.halfAm), halfPm: pick(base.halfPm, theirs.halfPm, mine.halfPm), lunchOn: pick(base.lunchOn, theirs.lunchOn, mine.lunchOn), slots };
 }
 
+/** 환자이름에 CPT 라고 적은 줄인가(대소문자·전각 상관없음). 전체스케줄에 옅은 빗금이 깔린다. */
+export const isCpt = (name: string) => /CPT/i.test(name.normalize("NFKC"));
+/** 이름에 CPT 를 적는 순간 입원이 골라진다. 그 뒤 직접 바꾼 구분은 다시 건드리지 않는다. */
+export const cptType = (was: string, name: string): { type?: "입원" } => (isCpt(name) && !isCpt(was) ? { type: "입원" } : {});
 /** 이름을 맞춰 볼 때 쓰는 값. 띄어쓰기 차이는 같은 사람으로 본다. */
 export const nameKey = (s: string) => s.replace(/\s+/g, "");
 /** 시작 전 보고에서 미실시로 체크한 환자를 마감 보고의 줄로. 같은 환자를 두 번 체크하면 BID(입원), 외래 환자는 몇 번을 체크해도 하루 한 줄이다. */
@@ -1055,7 +1059,10 @@ export function shiftJournal(e: JournalEntry, from: string, to: string): { date:
   }
   return { date, until: e.repeat_until && addDays(e.repeat_until, dayGap(e.work_date, date)) };
 }
-export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null; sort?: number | null; checked?: string[] };
+export type JournalEntry = { id: number; work_date: string; item: string; item_name: string; text: string; repeat: JournalRepeat; repeat_until: string | null; /** HH:MM. 적지 않았으면 비어 있다 */ time?: string | null; sort?: number | null; checked?: string[] };
+/** 하루 안의 일지 순서: 시각을 적은 것이 시간순으로 먼저, 그다음은 끌어서 정한 순서, 먼저 넣은 순서. */
+const minutesOf = (t?: string | null) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : 9999);
+export const byJournalTime = (a: JournalEntry, b: JournalEntry) => minutesOf(a.time) - minutesOf(b.time) || (a.sort ?? 1e9) - (b.sort ?? 1e9) || a.id - b.id;
 /** 월별 중점사항. state 는 보고 있는 달 기준: done(실행), carried(다음 달로 넘김), 없으면 아직. */
 export type Goal = { id: number; month: string; text: string; yearly: number; state: "done" | "carried" | null };
 /** YYYY-MM 에 n 달을 더한다. */
