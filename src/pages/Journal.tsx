@@ -290,10 +290,12 @@ export default function Journal() {
       </div>
       {notice && <p role="status" className="mt-2 rounded-md bg-[#E3F0F2] px-3 py-1.5 text-[14px] text-[#0B4F59]">{notice}</p>}
 
-      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 xl:grid-rows-[auto_1fr] ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
-        {/* 넓은 화면에서는 오른쪽 위, 좁은 화면에서는 달력 위에 놓인다. */}
-        <div className="min-w-0 xl:col-start-2 xl:row-start-1"><MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} /></div>
-        <div className="relative min-w-0 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+      <div className="mt-2">
+        <MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} />
+      </div>
+
+      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
+        <div className="relative min-w-0">
         <div role="separator" aria-orientation="vertical" aria-label="달력 너비" aria-valuemin={30} aria-valuemax={75} aria-valuenow={width || 62} tabIndex={0} title="끌어서 달력 너비를 바꿔요. 두 번 누르면 처음 너비로 돌아가요"
           onPointerDown={resize} onDoubleClick={() => { setWide(null); saveJournalWidth(0); }}
           onKeyDown={e => { const d = e.key === "ArrowLeft" ? -2 : e.key === "ArrowRight" ? 2 : 0; if (d) { e.preventDefault(); saveJournalWidth(Math.min(75, Math.max(30, (width || 62) + d))); } }}
@@ -309,7 +311,7 @@ export default function Journal() {
                   return (
                     <li key={e.id} data-entry={e.id} title={`${e.time ? `${e.time} ` : ""}${it.name}${e.text ? ` · ${e.text}` : ""}`} className={`flex overflow-hidden rounded-r border-l-[3px] text-[13px] leading-[1.45] ${(e.checked ?? []).includes(d) ? "line-through opacity-60" : ""}`} style={tint(it.color)}>
                       <span className="flex shrink-0 items-center justify-center overflow-hidden whitespace-nowrap py-px" style={{ ...tag(it.color, !!(e.text || e.time)), width: TAG_WIDTH }}>{emojiOf(e.item) ? <b className="emoji text-[14px] leading-[19px]">{it.name}</b> : <CellName name={it.name} />}</span>
-                      {(e.text || e.time) && <span className="min-w-0 flex-1 truncate px-1 py-px text-[#3B5566]">{e.time && <b className="mr-1 tabular-nums text-[#10263A]">{e.time}</b>}{e.text}</span>}
+                      {(e.text || e.time) && <span className={`min-w-0 flex-1 overflow-hidden whitespace-nowrap py-px text-[#3B5566] ${e.time ? "px-0.5 tracking-[-0.03em]" : "text-ellipsis px-1"}`}>{e.time && <b className="mr-0.5 text-[9.5px] font-semibold tracking-[-0.06em] tabular-nums text-[#10263A]">{e.time}</b>}{e.text}</span>}
                     </li>
                   );
                 })}
@@ -319,7 +321,7 @@ export default function Journal() {
         </Calendar>
         </div>
 
-        <section aria-label={`${title} 일지`} className="grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] xl:sticky xl:top-20 xl:col-start-2 xl:row-start-2">
+        <section aria-label={`${title} 일지`} className="grid gap-2.5 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] xl:sticky xl:top-20">
           <div>
             <h2 className="text-[18px] font-bold tracking-[-0.01em]">{title}</h2>
             {many && <p className="mt-1 max-h-24 overflow-y-auto text-[14px] text-[#4C6373]">{ranges.map(r => (r.start === r.end ? dateKo(r.start) : `${dateKo(r.start)} ~ ${dateKo(r.end)}`)).join(", ")}</p>}

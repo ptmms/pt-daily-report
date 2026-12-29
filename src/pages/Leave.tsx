@@ -347,7 +347,7 @@ export default function LeavePage() {
       </form>
 
       <div className="grid items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_13.5rem]">
-      <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} weekdayInTitle onSelect={pickDays} onRange={onRange} holiday={holidayOf}
+      <Calendar month={month} onMonth={setMonth} today={today} ranges={form.ranges} onSelect={pickDays} onRange={onRange} holiday={holidayOf}
         onMove={move} preview={(key, from, to) => { const l = everyRow.find(x => x.key === key); return l ? [moved(l, from, to)] : []; }}
         extra={<><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#EDB27C] bg-[#FFF9F2]" />내 휴가</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#E0D9F1] bg-[#F9F7FD]" />행사</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F4D7E4] bg-[#FEF8FB]" />생일</span><span className="inline-flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-[#F0E5BC] bg-[#FFFDF3]" />메모</span>{!!duty?.duties.length && <span className="inline-flex items-center gap-1.5"><span className="rounded border border-[#D3DEEC] bg-[#F7F9FC] px-1 text-[11px] leading-4 text-[#567195]">근무 이름</span>토요근무</span>}</>}>
         {d => {

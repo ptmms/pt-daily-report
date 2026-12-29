@@ -100,7 +100,8 @@ export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | 
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 /**
  * 그 업무를 하는 치료실(from)의 연간 평일 평균을 하지 않는 치료실(to)의 팀원에게 부여하는 항목.
- * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 첫째 자리까지 쓴다.
+ * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 둘째 자리까지 쓴다(점수는 소수 첫째 자리).
+ * from 은 이 항목의 「적용인원」에서 휴가자를 뺄 치료실이기도 하다(boardOff).
  */
 export const ROOM_FILL = {
   d3: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
@@ -111,6 +112,8 @@ export type FillKey = keyof typeof ROOM_FILL;
 export const FILL_KEYS = Object.keys(ROOM_FILL) as FillKey[];
 export const fillAvg = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 연간 평일 평균`;
 export const fillHow = (k: FillKey) => `${fillAvg(k)}을 ${ROOM_FILL[k].to.join("과 ")} 팀원에게 부여함`;
+/** 현황판 「적용인원」에서 휴가자를 뺄 치료실. 업무자동화와 점심시간 치료(더보기의 점심 줄 포함)는 운동치료실과 통증물리실(전기치료)만, 나머지는 모두 뺀다. */
+export const boardOff = (key: string, part: string) => !(FILL_KEYS.includes(key as FillKey) || key.startsWith("x:lunch")) || part === "운동치료실" || part === "통증물리실";
 export type Config = {
   journalItems: JournalItem[];
   /** 팀장일지 처음 항목의 판(JOURNAL_V) */
@@ -703,6 +706,8 @@ export type DayInput = {
   late?: Partial<Expected>;
   /** 이 치료실이 하지 않는 항목에 넣는 다른 치료실의 평균(fillOf). 현황판과 점수에만 쓴다. */
   fill?: Fill;
+  /** 팀장이 고치기 전의 평균. fill 과 다르면 고친 값이 들어가 있다. */
+  avg?: Fill;
 };
 export type Metrics = Record<string, number>;
 
@@ -748,8 +753,17 @@ export const boardPoints = (day: DayInput, cfg: Config): [string, number][] => (
 /** 항목 없이 저절로 붙는 점수의 이름 */
 export const DUTY_LABEL = { noStart: "업무 시작 전 보고 보내지 않음", noEnd: "업무 마감 보고 보내지 않음", noMissed: "미실시 없음" } as const;
 export type DutyKey = keyof typeof DUTY_LABEL;
+export const DUTY_KEYS = Object.keys(DUTY_LABEL) as DutyKey[];
+/** 팀장이 직접 정한 값을 board_scores 에 넣는 열쇠. duty:… 는 아래 세 줄, fill:… 은 평균을 대신하는 값이다. */
+export const dutyId = (k: DutyKey) => `duty:${k}`;
+export const fillId = (k: FillKey) => `fill:${k}`;
+/** 하루의 횟수: 팀장이 정한 값이 있으면 그 값, 없으면 저절로 센 값(autoDuties) */
+export function duties(day: DayInput, cfg: Config): Record<DutyKey, number> {
+  const auto = autoDuties(day, cfg);
+  return Object.fromEntries(DUTY_KEYS.map(k => [k, day.board?.[dutyId(k)] ?? Number(auto[k])])) as Record<DutyKey, number>;
+}
 /** 보고를 안 냈거나 늦게 냈거나 미실시가 없는 날인가. 휴가인 날은 미제출을 보지 않는다. */
-export function duties(day: DayInput, cfg: Config): Record<DutyKey, boolean> {
+export function autoDuties(day: DayInput, cfg: Config): Record<DutyKey, boolean> {
   const due = day.leave ? undefined : day.expected;
   return {
     noStart: !!due?.start && (!day.start || !!day.late?.start),
@@ -773,7 +787,7 @@ export function roomFills(rows: RoomDay[], cfg: Config): Fills {
       const at = r.work_date.slice(0, 4), s = sums.get(at);
       if (s) { s[0] += r[k]; s[1] += r.n; } else sums.set(at, [r[k], r.n]);
     }
-    return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, round1(s[0] / s[1])]))];
+    return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, Math.round((s[0] / s[1]) * 100 + 1e-7) / 100]))];
   })) as Fills;
 }
 /**
@@ -789,6 +803,9 @@ export function fillOf(fills: Fills | undefined, date: string, m: { part: string
   }
   return Object.keys(out).length ? out : undefined;
 }
+/** 평균을 부여한 항목에 팀장이 고친 값(board_scores 의 fill:…)이 있으면 그 값을 쓴다. */
+export const fixFill = (fill: Fill | undefined, board: Record<string, number> | undefined): Fill | undefined =>
+  fill && board ? Object.fromEntries(Object.entries(fill).map(([k, v]) => [k, board[fillId(k as FillKey)] ?? v])) : fill;
 /** 현황판에 적는 수치: 보고에 적은 건수에 부여한 평균(fill)을 넣은 것 */
 export const boardMetrics = (day: DayInput, cfg: Config): Metrics => ({ ...metrics(day, cfg), ...day.fill });
 
@@ -807,7 +824,7 @@ export function itemPoints(day: DayInput, cfg: Config): Record<string, number> {
   put("incident", (e?.incidents ?? []).reduce((n, i) => n + (w.incident[i.kind] ?? 0), 0));
   for (const it of cfg.items) put(`custom:${it.id}`, (m[`custom:${it.id}`] ?? 0) * it.weight);
   for (const [k, v] of boardPoints(day, cfg)) put(k, v);
-  for (const [k, on] of Object.entries(duties(day, cfg))) if (on) put(k, w[k as DutyKey]);
+  for (const [k, n] of Object.entries(duties(day, cfg))) put(k, n * w[k as DutyKey]);
   return out;
 }
 export const score = (day: DayInput, cfg: Config) => round1(Object.values(itemPoints(day, cfg)).reduce((a, b) => a + b, 0));

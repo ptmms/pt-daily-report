@@ -4,7 +4,7 @@ import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TY
 import SameGear, { type GearUser } from "./SameGear";
 import SameName from "./SameName";
 import Tip from "./Tip";
-import { boxCls } from "./fields";
+import { boxCls, useSure } from "./fields";
 
 const typeBox = boxCls("pink");
 const txBox = boxCls("green");
@@ -204,6 +204,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     window.addEventListener("pointercancel", end); window.addEventListener("keydown", esc);
   };
 
+  const sure = useSure();
   const removePatient = (t: string, i: number) => { pin?.removed(t, listOf(t)[i].name); setSlot(t, listOf(t).filter((_, j) => j !== i)); };
 
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -300,7 +301,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                     onChange={e => setPatient(s.time, i, { missed: e.target.checked || undefined })} />
                 </label>
               )}
-              <button type="button" onClick={() => removePatient(s.time, i)} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
+              <button type="button" onClick={() => sure(() => removePatient(s.time, i))} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
                 aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-6 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
             </div>
           ))}

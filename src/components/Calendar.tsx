@@ -10,8 +10,6 @@ const addMonths = (m: string, n: number) => {
 const gap = (a: string, b: string) => Math.abs((Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7)));
 const between = (a: string, b: string): DateRange => (a <= b ? { start: a, end: b } : { start: b, end: a });
 const MORE = 3;
-/** 요일 줄 높이. 달 하나가 나머지 높이를 꽉 채운다. */
-const HEAD = 32;
 
 /**
  * 위아래로 끝없이 이어지는 달력(휴가, 팀장일지). 화면에 남은 높이에 맞춰 한 달이 한눈에 들어온다. 칸이 넘치면 칸 안에서만 스크롤한다.
@@ -19,9 +17,7 @@ const HEAD = 32;
  * 누르면 하루, 끌면 이어진 날, Ctrl 을 누른 채 누르거나 끌면 떨어진 날까지 더 고른다. 칸 안의 내용은 children 이 그린다.
  * 내용에 data-entry(id) 를 붙이면 끌어서 다른 날로 옮기고, Ctrl 을 누른 채 놓으면 복사한다(onMove).
  */
-export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, holiday, children, extra, weekdayInTitle }: {
-  /** 요일을 맨 위 줄 대신 달마다의 제목 줄(「1월 2027년」)에 적어, 그만큼 날짜 칸을 높인다(휴가). */
-  weekdayInTitle?: boolean;
+export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, holiday, children, extra }: {
   /** 지금 보고 있는 달. 스크롤하면 onMonth 로 알리고, 밖에서 바꾸면 그 달로 옮겨 간다. */
   month: string; onMonth: (m: string) => void; today: string;
   ranges: DateRange[]; onSelect: (ranges: DateRange[], date: string) => void;
@@ -37,8 +33,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   const [span, setSpan] = useState(() => ({ a: addMonths(month, -2), b: addMonths(month, 3) }));
   const [live, setLive] = useState<DateRange[] | null>(null);
   const [drop, setDrop] = useState<{ ranges: DateRange[]; copy: boolean } | null>(null);
-  const top = weekdayInTitle ? 0 : HEAD;
-  const box = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const seen = useRef(""), target = useRef<string | null>(month);
   // 위쪽에 달이 더해지거나 칸이 커져도 보던 주가 그 자리에 있게 한다.
   const anchor = useRef<{ week: string; top: number } | null>(null);
@@ -51,13 +46,13 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   const [height, setHeight] = useState(480);
   useLayoutEffect(() => {
     // 달력 위에 무엇이 얼마나 있든, 달력 끝이 화면 아래 끝에 맞게 한다.
-    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(380, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - (weekdayInTitle ? 16 : 28))))); };
+    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(380, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - 16)))); };
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(document.body);
     window.addEventListener("resize", measure);
     return () => { seen.disconnect(); window.removeEventListener("resize", measure); };
-  }, [weekdayInTitle]);
+  }, []);
 
   // 화면, 달력, 날짜 칸이 따로 스크롤된다. 넘치는 칸 위에서는 칸만 움직이고, 끝에 닿아도 달력으로 넘기지 않는다.
   useEffect(() => {
@@ -94,7 +89,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
     if (target.current) {
       const r = el.querySelector<HTMLElement>(`[data-block="${target.current}"]`);
       if (!r) return;
-      el.scrollTop = r.offsetTop - (head.current?.offsetHeight ?? 0);
+      el.scrollTop = r.offsetTop;
       seen.current = target.current; target.current = null;
       note();
     } else if (anchor.current) {
@@ -104,7 +99,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   }
   /** 맨 위에 보이는 주를 기억하고, 화면 가운데쯤에 있는 달을 돌려준다. */
   function note() {
-    const el = box.current!, top = el.scrollTop + (head.current?.offsetHeight ?? 0), mid = top + el.clientHeight * 0.4;
+    const el = box.current!, top = el.scrollTop, mid = top + el.clientHeight * 0.4;
     const rows = [...el.querySelectorAll<HTMLElement>("[data-week]")];
     const at = (y: number) => rows.find(r => r.offsetTop + r.offsetHeight > y) ?? rows[rows.length - 1];
     const t = at(top);
@@ -139,7 +134,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
     const tick = () => {
       const el = box.current;
       if (el && on) {
-        const r = el.getBoundingClientRect(), top = r.top + (head.current?.offsetHeight ?? 0), v = y < top + 28 ? -9 : y > r.bottom - 28 ? 9 : 0;
+        const r = el.getBoundingClientRect(), top = r.top, v = y < top + 28 ? -9 : y > r.bottom - 28 ? 9 : 0;
         if (v) { el.scrollTop += v; look(Math.min(Math.max(x, r.left + 4), r.left + el.clientWidth - 4), Math.min(Math.max(y, top + 4), r.bottom - 20)); }
       }
       frame = requestAnimationFrame(tick);
@@ -214,26 +209,22 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
         <div className="ml-auto flex flex-wrap items-center gap-3 text-[14px] text-[#5B7180]">{extra}</div>
       </div>
       <div ref={box} onScroll={onScroll} style={{ height }} className="@container relative overflow-auto overscroll-contain border border-[#DCE5EA] bg-[#DDE6EB] [overflow-anchor:none]">
-        {!weekdayInTitle && <div ref={head} className="sticky top-0 z-10 grid min-w-[42rem] grid-cols-7 border-x-8 border-[#F7FAFB] bg-[#F7FAFB] shadow-[0_1px_0_#DCE5EA]">
-          {WEEKDAYS.map((w, i) => <div key={w} style={{ height: HEAD }} className={`grid place-items-center text-[14px] font-semibold ${dayColor(i)}`}>{w}</div>)}
-        </div>}
         <div className="min-w-[42rem] select-none px-2" onPointerDown={down} onClickCapture={e => { if (moved.current) { moved.current = false; e.stopPropagation(); } }}>
           {months.map(({ m, weeks }) => {
             const far = gap(m, today);
             const tone = !far ? "bg-white" : far % 2 ? "bg-[#EDF2F9]" : "bg-[#F7F2E8]", hover = !far ? "hover:bg-[#F4F9FA]" : far % 2 ? "hover:bg-[#E3EBF5]" : "hover:bg-[#F1EADB]";
             return (
-              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} style={{ height: height - top - 2 }} className="py-1">
+              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} style={{ height: height - 2 }} className="py-1">
                 <div className={`flex h-full flex-col overflow-hidden rounded-lg border shadow-[0_2px_6px_rgb(16_38_58/0.10)] ${tone} ${far ? "border-[#C3D0D8]" : "border-[#0E6B78]"}`}>
-                  {weekdayInTitle ? <div title={far ? undefined : "이번 달"} className={`grid shrink-0 grid-cols-7 items-center ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
+                  {/* 요일은 달마다의 제목 줄에 적어 그만큼 날짜 칸을 높인다. */}
+                  <div title={far ? undefined : "이번 달"} className={`grid shrink-0 grid-cols-7 items-center ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
                     {WEEKDAYS.map((w, i) => (
                       <div key={w} className={`flex min-w-0 items-baseline py-0.5 ${i ? "" : "gap-1.5 pl-3"}`}>
                         {!i && <><b className="shrink-0 text-[17px] tracking-[-0.02em]">{Number(m.slice(5))}월</b><span className="shrink-0 text-[14px] opacity-85 @max-4xl:hidden">{Number(m.slice(0, 4))}년</span></>}
                         <span className={`flex-1 text-center text-[14px] font-semibold ${i === 0 ? "text-[#FFC9C2]" : i === 6 ? "text-[#CFE0FF]" : ""}`}>{w}</span>
                       </div>
                     ))}
-                  </div> : <p className={`flex shrink-0 items-baseline gap-2 px-3 py-0.5 ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
-                    <b className="text-[17px] tracking-[-0.02em]">{Number(m.slice(5))}월</b><span className="text-[14px] opacity-85">{Number(m.slice(0, 4))}년{!far && " · 이번 달"}</span>
-                  </p>}
+                  </div>
                   {weeks.map((week, w) => (
                     <div key={w} data-week={`${m}.${w}`} data-month={m} className="grid min-h-0 flex-1 grid-cols-7 grid-rows-[minmax(0,1fr)]">
                       {week.map((d, i) => {

@@ -1,5 +1,5 @@
 // 내 이력의 하루하루. 화면과 엑셀이 같이 쓴다.
-import { type ActivityMark, type Config, type DayInput, type EndReport, type Fills, type Half, type HalfLeave, type Leave, type StartReport, activityPoints, datesBetween, fee, fillOf, halfOf, isLate, metrics, onLeave, reportExpected, score, withHalf } from "../domain";
+import { type ActivityMark, type Config, type DayInput, type EndReport, type Fills, type Half, type HalfLeave, type Leave, type StartReport, activityPoints, datesBetween, fee, fillOf, fixFill, halfOf, isLate, metrics, onLeave, reportExpected, score, withHalf } from "../domain";
 import type { Me } from "./session";
 
 export type HistoryRow = { work_date: string; kind: "start" | "end"; data: unknown; submitted_at: string; updated_at: string; edited_by: string };
@@ -11,7 +11,7 @@ export function historyDays(r: HistoryData, from: string, to: string, me: Pick<M
   const at = new Map(r.reports.map(x => [`${x.work_date}|${x.kind}`, x])), worked = new Set(r.worked), att = new Map(r.attendance.map(a => [a.work_date, a.score])), marks = new Map(r.activities.map(a => [a.work_date, a])), board = new Map<string, Record<string, number>>();
   for (const b of r.board) board.set(b.work_date, { ...board.get(b.work_date), [b.item_id]: b.value });
   return datesBetween(from, to).flatMap(d => {
-    const s = at.get(`${d}|start`), e = at.get(`${d}|end`), half = halfOf(r.halves, me.id, d), leave = onLeave(r.leaves, me.id, d), expected = withHalf(reportExpected(d, { role: me.role, created_at: r.created_at }, worked), half), fill = fillOf(r.fills, d, { ...me, created_at: r.created_at }, { worked, leave, ended: !!e });
+    const s = at.get(`${d}|start`), e = at.get(`${d}|end`), half = halfOf(r.halves, me.id, d), leave = onLeave(r.leaves, me.id, d), expected = withHalf(reportExpected(d, { role: me.role, created_at: r.created_at }, worked), half), fill = fixFill(fillOf(r.fills, d, { ...me, created_at: r.created_at }, { worked, leave, ended: !!e }), board.get(d));
     if (!s && !e && !leave && !half && !fill && !(d <= today && expected && (expected.start || expected.end))) return [];
     const day: DayInput = { start: s?.data as StartReport, end: e?.data as EndReport, attendance: att.get(d), board: board.get(d), activity: activityPoints(marks.get(d), e?.data), part: me.part, fill, leave, expected, late: { start: !!s && isLate(s), end: !!e && isLate(e) } };
     return [{ date: d, s, e, day, half, m: metrics(day, cfg), fee: fee(day, cfg), score: score(day, cfg) }];

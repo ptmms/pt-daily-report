@@ -2,7 +2,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { LIMIT_DEFAULT } from "../src/noshow";
 import { applyDefaults, keepDefaults, readDefaults, renewDefaults } from "./defaults";
-import { type Config, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, FILL_KEYS, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type Config, type EndReport, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, ROOM_FILL, dutyId, fillId, metrics, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -1126,7 +1126,18 @@ app.delete("/admin/instructions/:id", async c => {
 app.put("/admin/reports/:memberId/:date/:kind", async c => {
   const { date, kind } = c.req.param(), memberId = Number(c.req.param("memberId"));
   if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
-  const row = await saveReport(c.env.DB, date, memberId, kind, (await body(c)).data, c.get("me").name);
+  const b = await body(c), db = c.env.DB;
+  // 다른 치료실의 평균이 들어가는 항목을 고치면, 고친 값이 평균 대신 현황판과 점수에 들어간다. 항목을 삭제하면(toAvg) 다시 평균이다.
+  const read = kind === "end" ? await db.batch<{ v: string }>([
+    db.prepare("SELECT data v FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'end'").bind(date, memberId),
+    db.prepare("SELECT part v FROM members WHERE id = ?").bind(memberId),
+  ]) : null;
+  const row = await saveReport(db, date, memberId, kind, b.data, c.get("me").name);
+  if (read) {
+    const cfg = await readConfig(db), part = read[1].results[0]?.v ?? "", was = metrics({ end: read[0].results[0] ? JSON.parse(read[0].results[0].v) : null }, cfg), is = metrics({ end: (b.data ?? {}) as EndReport }, cfg);
+    const fixed = FILL_KEYS.filter(k => (b.toAvg === k || was[k] !== is[k]) && (ROOM_FILL[k].to as readonly string[]).includes(part));
+    if (fixed.length) await db.batch(fixed.map(k => (b.toAvg === k ? dropBoard : putBoard)(db, date, memberId, fillId(k), is[k])));
+  }
   return c.json({ report: row ? parseRow(row) : null });
 });
 
@@ -1137,6 +1148,7 @@ app.delete("/admin/reports/:memberId/:date/:kind", leaderOnly, async c => {
   const id = Number(c.req.param("memberId")), db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM reports WHERE member_id = ? AND work_date = ? AND kind = ?").bind(id, date, kind),
+    ...(kind === "end" ? FILL_KEYS.map(k => dropBoard(db, date, id, fillId(k))) : []),
     ...(kind === "start" ? [dropUses(c.env.DB, date, id), db.prepare("DELETE FROM own_starts WHERE member_id = ? AND work_date = ?").bind(id, date)] : []),
   ]);
   return c.json({ ok: true });
@@ -1157,21 +1169,25 @@ app.put("/admin/attendance/:memberId/:date", async c => {
   return c.json({ ok: true });
 });
 
-// 현황판 추가 항목의 값 한 칸. 비우면 지운다.
+const putBoard = (db: D1Database, date: string, id: number, item: string, value: number) =>
+  db.prepare("INSERT INTO board_scores (work_date, member_id, item_id, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(work_date, member_id, item_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(date, id, item, value, now());
+const dropBoard = (db: D1Database, date: string, id: number, item: string) => db.prepare("DELETE FROM board_scores WHERE work_date = ? AND member_id = ? AND item_id = ?").bind(date, id, item);
+// 현황판 추가 항목의 값 한 칸. 비우면 지운다. 「보고 보내지 않음·미실시 없음」(duty:…, 팀장만)과 평균을 대신하는 값(fill:…)도 여기에 둔다.
 app.put("/admin/board-score/:memberId/:date/:item", async c => {
   const { date, item } = c.req.param(), memberId = Number(c.req.param("memberId")), db = c.env.DB;
   if (!isDate(date)) return bad(c, "날짜가 잘못됐어요");
-  const b = await body(c);
+  const b = await body(c), duty = DUTY_KEYS.some(k => dutyId(k) === item), fixed = duty || FILL_KEYS.some(k => fillId(k) === item);
+  if (duty && !c.get("leader")) return bad(c, "팀장만 고칠 수 있어요", 403);
   if (b.value === null || b.value === "") {
-    await db.prepare("DELETE FROM board_scores WHERE work_date = ? AND member_id = ? AND item_id = ?").bind(date, memberId, item).run();
+    await dropBoard(db, date, memberId, item).run();
     return c.json({ ok: true });
   }
   const value = Number(b.value);
   if (typeof b.value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1000) return bad(c, "숫자로 적어 주세요(−1000~1000)");
-  if (!(await readConfig(db)).boardItems.some(x => x.id === item)) return bad(c, "설정에서 지운 항목이에요", 404);
+  if (fixed ? value < 0 || (duty && (value > 9 || !Number.isInteger(value))) : false) return bad(c, duty ? "0부터 9까지의 횟수로 적어 주세요(0은 없음)" : "0 이상으로 적어 주세요");
+  if (!fixed && !(await readConfig(db)).boardItems.some(x => x.id === item)) return bad(c, "설정에서 지운 항목이에요", 404);
   if (!(await db.prepare("SELECT 1 FROM members WHERE id = ?").bind(memberId).first())) return bad(c, "없는 팀원이에요", 404);
-  await db.prepare("INSERT INTO board_scores (work_date, member_id, item_id, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(work_date, member_id, item_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(date, memberId, item, value, now()).run();
+  await putBoard(db, date, memberId, item, value).run();
   return c.json({ ok: true });
 });
 

@@ -80,16 +80,16 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
 
   const label = `${Number(month.slice(5))}월`;
   return (
-    <section aria-label={`${label} 중점사항`} className="@container grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg bg-white px-3 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
+    <section aria-label={`${label} 중점사항`} className="grid gap-2 rounded-lg bg-white px-3 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="text-[17px] font-bold tracking-[-0.01em]">월별 중점사항 <span className="ml-1 text-[15px] font-normal text-[#4C6373]">{label}</span></h2>
-        {canEdit && <form onSubmit={add} className="flex w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 @2xl:contents">
+        {canEdit && <form onSubmit={add} className="contents">
           <input aria-label="중점사항 내용" placeholder="중점사항을 적어 주세요" value={text} onChange={e => setText(e.target.value)} maxLength={200}
-            className={`${inputCls} min-w-40 flex-1 py-1 text-[15px] @2xl:w-[30%] @2xl:flex-none`} />
-          <label className="inline-flex shrink-0 items-center gap-1.5 text-[14px] text-[#3B5566]">
+            className={`${inputCls} w-full py-1 text-[15px] sm:w-[30%]`} />
+          <label className="inline-flex items-center gap-1.5 text-[14px] text-[#3B5566]">
             <input type="checkbox" checked={yearly} onChange={e => setYearly(e.target.checked)} className="h-4 w-4 accent-[#0E6B78]" />매년 반복
           </label>
-          <button disabled={busy} className="shrink-0 rounded-md bg-[#0E6B78] px-4 py-1 text-[15px] font-semibold text-white disabled:opacity-50">확인</button>
+          <button disabled={busy} className="rounded-md bg-[#0E6B78] px-4 py-1 text-[15px] font-semibold text-white disabled:opacity-50">확인</button>
         </form>}
         {msg.error ? <span role="alert" className="text-[14px] text-[#A42A22]">{msg.error}</span> : msg.ok ? <span role="status" className="text-[14px] text-[#0B6B4F]">{msg.ok}</span> : null}
       </div>
@@ -97,7 +97,7 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
       {goals === null ? <p className="text-[14px] text-[#5B7180]">{msg.error ? "불러오지 못했어요." : "불러오는 중…"}</p>
         : !goals.length ? <p className="text-[14px] text-[#7C93A2]">이 달에 적은 중점사항이 없어요.</p>
         : (
-          <ul ref={drag.box.ref} onClickCapture={drag.box.onClickCapture} className="grid max-h-[14.25rem] grid-cols-[minmax(0,1fr)] gap-1.5 overflow-y-auto @2xl:max-h-[4.875rem] @2xl:grid-cols-3 @5xl:grid-cols-4">
+          <ul ref={drag.box.ref} onClickCapture={drag.box.onClickCapture} className="grid max-h-[4.875rem] gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [@media(max-height:760px)]:max-h-9">
             {drag.order.flatMap(k => goals.find(g => String(g.id) === k) ?? []).map(g => {
               const done = g.state === "done", carried = g.state === "carried", key = String(g.id);
               if (editing?.id === g.id) return (

@@ -5,6 +5,7 @@ import { type Book, type Cell, tableSheet } from "./xl/book";
 import {
   type Config, type EndReport, boardKey, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
+  duties,
 } from "../domain";
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
 
@@ -87,10 +88,11 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
     const day = idx.get(date, mem.id);
     const has = !!(day.start || day.end || day.attendance != null);
     if (!has && !day.board && !day.fill && !day.leave && !day.expected?.start && !day.expected?.end) continue;
-    const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
+    const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg), duty = duties(day, cfg);
     const memo = day.leave ? "휴가" : [
-      day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
-      day.expected?.end && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
+      // 팀장이 「보내지 않음」을 없음으로 고친 날은 적지 않는다.
+      day.expected?.start && !!duty.noStart && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
+      day.expected?.end && !!duty.noEnd && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
     ].filter(Boolean).join(", ");
     daily.push([date, mem.part, mem.name, ...vals, f, s, memo]);
     detail.push(...detailRows(date, mem.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, cfg));

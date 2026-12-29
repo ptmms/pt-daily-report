@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
+import { type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, fixFill, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -103,7 +103,7 @@ export function dayIndex(d: RangeData, future = true) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.fill = fillOf(d.fills, date, m, { worked, leave: x.leave, ended: !!x.end }); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
+      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.avg = fillOf(d.fills, date, m, { worked, leave: x.leave, ended: !!x.end }); x.fill = fixFill(x.avg, x.board); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
       return x;
     },
   };

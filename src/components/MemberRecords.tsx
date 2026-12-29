@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type EndReport, type Member, PARTS, PART_COLOR, addDays, dateKo, normalizeEnd, normalizeStart, schedulePatients, timeKo } from "../domain";
+import { DUTY_KEYS, DUTY_LABEL, autoDuties, dutyId, type EndReport, type Member, PARTS, PART_COLOR, addDays, dateKo, normalizeEnd, normalizeStart, schedulePatients, timeKo } from "../domain";
 import { type ReportRow, dayIndex, useRange } from "../lib/adminData";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
+import { SURE } from "./fields";
 
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-40";
 const danger = "rounded-md border border-[#E3C3C0] bg-white px-3 py-1.5 text-[14px] font-medium text-[#A42A22] hover:bg-[#FDECEA] disabled:opacity-40";
@@ -10,10 +11,10 @@ type Kind = "start" | "end";
 const NAME: Record<Kind, string> = { start: "시작 전 보고", end: "마감 보고" };
 
 /** 숫자 한 칸. 칸을 벗어나거나 Enter 를 치면 저장하고, 비우면 지운다. */
-function Score({ label, value, onSave }: { label: string; value: number | undefined; onSave: (v: number | null) => void }) {
+function Score({ label, value, hint = "점수", onSave }: { label: string; /** 비었을 때 옅게 보이는 글 */ hint?: string; value: number | undefined; onSave: (v: number | null) => void }) {
   return (
     <label className="inline-flex items-center gap-1.5 text-[14px] font-medium">{label}
-      <input key={value ?? ""} inputMode="decimal" defaultValue={value ?? ""} placeholder="점수" maxLength={8} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+      <input key={value ?? ""} inputMode="decimal" defaultValue={value ?? ""} placeholder={hint} maxLength={8} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
         onBlur={e => { const raw = e.target.value.trim().replace(/^[−–]/, "-"); if (raw !== String(value ?? "")) onSave(raw === "" ? null : Number(raw)); }}
         className="h-8 w-20 rounded-md border border-[#C9D6DE] bg-white px-2 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
     </label>
@@ -42,7 +43,7 @@ export default function MemberRecords({ member, first, dates, editor, onSaved, o
     try { await fn(); setMsg({ ok }); saved(); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   }
   const remove = (kind: Kind) => {
-    if (!confirm(`${member.name}님의 ${dateKo(date)} ${NAME[kind]}를 모두 지울까요?\n현황판·통계·전체스케줄에서도 빠지고, 이 화면에서는 되돌릴 수 없어요.`)) return;
+    if (!confirm(`${SURE}\n${member.name}님의 ${dateKo(date)} ${NAME[kind]} 전체가 지워져요. 현황판·통계·전체스케줄에서도 빠지고, 이 화면에서는 되돌릴 수 없어요.`)) return;
     run(() => api(`/api/admin/reports/${member.id}/${date}/${kind}`, { method: "DELETE" }), `${NAME[kind]}를 지웠어요`); setOpen("");
   };
   const number = (path: string, body: (v: number | null) => object, name: string) => (v: number | null) => {
@@ -75,7 +76,8 @@ export default function MemberRecords({ member, first, dates, editor, onSaved, o
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg bg-[#FBF8EF] px-4 py-2.5">
             <Score key={`a${date}`} label="근태 점수" value={day.attendance ?? undefined} onSave={number(`/api/admin/attendance/${member.id}/${date}`, score => ({ score }), "근태 점수")} />
             {data.config.boardItems.map(it => <Score key={`${it.id}${date}`} label={it.label} value={day.board?.[it.id]} onSave={number(`/api/admin/board-score/${member.id}/${date}/${encodeURIComponent(it.id)}`, value => ({ value }), it.label)} />)}
-            <span className="text-[13px] text-[#7A6B3E]">칸을 비우면 지워져요</span>
+            {DUTY_KEYS.filter(k => data.config.weights[k]).map(k => <Score key={`${k}${date}`} label={DUTY_LABEL[k]} hint={String(Number(autoDuties(day, data.config)[k]))} value={day.board?.[dutyId(k)]} onSave={number(`/api/admin/board-score/${member.id}/${date}/${encodeURIComponent(dutyId(k))}`, value => ({ value }), DUTY_LABEL[k])} />)}
+            <span className="text-[13px] text-[#7A6B3E]">칸을 비우면 지워져요. 보내지 않음·미실시 없음은 1이 있음, 0이 없음이고, 비우면 저절로 센 값이에요</span>
           </div>
           {(["start", "end"] as Kind[]).map(kind => {
             const row = kind === "start" ? day.startRow : day.endRow, ahead = kind === "end" && date > today;
