@@ -2,11 +2,12 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { LIMIT_DEFAULT } from "../src/noshow";
 import { applyDefaults, keepDefaults, readDefaults, renewDefaults } from "./defaults";
-import { type Config, type EndReport, type Fills, type RoomDay, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, ROOM_FILL, dutyId, fillId, metrics, roomFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type Config, type EndReport, type Fills, type DoneRow, type Leave, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, dutyId, fillId, metrics, isWorkday, meanFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
 import { EVERY, FIXED_MAX, type Fixed, applyFixed } from "../src/fixed";
+import { type Loaded, cleanLoaded } from "../src/lib/schedule";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
 import { compRoutes } from "./comp";
@@ -146,16 +147,22 @@ const journalAccess: MiddlewareHandler<Env> = async (c, next) =>
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
 
 /**
- * 하지 않는 치료실에 넣을 평균(ROOM_FILL). 연간 평균이라 기간이 걸친 해를 1월 1일부터 읽되, 올해는 오늘까지만 읽는다. 팀장의 보고는 평균에서 뺀다.
+ * 날마다의 평균(meanFills). 기간의 마감 보고에서 사람마다의 건수만 읽는다. 앞날은 넣지 않는다.
  * 점심은 줄 수를 세되, 외래환자는 이름이 같으면 하루 한 번이다(onceOut 과 같은 기준).
  */
 async function readFills(db: D1Database, from: string, to: string, cfg: Config): Promise<Fills> {
-  if (!FILL_KEYS.some(k => cfg.roomFill[k])) return roomFills([], cfg);
+  const end = [to, todayKst()].sort()[0];
+  if (end < from || !FILL_KEYS.some(k => cfg.roomFill[k])) return meanFills([], [], [], new Set(), cfg);
   const name = "CASE WHEN j.type = 'object' THEN REPLACE(COALESCE(json_extract(j.value, '$.name'), ''), ' ', '') ELSE '' END";
-  const { results } = await db.prepare(`SELECT r.work_date, m.part, COUNT(*) n, SUM(CAST(COALESCE(json_extract(r.data, '$.d3'), 0) AS REAL)) d3, SUM(CAST(COALESCE(json_extract(r.data, '$.tetrax'), 0) AS REAL)) tetrax,
-    SUM((SELECT COUNT(DISTINCT CASE WHEN ${name} = '' THEN NULL WHEN json_extract(j.value, '$.type') = '외래' THEN ${name} ELSE '#' || j.key END) FROM json_each(r.data, '$.lunch') j)) lunch
-    FROM reports r JOIN members m ON m.id = r.member_id WHERE r.kind = 'end' AND m.role <> 'leader' AND r.work_date BETWEEN ? AND ? GROUP BY r.work_date, m.part`).bind(`${from.slice(0, 4)}-01-01`, [`${to.slice(0, 4)}-12-31`, todayKst()].sort()[0]).all<RoomDay>();
-  return roomFills(results, cfg);
+  const [r, m, l, w] = await db.batch([
+    db.prepare(`SELECT r.work_date, r.member_id, CAST(COALESCE(json_extract(r.data, '$.d3'), 0) AS REAL) d3, CAST(COALESCE(json_extract(r.data, '$.tetrax'), 0) AS REAL) tetrax,
+      (SELECT COUNT(DISTINCT CASE WHEN ${name} = '' THEN NULL WHEN json_extract(j.value, '$.type') = '외래' THEN ${name} ELSE '#' || j.key END) FROM json_each(r.data, '$.lunch') j) lunch, COALESCE(json_extract(r.data, '$.lunchDuty'), 0) duty
+      FROM reports r WHERE r.kind = 'end' AND r.work_date BETWEEN ? AND ?`).bind(from, end),
+    db.prepare("SELECT id, part, role, active, created_at FROM members"),
+    db.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(end, from),
+    db.prepare("SELECT DISTINCT work_date FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, end),
+  ]);
+  return meanFills(r.results as DoneRow[], m.results as { id: number; part: string; role: string; active: number; created_at: string }[], l.results as Leave[], new Set((w.results as { work_date: string }[]).map(x => x.work_date)), cfg);
 }
 async function readConfig(db: D1Database) {
   const r = await db.prepare("SELECT value FROM app_config WHERE key = 'config'").first<{ value: string }>();
@@ -895,6 +902,7 @@ app.put("/reports/:date/:kind", async c => {
     if ((old?.updated_at ?? "") !== b.base) return bad(c, "그 사이 다른 화면에서 보고가 바뀌었어요", 409);
   }
   const row = await saveReport(c.env.DB, date, c.get("me").id, kind, b.data, "", typeof b.base === "string");
+  if (kind === "start") await endLoaded(c.env.DB, date, c.get("me").id);
   return c.json({ report: row ? parseRow(row) : null });
 });
 
@@ -969,8 +977,8 @@ app.get("/schedule", async c => {
   const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q] = await db.batch([
     db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
     db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
-    db.prepare("SELECT id, member_id, start_date, end_date FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
-    db.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day = ?").bind(date),
+    db.prepare("SELECT id, member_id, start_date, end_date, updated_at FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
+    db.prepare("SELECT id, member_id, day, half, updated_at FROM half_leaves WHERE day = ?").bind(date),
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
     db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
   ]);
@@ -984,7 +992,8 @@ app.get("/schedule", async c => {
     if (!s) return [];
     return [{ member_id: x.member_id, updated_at: x.updated_at, data: all || x.member_id === me ? s : { ...s, slots: Object.fromEntries(Object.entries(s.slots as StartReport["slots"]).map(([t, list]) => [t, list.filter(p => p.equip || p.moved)])) } }];
   });
-  return c.json({ members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+  const loaded = (await readLoaded(db, date)).filter(x => !sent.has(x.member_id) && everyone.some(m => m.id === x.member_id && !hidden(m)));
+  return c.json({ loaded, members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
 });
 /** 아직 시작 전 보고를 내지도 적지도 않은 사람의 처음 내용(마지막에 낸 스케줄). 장비사용의 빈 칸에 넣을 때, 일일 보고를 열었을 때와 같은 내용에서 시작한다. */
 app.get("/schedule/bases", async c => {
@@ -1024,6 +1033,73 @@ app.put("/schedule", async c => {
   await db.batch(list.flatMap(x => x.draft ? [putDraft(db, date, x.id, x.json, t)] : [db.prepare(`INSERT INTO reports (work_date, member_id, kind, data, submitted_at, updated_at, edited_by) VALUES (?, ?, 'start', ?, ?, ?, ?)
     ON CONFLICT(work_date, member_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, edited_by = excluded.edited_by`)
     .bind(date, x.id, x.json, t, t, x.id === me.id ? "" : me.name), syncOff(db, "work_date = ? AND member_id = ?", date, x.id), dropUses(db, date, x.id), copyStart(db, date, x.id, x.json, x.id === me.id)]));
+  // 본인이 자기 칸에 넣은 것도 보고를 낸 것이다.
+  if (list.some(x => x.id === me.id && !x.draft)) await endLoaded(db, date, me.id);
+  return c.json({ ok: true });
+});
+
+// --- 이전 스케줄 불러오기 -------------------------------------------------------------------------
+// 그 사람이 마지막에 낸 스케줄을 전체스케줄에만 보인다. 보고(reports)와 따로 두어 일일 보고, 통계, 점수, 부도율에는 들어가지 않는다.
+// 한 줄은 from_date 부터 다음 줄 앞까지 이어진다. 그날 옮기거나 지운 것은 그날의 줄로 남아 다음 날에도 이어진다. 평일에만 보이고, 불러온 날은 언제나 보인다.
+const LOADED_AT = "FROM loaded_starts l WHERE from_date = (SELECT MAX(from_date) FROM loaded_starts x WHERE x.member_id = l.member_id AND x.from_date <= ?)";
+async function readLoaded(db: D1Database, date: string, id?: number): Promise<Loaded[]> {
+  const { results } = await db.prepare(`SELECT member_id, from_date, data, src_date, updated_at ${LOADED_AT} AND data IS NOT NULL ${id ? "AND member_id = ?" : ""}`).bind(...(id ? [date, id] : [date])).all<{ member_id: number; from_date: string; data: string; src_date: string; updated_at: string }>();
+  return results.filter(r => r.from_date === date || isWorkday(date)).flatMap(r => {
+    try { const d = JSON.parse(r.data); return [{ member_id: r.member_id, updated_at: r.updated_at, src_date: r.src_date, interval: d.interval === 20 ? 20 as const : 30 as const, lunchOn: !!d.lunchOn, list: cleanLoaded(d.list) }]; } catch { return []; }
+  });
+}
+/** 그날부터 없앤다. 그날 이어지고 있던 것만 끝내고, 뒷날에 새로 불러온 것은 그대로 둔다. */
+const endLoaded = (db: D1Database, date: string, id: number, by = "") => db.prepare(`INSERT INTO loaded_starts (member_id, from_date, data, src_date, edited_by, updated_at)
+  SELECT member_id, ?, NULL, '', ?, ? ${LOADED_AT} AND member_id = ? AND data IS NOT NULL
+  ON CONFLICT(member_id, from_date) DO UPDATE SET data = NULL, src_date = '', edited_by = excluded.edited_by, updated_at = excluded.updated_at`).bind(date, by, now(), date, id).run();
+const putLoaded = (db: D1Database, date: string, id: number, x: Pick<Loaded, "interval" | "lunchOn" | "list" | "src_date">, by: string) =>
+  db.prepare(`INSERT INTO loaded_starts (member_id, from_date, data, src_date, edited_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(member_id, from_date) DO UPDATE SET data = excluded.data, src_date = excluded.src_date, edited_by = excluded.edited_by, updated_at = excluded.updated_at`)
+    .bind(id, date, JSON.stringify({ interval: x.interval, lunchOn: x.lunchOn, list: x.list }), x.src_date, by, now());
+/** 팀장, 위임 관리자, 설정에서 「모두의 스케줄 고치기」를 받은 사람만. 지난 날은 바꾸지 않는다. */
+async function loadedGuard(c: Context<Env>, date: unknown): Promise<Response | null> {
+  if (!c.get("views").includes("schedule") || !(await canEditAll(c))) return bad(c, "이전 스케줄 불러오기는 팀장과 전체스케줄 권한을 받은 사람만 할 수 있어요", 403);
+  if (!realDate(date)) return bad(c, "날짜를 골라 주세요");
+  if ((date as string) < todayKst()) return bad(c, "지난 날짜에는 불러오거나 고칠 수 없어요");
+  return (date as string) > addDays(todayKst(), 366) ? bad(c, "1년 뒤까지만 할 수 있어요") : null;
+}
+const pickedIds = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number))].filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
+/** 고른 사람들의 마지막 제출 스케줄을 그날부터 불러온다. 이미 그날 보고를 낸 사람과 낸 적이 없는 사람은 건너뛰고 이름을 알려 준다. */
+app.post("/schedule/loaded", async c => {
+  const b = await body(c), no = await loadedGuard(c, b.date), db = c.env.DB, date = b.date as string, ids = pickedIds(b.ids);
+  if (no) return no;
+  if (!ids.length) return bad(c, "불러올 직원을 골라 주세요");
+  const [m, r] = await db.batch<{ id: number; name: string }>([
+    db.prepare("SELECT id, name FROM members WHERE active = 1"),
+    db.prepare("SELECT member_id id, '' name FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
+  ]);
+  const sent = new Set(r.results.map(x => x.id)), picked = m.results.filter(x => ids.includes(x.id)), done: string[] = [], has: string[] = [], none: string[] = [], jobs: D1PreparedStatement[] = [];
+  const last = await Promise.all(picked.map(x => (sent.has(x.id) ? null : lastStart(db, x.id))));
+  picked.forEach((x, i) => {
+    if (sent.has(x.id)) { has.push(x.name); return; }
+    const from = last[i] as { work_date?: string; data?: unknown } | null, s = from && carryStart(from.data);
+    if (!s) { none.push(x.name); return; }
+    done.push(x.name);
+    jobs.push(db.prepare("DELETE FROM loaded_starts WHERE member_id = ? AND from_date > ?").bind(x.id, date),
+      putLoaded(db, date, x.id, { interval: s.interval, lunchOn: s.lunchOn, src_date: String(from.work_date ?? ""), list: cleanLoaded(Object.entries(s.slots).sort(([p], [q]) => (p < q ? -1 : 1)).flatMap(([time, l]) => l.map(p => ({ member: x.id, time, p })))) }, c.get("me").name));
+  });
+  if (jobs.length) await db.batch(jobs);
+  return c.json({ done, has, none });
+});
+/** 불러온 스케줄을 옮기거나 고치거나 지운 것. base 는 화면이 읽었던 updated_at 이다. */
+app.put("/schedule/loaded", async c => {
+  const b = await body(c), no = await loadedGuard(c, b.date), db = c.env.DB, date = b.date as string, id = Number(b.owner);
+  if (no) return no;
+  const [old] = Number.isInteger(id) && id > 0 ? await readLoaded(db, date, id) : [], sent = await db.prepare("SELECT 1 ok FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'start'").bind(date, id || 0).first();
+  if (!old || sent || old.updated_at !== b.base) return bad(c, "그 사이 다른 곳에서 스케줄이 바뀌었어요. 새 내용을 불러왔으니 다시 해 주세요", 409);
+  const list = cleanLoaded(b.list);
+  await putLoaded(db, date, id, { ...old, list }, c.get("me").name).run();
+  return c.json({ ok: true });
+});
+app.post("/schedule/loaded/clear", async c => {
+  const b = await body(c), no = await loadedGuard(c, b.date), ids = pickedIds(b.ids);
+  if (no) return no;
+  for (const id of ids) { await endLoaded(c.env.DB, b.date as string, id, c.get("me").name); }
   return c.json({ ok: true });
 });
 
@@ -1052,8 +1128,7 @@ app.get("/admin/range", async c => {
 /** 기간 안의 무엇이든 바뀌면 달라지는 짧은 표식. 화면은 이것만 자주 묻고, 달라졌을 때만 전체를 다시 읽는다. */
 async function rangeVersion(db: D1Database, from: string, to: string) {
   const rows = await db.batch([
-    // 치료실 평균(readFills)은 그해의 다른 날 보고로도 달라지므로 기간이 걸친 해를 모두 본다.
-    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(`${from.slice(0, 4)}-01-01`, `${to.slice(0, 4)}-12-31`),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM reports WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM instructions WHERE work_date BETWEEN ? AND ?").bind(from, to),
@@ -1129,16 +1204,13 @@ app.put("/admin/reports/:memberId/:date/:kind", async c => {
   const { date, kind } = c.req.param(), memberId = Number(c.req.param("memberId"));
   if (!isDate(date) || !KINDS.includes(kind)) return bad(c, "잘못된 보고서예요");
   const b = await body(c), db = c.env.DB;
-  // 다른 치료실의 평균이 들어가는 항목을 고치면, 고친 값이 평균 대신 현황판과 점수에 들어간다. 항목을 삭제하면(toAvg) 다시 평균이다.
-  const read = kind === "end" ? await db.batch<{ v: string }>([
-    db.prepare("SELECT data v FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'end'").bind(date, memberId),
-    db.prepare("SELECT part v FROM members WHERE id = ?").bind(memberId),
-  ]) : null;
+  // 평균이 들어가는 항목을 고치면, 고친 값이 평균 대신 현황판과 점수에 들어간다. 평균 이상으로 고쳤거나 항목을 삭제하면(toAvg) 정한 값을 지운다.
+  const old = kind === "end" ? await db.prepare("SELECT data v FROM reports WHERE work_date = ? AND member_id = ? AND kind = 'end'").bind(date, memberId).first<{ v: string }>() : null;
   const row = await saveReport(db, date, memberId, kind, b.data, c.get("me").name);
-  if (read) {
-    const cfg = await readConfig(db), part = read[1].results[0]?.v ?? "", was = metrics({ end: read[0].results[0] ? JSON.parse(read[0].results[0].v) : null }, cfg), is = metrics({ end: (b.data ?? {}) as EndReport }, cfg);
-    const fixed = FILL_KEYS.filter(k => (b.toAvg === k || was[k] !== is[k]) && (ROOM_FILL[k].to as readonly string[]).includes(part));
-    if (fixed.length) await db.batch(fixed.map(k => (b.toAvg === k ? dropBoard : putBoard)(db, date, memberId, fillId(k), is[k])));
+  if (kind === "end") {
+    const cfg = await readConfig(db), was = metrics({ end: old ? JSON.parse(old.v) : null }, cfg), is = metrics({ end: (b.data ?? {}) as EndReport }, cfg), means = await readFills(db, date, date, cfg);
+    const fixed = FILL_KEYS.filter(k => b.toAvg === k || was[k] !== is[k]);
+    if (fixed.length) await db.batch(fixed.map(k => (b.toAvg === k || is[k] >= (means[k][date] ?? 0) ? dropBoard : putBoard)(db, date, memberId, fillId(k), is[k])));
   }
   return c.json({ report: row ? parseRow(row) : null });
 });

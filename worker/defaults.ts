@@ -24,7 +24,7 @@ export async function keepDefaults(db: D1Database) {
   const parse = (s: string | undefined) => { try { return s ? JSON.parse(s) : null; } catch { return null; } }, get = (k: string) => parse(results.find(r => r.key === k)?.value);
   const name = new Map(team.map(m => [String(m.id), m.key])), names = (ids: number[]) => ids.flatMap(id => name.get(String(id)) ?? []);
   const named = (v: object) => Object.fromEntries(Object.entries(v).flatMap(([id, x]) => (name.has(id) ? [[name.get(id)!, x]] : [])));
-  const { personColors, openRows, boardHidden, ...config } = mergeConfig(get("config"));
+  const { personColors, openRows, boardHidden, fillWho: _, ...config } = mergeConfig(get("config"));
   const menu = Array.isArray(parse(lead?.value)?.menu) ? menuOrder(parse(lead?.value).menu) : get("menu_default");
   const d: Defaults = {
     v: 1, at: now(), menu, config, colors: named(personColors), open: named(openRows), equip: Object.fromEntries(config.equipment.map(e => [e.id, names(e.users)])), boardHidden: names(boardHidden),

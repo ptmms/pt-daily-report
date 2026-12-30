@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, onceOut, rxHeads,
+  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, lunchOnDuty, nameKey, onceOut, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -95,8 +95,8 @@ const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#C
 /** 구분을 모두 푼 줄의 안내 */
 const NoKind = () => <span className="text-[13px] text-[#98463A]">구분을 풀어서 건수에 들어가지 않아요</span>;
 
-export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
-  value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
+export default function EndReportForm({ value: v, onChange, config, only, date, part, lunchHost, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
+  value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string; /** 설정에서 점심시간 치료를 맡은 사람으로 고른 사람인가 */ lunchHost?: boolean;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
   /** 내 보고를 쓸 때만: 묶음 */
@@ -112,6 +112,14 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const severe = v.incidents.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length;
   // 한 항목만 그릴 때는 감춘 항목이라도 보여 준다(지난 보고 고치기).
   const show = (...keys: string[]) => (only ? keys.includes(only) : keys.some(k => !isHidden(config, k)));
+  // 점심시간 치료의 「당일근무」: 환자를 적으면 저절로 골라지고, 환자가 있는 동안에는 풀 수 없다.
+  const onDuty = lunchOnDuty(v), byRows = onDuty && v.lunch.some(r => r.name.trim());
+  const dutyBtn = (
+    <button type="button" role="switch" aria-checked={onDuty} aria-disabled={byRows} aria-label="점심시간 치료 당일근무" onClick={() => { if (!byRows) set("lunchDuty", !v.lunchDuty); }}
+      title={byRows ? "환자를 적어서 저절로 골라졌어요" : "점심시간에 근무한 날이면 눌러 주세요. 근무한 사람끼리 그날의 평균을 내요"}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border-2 px-3.5 py-1.5 text-[17px] font-bold leading-6 lg:mt-1 ${onDuty ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#8CA3B1] bg-white text-[#3B5566] hover:border-[#0E6B78] hover:text-[#0B5862]"} ${byRows ? "cursor-default" : ""}`}>
+      <span aria-hidden className={`grid h-5 w-5 place-items-center rounded border-2 text-[14px] leading-none ${onDuty ? "border-white" : "border-[#8CA3B1]"}`}>{onDuty ? "✓" : ""}</span>당일근무</button>
+  );
   const L = (k: string) => itemLabel(config, k);
   const fbKinds = (["칭찬", "불만"] as const).filter(k => show(k === "칭찬" ? "praise" : "complaint"));
   const partGroup = PART_RX[part ?? ""] ?? config.rxGroups[0]?.name ?? "";
@@ -215,7 +223,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("lunch") && (
-        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`}>
+        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`} after={dutyBtn}>
+          {lunchHost && !onDuty && <p className="mb-1.5 text-[14px] text-[#8A5A00] [word-break:keep-all]">점심시간 치료를 맡은 사람이에요. 오늘 근무했으면 환자가 없어도 「당일근무」를 눌러 주세요. 누르지 않으면 근무하지 않은 날로 보고 그날의 평균을 받아요.</p>}
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put, () => put({ name: "", staff: false, type: "", items: [], etc: "" }))}

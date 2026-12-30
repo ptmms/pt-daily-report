@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, fixFill, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
+import { shiftOf, type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, fixFill, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -7,7 +7,7 @@ export type InstructionRow = { id: number; work_date: string; member_id: number;
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
   /** 현황판 추가 항목에 넣은 값 */ board: { work_date: string; member_id: number; item_id: string; value: number }[];
-  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; /** 하지 않는 치료실에 넣을 다른 치료실의 평균 */ fills?: Fills; version?: string;
+  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; /** 날마다의 평균(meanFills) */ fills?: Fills; version?: string;
 };
 
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.
@@ -103,7 +103,7 @@ export function dayIndex(d: RangeData, future = true) {
   return {
     get: (date: string, id: number) => {
       const x = get(date, id), m = byId.get(id);
-      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.avg = fillOf(d.fills, date, m, { worked, leave: x.leave, ended: !!x.end }); x.fill = fixFill(x.avg, x.board); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
+      if (x.leave === undefined) { x.part = m?.part; x.leave = onLeave(d.leaves, id, date); x.shift = m && shiftOf(date, m, { worked, leave: x.leave, ended: !!x.end }); x.avg = fillOf(d.fills, date, m, x.end, x.shift, d.config); x.fill = fixFill(x.avg, x.board); x.expected = m && withHalf(reportExpected(date, m, worked), halfOf(d.halves, id, date)); }
       return x;
     },
   };
