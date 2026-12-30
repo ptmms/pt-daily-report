@@ -2,9 +2,9 @@ import { createContext, useContext, useId, type ReactNode } from "react";
 import { OTHER } from "../domain";
 
 export const SURE = "정말로 삭제하겠습니까?";
-/** 켜면 그 안의 줄 「삭제」가 한 번 더 묻는다(현황판). 일일 보고에서는 묻지 않는다. */
-export const AskDelete = createContext(false);
-export function useSure() { const ask = useContext(AskDelete); return (go: () => void) => { if (!ask || confirm(SURE)) go(); }; }
+/** 그 안의 줄 「삭제」를 대신 맡는다(현황판: 되묻고, 지운 것을 바로 저장). 없으면 묻지 않고 칸에서만 지운다(일일 보고). */
+export const AskDelete = createContext<((go: () => void) => void) | null>(null);
+export function useSure() { const hand = useContext(AskDelete); return (go: () => void) => (hand ? hand(go) : go()); }
 
 /** 휴가와 반차 칸의 옅은 빗금. 전체스케줄과 현황판이 같이 쓴다. */
 export const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";

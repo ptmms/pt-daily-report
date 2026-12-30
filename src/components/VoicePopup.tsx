@@ -19,7 +19,7 @@ export function voiceEntries(reports: ReportRow[], members: Member[]): Entry[] {
     const e = normalizeEnd(r.data as EndReport);
     const base = { date: r.work_date, who: m.name, part: m.part };
     for (const f of e.feedback) {
-      if (!f.name.trim() && !f.reason.trim()) continue;
+      if (!f.kind || (!f.name.trim() && !f.reason.trim())) continue;
       out.push({ ...base, key: `${r.work_date}|${m.id}|${f.kind}|${f.name}|${f.reason}`, kind: f.kind, title: `${f.name.trim() || "환자명 없음"}${f.type ? ` (${f.type})` : ""}`, body: f.reason.trim(), severe: false });
     }
     for (const i of e.incidents) {

@@ -11,6 +11,7 @@ import {
   type StartReport, HALF_LABEL, addDays, autoDuties, boardMetrics, boardOff, dutyId, duties, fillId, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, round1, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
+import { ask } from "../../lib/ask";
 import { type InstructionRow, type ReportRow, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
 import { useSession } from "../../lib/session";
 import { readKeep, useDraft, writeKeep } from "../../lib/draft";
@@ -175,6 +176,10 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
   const td = "border-l border-[#E6ECF0] px-2 py-1.5 text-right tabular-nums";
   /** 휴가인 날의 칸. 전체스케줄의 휴가와 같은 빗금이다(여러 날을 볼 때는 이름 칸만 칠한다). */
   const rest = (id: number) => (single && view?.off.has(id) ? OFF : "");
+  /** 여러 날을 볼 때의 근태·추가 항목·보고 보내지 않음: 팀장이 누르면 「수정·삭제」 창에서 날짜를 골라 적고 고치고 지운다. */
+  const byDay = (m: Member, name: string, node: React.ReactNode) => (leader && !fixed && !single ? (
+    <button type="button" aria-haspopup="dialog" aria-label={`${m.name} ${name} 날짜 골라 고치기`} title="누르면 날짜를 골라 적고 고치고 지워요" onClick={() => gate.close(() => { setOpen(null); setRecords(m); })}
+      className="-mx-1 rounded px-1 hover:bg-[#D3E8EC]">{node}</button>) : node);
   const muted = <span className="text-[#C2CFD7]">0</span>;
 
   return (
@@ -319,7 +324,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                         className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
                       {(!!p.days[0]?.day.activity || !!p.points.attendance) && <span className="mt-0.5 block text-right text-[12px] tabular-nums text-[#5E4500]">{!!p.days[0]?.day.activity && <>활동 {p.days[0].day.activity! > 0 ? "+" : ""}{num(p.days[0].day.activity!)} = </>}<Both n={<b>{num(p.m.attendance ?? 0)}</b>} p={p.points.attendance ?? 0} /></span>}
                     </td>
-                  ) : <td key={m.id} className={`${td} ${rest(m.id)}`}><Both n={num(p.m.attendance ?? 0)} p={p.points.attendance ?? 0} /></td>;
+                  ) : <td key={m.id} className={`${td} ${rest(m.id)}`}>{byDay(m, "근태확인", <Both n={num(p.m.attendance ?? 0)} p={p.points.attendance ?? 0} />)}</td>;
                 })}
                 {(() => { const s = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.m.attendance ?? 0), 0); const q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points.attendance ?? 0), 0); return <><td className={`${td} font-semibold`}><Both n={num(s)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(s / people("attendance"))} p={q / people("attendance")} /></td>{countCell("attendance", "근태확인")}</>; })()}
               </tr>
@@ -338,7 +343,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                             className="w-full rounded border border-[#E0D6B8] bg-white px-2 py-1 text-right tabular-nums outline-none focus:border-[#0E6B78]" />
                           {!!pts[i] && <span className="mt-0.5 block text-right text-[12px]"><Both n={num(vals[i])} p={pts[i]} /></span>}
                         </td>
-                      ) : <td key={m.id} className={`${td} ${rest(m.id)}`}><Both n={num(vals[i])} p={pts[i]} /></td>;
+                      ) : <td key={m.id} className={`${td} ${rest(m.id)}`}>{byDay(m, it.label, <Both n={num(vals[i])} p={pts[i]} />)}</td>;
                     })}
                     <td className={`${td} font-semibold`}><Both n={num(s)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(s / people(key))} p={q / people(key)} /></td>{countCell(key, it.label)}
                   </tr>
@@ -351,7 +356,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                   <tr key={k} className="border-t border-[#E6ECF0] bg-[#F5F8FA]">
                     <th scope="row" className={`${th} bg-[#F5F8FA]`}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">옅은 글씨는 아직 안 보낸 사람</span></span></th>
                     {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
-                      if (!single || !leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={`${tip}${leader ? ". 하루를 고르면 고칠 수 있어요" : ""}`}><DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} /></td>;
+                      if (!single || !leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{byDay(m, DUTY_LABEL[k], <DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} />)}</td>;
                       const day = p.days[0].day, v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
                       return (
                         <td key={m.id} className={`border-l border-[#E6ECF0] px-2 py-1 ${rest(m.id)}`}>
@@ -440,17 +445,24 @@ function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onS
   member: Member; itemKey: string; label: string; config: Config; canEdit: boolean;
   days: { date: string; day: Day }[]; single: boolean; onSaved: () => void; onClose: () => void;
 }) {
-  const kind = itemKey === "schedule" ? "start" : "end";
+  const { today } = useSession(), kind = itemKey === "schedule" ? "start" : "end";
   const k = itemKey as FillKey, filled = days.filter(x => x.day.avg?.[k] !== undefined);
   const [upTo, setUpTo] = useState(31);
-  const shown = single ? days : days.filter(({ day }) => (metrics(day, config)[itemKey] ?? 0) !== 0 || day.avg?.[k] !== undefined || (itemKey === "am830" && day.end && normalizeEnd(day.end).am830));
+  // 기간으로 볼 때 값이 없는 지난 날에도 적을 수 있게, 고른 날을 펴 준다.
+  const [added, setAdded] = useState<string[]>([]), [pick, setPick] = useState("");
+  const first = days[0]?.date ?? "", end = days[days.length - 1]?.date ?? "", last = kind === "end" && end > today ? today : end;
+  const shown = single ? days : days.filter(({ date, day }) => added.includes(date) || (metrics(day, config)[itemKey] ?? 0) !== 0 || day.avg?.[k] !== undefined || (itemKey === "am830" && day.end && normalizeEnd(day.end).am830));
   return (
     <div>
       <div className="mb-2 flex items-center gap-3">
         <h3 className="text-[16px] font-semibold"><span style={{ color: PART_COLOR[member.part] }}>{member.name}</span> · {label}</h3>
         {!single && <span className="text-[14px] text-[#5B7180]">{filled.length ? "평균이 들어가거나 " : ""}값이 있는 날 {shown.length}일</span>}
         {filled.length > 0 && <span className="text-[14px] text-[#5B3F8C]">{fillAvg(k)}({filled[0].day.avg![k]!})을 부여하는 항목이에요.{canEdit ? " 아래 값을 고쳐 저장하면 평균 대신 그 값이 들어가요." : ""}</span>}
-        <button data-xl="skip" onClick={onClose} className="ml-auto rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]">접기</button>
+        {!single && canEdit && first <= last && <span data-xl="skip" className="ml-auto inline-flex items-center gap-1.5 text-[14px]">
+          <input type="date" aria-label={`${label} 적을 날짜`} value={pick} min={first} max={last} onChange={e => setPick(e.target.value)} className="h-8 rounded-md border border-[#C9D6DE] bg-white px-2" />
+          <button type="button" disabled={!pick || pick < first || pick > last} onClick={() => { setAdded(a => [...a, pick]); setUpTo(n => Math.max(n, days.length)); setPick(""); }} className="h-8 rounded-md border border-[#0E6B78] bg-white px-3 font-semibold text-[#0B5862] hover:bg-[#E3F0F2] disabled:opacity-40">이 날짜에 적기</button>
+        </span>}
+        <button data-xl="skip" onClick={onClose} className={`${single || !canEdit ? "ml-auto " : ""}rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px]`}>접기</button>
       </div>
       {!shown.length && <p className="text-[15px] text-[#5B7180]">이 기간에는 적힌 내용이 없어요.</p>}
       <div className="grid gap-2">
@@ -490,8 +502,16 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
   const [dirty, setDirty] = useState(!!kept);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
+  const deleting = useRef(false);
+  const drop = async (go: () => void) => {
+    if (!await ask(`${SURE}\n지우면 바로 저장돼요.${dirty ? " 고치던 다른 내용도 함께 저장돼요." : ""}`)) return;
+    deleting.current = true;
+    try { go(); } finally { deleting.current = false; }
+  };
   const change = (data: StartReport | EndReport) => {
     if (kind === "start") setStart(data as StartReport); else setEnd(data as EndReport);
+    // 「삭제」로 지운 줄은 다시 저장을 누르지 않아도 되게 바로 저장한다. 아직 보고가 없는 날은 적던 칸에서만 지운다.
+    if (deleting.current && row) { save(data, "지우고 저장했어요"); return; }
     setDirty(true); writeKeep(me, name, { at, data }); if (itemKey !== ALL) writeKeep(me, "board-open", { date, key: itemKey, memberId: member.id });
   };
   const forget = () => { setDirty(false); writeKeep(me, name, null); writeKeep(me, "board-open", null); };
@@ -513,8 +533,8 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
     } catch (e) { setMsg({ error: (e as Error).message }); }
     finally { setBusy(false); }
   }
-  const clear = () => {
-    if (!confirm(`${SURE}\n${member.name}님 ${dateKo(date)}의 이 항목 내용이 지워져요.`)) return;
+  const clear = async () => {
+    if (!await ask(`${SURE}\n${member.name}님 ${dateKo(date)}의 이 항목 내용이 지워져요.`)) return;
     if (kind === "start") { const s = { ...emptyStart(), interval: start.interval }; setStart(s); save(s, "이 항목을 지웠어요"); }
     else { const e = clearItem(end, itemKey); setEnd(e); save(e, "이 항목을 지웠어요", true); }
   };
@@ -532,7 +552,7 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
           {canEdit && !isFixed && typed > 0 && <button type="button" data-xl="skip" disabled={busy || dirty} onClick={() => setFill(typed)} className="rounded border border-[#C9BCE3] bg-white px-2 text-[13px] font-semibold hover:border-[#5B3F8C]">보고에 적은 {num(typed)}을(를) 쓰기</button>}
         </p>
       )}
-      <AskDelete value={true}><fieldset disabled={!canEdit || busy}>
+      <AskDelete value={drop}><fieldset disabled={!canEdit || busy}>
         {kind === "start"
           ? <ScheduleEditor value={start} onChange={change} config={config} />
           : <EndReportForm value={end} onChange={change} config={config} only={itemKey === ALL ? undefined : itemKey} />}
@@ -582,7 +602,7 @@ function InstructionPanel({ date, members, picked, setPicked, sent, onSent }: {
     finally { setBusy(false); }
   }
   async function remove(i: InstructionRow) {
-    if (!confirm(`${SURE}\n${nameOf(i.member_id)}님에게 보낸 지시사항이 지워져요.`)) return;
+    if (!await ask(`${SURE}\n${nameOf(i.member_id)}님에게 보낸 지시사항이 지워져요.`)) return;
     await api(`/api/admin/instructions/${i.id}`, { method: "DELETE" }).catch(e => setMsg({ error: (e as Error).message }));
     onSent();
   }

@@ -92,6 +92,9 @@ const TypeBand = ({ children }: { children: ReactNode }) => <span className="my-
 const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#CDBB78]" />;
 
 /** 마감 보고 입력. only 를 주면 그 항목 하나만 그린다(현황판 펼침 편집). */
+/** 구분을 모두 푼 줄의 안내 */
+const NoKind = () => <span className="text-[13px] text-[#98463A]">구분을 풀어서 건수에 들어가지 않아요</span>;
+
 export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
@@ -266,7 +269,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 <NameInput label="칭찬/불만 환자명" value={r.name} onChange={put} onClear={() => put({ name: "", type: "", kind: fbKinds[0] })} />
                 {typeBand(r, put, "칭찬/불만 환자")}
                 <Boxes label="칭찬/불만 구분" options={fbKinds} value={r.kind} chips={FEEDBACK_CHIPS} tone={r.kind === "불만" ? "red" : "green"}
-                  onChange={x => put({ kind: (x[0] as "칭찬" | "불만") ?? r.kind })} compact />
+                  onChange={x => put({ kind: (x[0] ?? "") as "" | "칭찬" | "불만" })} compact />
+                {!r.kind && <NoKind />}
                 <input aria-label="칭찬/불만 환자이름, 병실, 간단사유" placeholder="환자이름, 병실, 간단사유 작성" value={r.reason} onChange={e => put({ reason: e.target.value })} className={`${inputCls} min-w-48 flex-1 py-1`} />
               </Line>
             )} />
@@ -274,14 +278,15 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("incident") && (
-        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
+        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.filter(i => i.kind).length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
           <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (
               <div className="flex flex-wrap gap-x-3 gap-y-1 lg:flex-nowrap">
                 <div className="grid min-w-0 content-start gap-1">
                   <Line>
                     <Boxes label="환자사건 구분" options={INCIDENT_KINDS} value={r.kind} tone={SEVERE_INCIDENTS.includes(r.kind) ? "red" : "green"}
-                      onChange={x => put({ kind: x[0] ?? r.kind })} compact />
+                      onChange={x => put({ kind: x[0] ?? "" })} compact />
+                    {!r.kind && <NoKind />}
                     {typeBand(r, put, "환자사건")}
                     <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 text-[14px]">
                       <input type="checkbox" checked={r.reported} onChange={e => put({ reported: e.target.checked })} className={boxCls()} />보고서 작성

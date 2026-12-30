@@ -422,7 +422,7 @@ export type EndReport = {
   extra: RxRow[];
   d3: number;
   tetrax: number;
-  feedback: { name: string; type: PatientType; kind: "칭찬" | "불만"; reason: string }[];
+  feedback: { name: string; type: PatientType; /** "" 는 구분을 푼 줄. 건수에 들어가지 않는다 */ kind: "" | "칭찬" | "불만"; reason: string }[];
   incidents: IncidentRow[];
   saturday: RxRow[];
   lunch: LunchRow[];
@@ -470,11 +470,12 @@ export function normalizeEnd(d: Partial<EndReport> | null | undefined): EndRepor
   });
   e.extra = arr(r.extra).map(rx);
   e.saturday = arr(r.saturday).map(rx);
+  // 구분을 일부러 푼 줄("")은 빈 채로 둔다. 건수와 점수에는 들어가지 않는다.
   e.incidents = arr(r.incidents).map(x => ({
-    kind: fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
+    kind: x?.kind === "" ? "" : fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
     items: arr(x?.items).map(String), etc: str(x?.etc), reason: str(x?.reason),
   }));
-  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), type: ptype(x?.type), kind: x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
+  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), type: ptype(x?.type), kind: x?.kind === "" ? "" : x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
   e.lunch = arr(r.lunch).map(x => ({
     name: str(x?.name), staff: !!x?.staff, type: ptype(x?.type), group: str(x?.group),
     items: [...new Set((Array.isArray(x?.items) ? (x.items as unknown[]).map(String) : x?.item ? [str(x.item)] : []).map(fixTx))], etc: str(x?.etc),

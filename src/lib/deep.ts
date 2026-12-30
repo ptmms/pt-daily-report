@@ -74,7 +74,7 @@ export function deep({ cur, prev, list, team, cfg, data, today }: DeepInput) {
       const at = p.a.byDate.get(date);
       day.pd++; day.treated += at?.treated ?? 0;
       if (x.start) day.sch += makeSlots(x.start.interval, cfg.lunch).reduce((n, s) => n + slotPatients(x.start!, s).length, 0);
-      if (x.end) { const e = tallyEnd(x.end); day.missed += e.missed.reduce((n, r) => n + (r.name.trim() ? (r.bid ? 2 : 1) : 0), 0); day.extra += headRows(e.extra).length; day.inc += e.incidents.length; }
+      if (x.end) { const e = tallyEnd(x.end); day.missed += e.missed.reduce((n, r) => n + (r.name.trim() ? (r.bid ? 2 : 1) : 0), 0); day.extra += headRows(e.extra).length; day.inc += e.incidents.filter(i => i.kind).length; }
     }
     if (day.pd) { days.push(day); dowDays[dw]++; }
 
