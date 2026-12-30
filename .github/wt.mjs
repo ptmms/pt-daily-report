@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, rmSync, appendFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 const [,, OLD, NEW, DIR] = process.argv, HOME = join(process.env.LOCALAPPDATA, "pt-daily-report"), t0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now()-t0)/1000).toFixed(0)}s]`, ...a), wait = ms => new Promise(r => setTimeout(r, ms));
@@ -14,16 +15,16 @@ const kill = re => { for (const l of procs().split("\n")) if (re.test(l)) { cons
 const runlog = () => { try { return readFileSync(join(HOME, "run.log"), "utf8").slice(-2500); } catch { return "(no log)"; } };
 const over = () => cpSync(NEW, DIR, { recursive: true, force: true });
 const only = process.env.ONLY?.split(",");
+const KILLAPI = /wrangler\.js/, RUN = "업무보고 실행.bat", OFF = "업무보고 끄기.bat";
+const swap = (f, fn) => { const p = join(DIR, f), o = readFileSync(p); writeFileSync(p, fn(o.toString())); return () => writeFileSync(p, o); };
+const count = () => { const d = join(DIR, ".wrangler/state/v3/d1/miniflare-D1DatabaseObject"), f = readdirSync(d).find(x => x.endsWith(".sqlite") && x !== "metadata.sqlite"); const db = new DatabaseSync(join(d, f), { readOnly: true }); const n = [f, db.prepare("SELECT COUNT(*) n FROM members").get().n, db.prepare("SELECT value v FROM app_config WHERE key='wt'").get()?.v]; db.close(); return JSON.stringify(n); };
+const mark = () => { const d = join(DIR, ".wrangler/state/v3/d1/miniflare-D1DatabaseObject"), f = readdirSync(d).find(x => x.endsWith(".sqlite") && x !== "metadata.sqlite"); const db = new DatabaseSync(join(d, f)); db.prepare("INSERT OR REPLACE INTO app_config (key,value,updated_at) VALUES ('wt','keep','x')").run(); db.close(); };
 const S = {
-  async first() { cpSync(OLD, DIR, { recursive: true }); await bat(DIR, "업무보고 실행.bat"); log(await health()); await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); },
-  async live() { cpSync(OLD, DIR, { recursive: true }); await bat(DIR, "업무보고 실행.bat"); log(await health()); over(); for (let i = 0; i < 6; i++) { await wait(5000); log(await health()); } log(runlog(), "\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health()); await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); await bat(DIR, "업무보고 끄기.bat", "1"); },
-  async overwrite() { over(); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); },
-  async stopstart() { await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health()); },
-  async deadapi() { kill(/workerd|wrangler/); await wait(3000); log(await health(), "\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); },
-  async clean() { await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); },
-  async orphan() { await bat(DIR, "업무보고 실행.bat"); kill(/server\.mjs|dev\.mjs/); await wait(3000); log(await health(), "\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health(), "\n" + procs()); kill(/./); await wait(2000); },
-  async portbusy() { kill(/./); await wait(2000); await bat(DIR, "업무보고 실행.bat"); log(await health()); kill(/server\.mjs|dev\.mjs|vite/); await wait(2000); log("api left:", procs()); await bat(DIR, "업무보고 실행.bat"); log(await health()); kill(/./); await wait(2000); },
-  async blackhole() { appendFileSync("C:\\Windows\\System32\\drivers\\etc\\hosts", "\r\n10.255.255.1 workers.cloudflare.com sparrow.cloudflare.com registry.npmjs.org\r\n"); spawnSync("ipconfig", ["/flushdns"]); rmSync(join(DIR, "node_modules", ".mf"), { recursive: true, force: true }); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); kill(/./); await wait(2000); },
+  async stuck() { cpSync(OLD, DIR, { recursive: true }); await bat(DIR, RUN); mark(); log(count()); kill(KILLAPI); await wait(2000); log("old api dead:", await health()); over(); await wait(4000); log("after copy:", await health()); await bat(DIR, RUN); log(await health(), count(), "\n" + procs()); },
+  async selfheal() { kill(KILLAPI); await wait(1000); log(await health()); await wait(14000); log(await health(), runlog().slice(-600)); await bat(DIR, OFF, "1"); log("after stop:\n" + procs()); },
+  async broken() { const back = swap("src/domain.ts", t => t.replace(/export (function|const) meanFills/, "$1 meanFills")); await bat(DIR, RUN); log("after:\n" + procs()); back(); await bat(DIR, RUN); log(await health(), count()); await bat(DIR, OFF, "1"); },
+  async noexe() { rmSync(join(DIR, "node_modules/@cloudflare/workerd-windows-64/bin/workerd.exe"), { force: true }); await bat(DIR, RUN); log(await health(), count()); await bat(DIR, OFF, "1"); },
+  async reserved() { log(spawnSync("netsh", ["int", "ipv4", "add", "excludedportrange", "protocol=tcp", "startport=8787", "numberofports=1"], { encoding: "utf8" }).stdout); await bat(DIR, RUN); log(await health(), count(), runlog()); await bat(DIR, OFF, "1"); log("after stop:\n" + procs()); },
 };
 for (const [k, f] of Object.entries(S)) if (!only || only.includes(k)) { log(`######## ${k}`); try { await f(); } catch (e) { log("ERR", e.stack); } }
 kill(/./); process.exit(0);

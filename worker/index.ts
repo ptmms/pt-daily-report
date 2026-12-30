@@ -35,10 +35,9 @@ app.use("*", async (c, next) => {
         stmts.push(c.env.DB.prepare("INSERT INTO members (name, part, role, pin_hash, sort) SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM members) = ?").bind(m.name, m.part, m.role, await hashSecret(DEFAULT_PIN), i, i));
       await c.env.DB.batch(stmts);
     }
-    await prepare(c.env.DB);
-    await keepConfig(c.env.DB);
-    await keepDefaults(c.env.DB);
-    await renewDefaults(c.env.DB);
+    // 새 버전에 맞추는 일이다. 하나가 안 되더라도 모두가 못 쓰게 되지 않도록, 적어 두고 넘어간다. 다음에 켤 때 다시 한다.
+    for (const [name, job] of Object.entries({ prepare, keepConfig, keepDefaults, renewDefaults }))
+      try { await job(c.env.DB); } catch (e) { console.error(`[start] ${name}\n${describeError(e)}`); }
     seeded = true;
   }
   await next();
