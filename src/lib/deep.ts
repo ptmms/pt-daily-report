@@ -1,5 +1,5 @@
 // 「분석 더보기」의 계산. 화면(pages/analysis/More)과 엑셀 내려받기가 같이 쓴다.
-import { type Config, type Member, MAIN_TX, addDays, halfOf, halfOff, headRows, makeSlots, nameKey, normalizeEnd, num, onLeave, schedulePatients, slotPatients, tallyEnd } from "../domain";
+import { type Config, type Member, MAIN_TX, addDays, coverOf, halfOf, halfOff, headRows, makeSlots, nameKey, normalizeEnd, num, onLeave, schedulePatients, slotPatients, tallyEnd } from "../domain";
 import { holidayOf } from "../holidays";
 import type { RangeData, dayIndex } from "./adminData";
 import { type Agg, DOW, aggregate, sumOf } from "./analysis";
@@ -48,9 +48,11 @@ export function deep({ cur, prev, list, team, cfg, data, today }: DeepInput) {
         const s = x.start;
         p.slots.days++;
         for (const q of schedulePatients(s, cfg.lunch)) if (q.missed) bump(gone, nameKey(q.name), -1);
+        // 전체스케줄에서 확장한 환자가 이어서 차지하는 칸도 쓴 칸이다.
+        const held = new Set(schedulePatients(s, cfg.lunch).flatMap(q => coverOf(s, cfg.lunch, q.time, q).times));
         for (const slot of makeSlots(s.interval, cfg.lunch)) {
           const l = slotPatients(s, slot), h = slot.time.slice(0, 2);
-          if (l.length || (!x.leave && !halfOff(s, slot.part) && (slot.part !== "lunch" || s.lunchOn))) { p.slots.open++; if (l.length) p.slots.used++; }
+          if (held.has(slot.time) || (!x.leave && !halfOff(s, slot.part) && (slot.part !== "lunch" || s.lunchOn))) { p.slots.open++; if (held.has(slot.time)) p.slots.used++; }
           for (const q of l) {
             const k = nameKey(q.name), late = !q.missed && (gone.get(k) ?? 0) > 0, miss = q.missed || late, r = missHour.get(h) ?? rate();
             if (late) bump(gone, k, -1);
@@ -85,7 +87,7 @@ export function deep({ cur, prev, list, team, cfg, data, today }: DeepInput) {
         const x = q.equip && !q.missed ? equip.get(q.equip) : undefined;
         if (!x) continue;
         const from = Number(slot.time.slice(0, 2)) * 60 + Number(slot.time.slice(3)), mine = inList.has(m.id);
-        uses.push({ id: q.equip!, from, to: from + s.interval, mine });
+        uses.push({ id: q.equip!, from, to: coverOf(s, cfg.lunch, slot.time, q).to, mine });
         if (!mine) continue;
         x.count++; x.names.add(nameKey(q.name)); x.days.add(date); bump(x.staff, m.id); bump(x.hours, slot.time.slice(0, 2));
       }

@@ -31,9 +31,9 @@ function TwoLines({ good, bad }: { good: number | string; bad: number | string }
 const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 다 0 이면 옅게 */ zero?: boolean }) => (
   <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? "text-[#0B5862]" : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
 );
-/** 「보고 보내지 않음·미실시 없음」 줄의 값. 보고를 보낸 사람은 진하게, 아직 안 보낸 사람은 옅게 적는다. */
+/** 「보고 보내지 않음·미실시 없음」 줄의 값. 보고를 보낸 사람은 위 항목들과 같은 보통 글씨, 아직 안 보낸 사람은 옅은 글씨로 적는다. */
 const DutyValue = ({ n, p, sent, only }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean }) => (
-  <span className={`whitespace-nowrap ${sent ? "font-bold text-[#10263A]" : "font-normal text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : ""}`}>({num(p)}점)</span></span>
+  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : sent ? "text-[#0B5862]" : ""}`}>({num(p)}점)</span></span>
 );
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
@@ -349,7 +349,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                 const n = view.ordered.reduce((a, m) => a + view.per.get(m.id)!.duty[k], 0), q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points[k] ?? 0), 0);
                 return (
                   <tr key={k} className="border-t border-[#E6ECF0] bg-[#F5F8FA]">
-                    <th scope="row" className={`${th} bg-[#F5F8FA]`}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]"><b>진한 글씨</b>는 보고를 보낸 사람</span></span></th>
+                    <th scope="row" className={`${th} bg-[#F5F8FA]`}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">옅은 글씨는 아직 안 보낸 사람</span></span></th>
                     {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
                       if (!single || !leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={`${tip}${leader ? ". 하루를 고르면 고칠 수 있어요" : ""}`}><DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} /></td>;
                       const day = p.days[0].day, v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
@@ -360,7 +360,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                             onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }}
                             onBlur={e => { if (e.target.value !== String(v ?? "")) saveBoard(m.id, dutyId(k), e.target.value); }}
                             onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                            className={`h-7 w-7 rounded border border-[#C9D6DE] bg-white px-1 text-center tabular-nums outline-none focus:border-[#0E6B78] [&:not(:placeholder-shown)]:border-[#0E6B78] [&:not(:placeholder-shown)]:bg-[#E3F3F5] ${sent ? "font-bold text-[#10263A] placeholder:text-[#10263A]!" : "placeholder:text-[#A9BAC5]!"}`} />
+                            className={`h-7 w-7 rounded border border-[#C9D6DE] bg-white px-1 text-center tabular-nums outline-none focus:border-[#0E6B78] [&:not(:placeholder-shown)]:border-[#0E6B78] [&:not(:placeholder-shown)]:bg-[#E3F3F5] ${sent ? "placeholder:text-[#10263A]!" : "placeholder:text-[#A9BAC5]!"}`} />
                           <DutyValue only n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} /></span>
                         </td>
                       ); })}

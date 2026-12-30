@@ -1,7 +1,7 @@
 // 부도율관리: 명단, 주시 기준, 전화번호, 엑셀로 넣은 기록, 문자(직접·자동).
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { type Config, addDays, cleanIds, nameKey, todayKst } from "../src/domain";
-import { AUTO_HOURS, LIMIT_DEFAULT, type Kakao, type Limit, type NoShow, type NoShowPatient, SMS_MAX, byPatient, cleanAuto, cleanLimit, cleanWatch, collect, fillKakao, fillText, kakaoUnknown, kakaoVars, mobile, senderNumber } from "../src/noshow";
+import { type Booked, AUTO_HOURS, LIMIT_DEFAULT, type Kakao, type Limit, type NoShow, type NoShowPatient, SMS_MAX, type WatchCount, addCounts, rateOf, watchRange, byPatient, cleanAuto, cleanLimit, cleanWatch, collect, fillKakao, fillText, kakaoUnknown, kakaoVars, mobile, senderNumber } from "../src/noshow";
 import { bad, clean, type Env, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { type SmsKeys, type SmsMessage, SmsUnsure, sendSms } from "./sms";
 
@@ -32,6 +32,23 @@ async function readNoShows(db: D1Database, cfg: Config, from: string, to: string
   const out = cfg.leaderOn.noshow ? [] : (m.results as { id: number; name: string; role: string }[]).filter(y => y.role === "leader");
   const { list, booked } = collect((r.results as { work_date: string; member_id: number; kind: string; data: string }[]).filter(y => !out.some(o => o.id === y.member_id)).map(y => ({ ...y, data: JSON.parse(y.data) })), m.results as never, cfg);
   return { list: [...list, ...(x.results as NoShow[]).filter(y => !out.some(o => o.name === y.staff)).map(y => ({ ...y, listed: false }))], booked, patients: p.results as NoShowPatient[] };
+}
+
+/** 주시환자 기준의 기간 동안 센 것. 이미 읽은 기간과 같으면 그것을 쓰고, 길면 한 해씩 읽어 더한다. */
+async function readWatch(db: D1Database, cfg: Config, limit: Limit, seen: { from: string; to: string; list: NoShow[]; booked: Booked }, viewTo: string, today: string) {
+  const [from, last] = watchRange(limit, viewTo, today), to = last > today ? today : last, sum = new Map<string, WatchCount>();
+  if (from === seen.from && to === seen.to) addCounts(sum, seen);
+  else if (from <= to) {
+    const first = await db.prepare("SELECT MIN(d) d FROM (SELECT MIN(work_date) d FROM reports UNION ALL SELECT MIN(day) FROM noshow_records)").first<{ d: string | null }>();
+    for (let a = first?.d && first.d > from ? first.d : from; first?.d && a <= to;) {
+      const end = `${a.slice(0, 4)}-12-31`, b = end < to ? end : to;
+      addCounts(sum, await readNoShows(db, cfg, a, b));
+      a = addDays(b, 1);
+    }
+  }
+  const by: Record<string, WatchCount> = {};
+  for (const x of seen.list) { const k = nameKey(x.name), v = sum.get(k); if (v && !by[k]) by[k] = { ...v, rate: rateOf(v.count, v.booked) }; }
+  return { from, to: last, by };
 }
 
 const patientRow = (db: D1Database, name: string, phone: string, watch: string, by: string) =>
@@ -98,8 +115,8 @@ export function noshowRoutes({ readConfig, leaderOnly, grants }: { readConfig: (
     const from = c.req.query("from"), to = c.req.query("to"), db = c.env.DB, today = todayKst();
     if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
     if (to > addDays(from, 800)) return bad(c, "한 번에 2년까지만 볼 수 있어요");
-    const [d, s, edit] = await Promise.all([readConfig(db).then(cfg => readNoShows(db, cfg, from, to > today ? today : to)), readSetting(db), canEdit(c)]);
-    return c.json({ ...d, limit: s.limit, canLimit: edit, smsReady: !!keysOf(s.sms), kakao: kakaoOf(s.sms)?.text ?? null });
+    const end = to > today ? today : to, [[d, cfg], s, edit] = await Promise.all([readConfig(db).then(async cfg => [await readNoShows(db, cfg, from, end), cfg] as const), readSetting(db), canEdit(c)]);
+    return c.json({ ...d, watch: await readWatch(db, cfg, s.limit, { from, to: end, list: d.list, booked: d.booked }, to, today), limit: s.limit, canLimit: edit, smsReady: !!keysOf(s.sms), kakao: kakaoOf(s.sms)?.text ?? null });
   });
   app.put("/limit", editor, async c => {
     const limit = cleanLimit((await body(c)).limit);

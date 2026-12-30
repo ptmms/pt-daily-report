@@ -73,7 +73,7 @@ export const SETS: XlSet[] = [
   { key: "noshow", label: "부도율관리", about: "부도 환자, 부도 기록, 전화번호와 주시 설정", reads: ["부도환자", "부도기록"], show: e => e.can("noshow"), edit: yes,
     down: async e => {
       const [x, n, d, Page] = await Promise.all([import("../../lib/excelNoShow"), import("../../noshow"), api<import("../../lib/excelNoShow").NoShowData>(`/api/noshow?from=${e.from}&to=${e.to}`), import("../NoShow")]);
-      return x.noShowSheets(n.byPatient(d.list, d.booked, d.patients, d.limit), (await e.draw([{ name: "부도율관리 화면", node: <Page.default fixed={span(e)} /> }]))[0]);
+      return x.noShowSheets(n.byPatient(d.list, d.booked, d.patients, d.limit, "", d.watch.by), (await e.draw([{ name: "부도율관리 화면", node: <Page.default fixed={span(e)} /> }]))[0]);
     },
     blank: async () => (await import("../../lib/excelNoShow")).noShowBlank(),
     up: async s => (await import("../../lib/excelNoShow")).noShowPlan(s) },
@@ -84,8 +84,8 @@ export const SETS: XlSet[] = [
   { key: "analysis", label: "분석", about: "팀·치료실·개인 분석과 분석 더보기. 올릴 때는 상세내역 시트를 읽어요", show: e => e.can("analysis"), ...detail,
     down: async e => {
       const { prevRange } = await import("../../lib/period"), [pf, pt] = prevRange("custom", e.from, e.to);
-      const [x, s, l, d, p] = await Promise.all([import("../../lib/excelAnalysis"), import("../analysis/sheets"), import("../analysis/Layout"), range(e), fetchRange(pf, pt)]);
-      const ctx = l.analysisCtx(d, p, { from: e.from, to: e.to, pf, pt, yearly: false, today: e.today });
+      const [x, s, l, d, p, ext] = await Promise.all([import("../../lib/excelAnalysis"), import("../analysis/sheets"), import("../analysis/Layout"), range(e), fetchRange(pf, pt), import("../../lib/extData").then(m => m.fetchExt(true))]);
+      const ctx = l.analysisCtx(d, p, { from: e.from, to: e.to, pf, pt, yearly: false, today: e.today, ext });
       return x.analysisWorkbook(ctx, e.today, await e.draw(s.analysisScreens(ctx).map(y => ({ ...y, node: <l.FixedAnalysis ctx={ctx}>{y.node}</l.FixedAnalysis> }))));
     } },
   { key: "fees", label: "치료항목 수가", about: "설정의 치료항목 수가. 기간과 관계없어요", reads: ["치료항목 수가"], show: e => e.can("settings"), edit: e => e.leader,

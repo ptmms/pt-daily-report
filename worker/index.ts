@@ -11,6 +11,7 @@ import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindo
 import { saturdayRoutes } from "./saturday";
 import { compRoutes } from "./comp";
 import { jobRoutes, todoRoutes } from "./job";
+import { externalRoutes } from "./external";
 
 
 const app = new Hono<Env>().basePath("/api");
@@ -243,9 +244,10 @@ app.use("/saturday/*", auth);
 app.use("/saturday", auth);
 app.route("/noshow", noshowRoutes({ readConfig, leaderOnly, grants: readEditors }));
 app.route("/saturday", saturdayRoutes({ leaderOnly, editors: db => readEditors(db, "saturday_editors"), readConfig }));
-for (const p of ["/comp", "/jobs", "/todos"]) { app.use(p, auth); app.use(`${p}/*`, auth); }
+for (const p of ["/comp", "/jobs", "/todos", "/external"]) { app.use(p, auth); app.use(`${p}/*`, auth); }
 app.route("/comp", compRoutes({ editors: db => readEditors(db, "comp_editors") }));
 app.route("/jobs", jobRoutes());
+app.route("/external", externalRoutes());
 app.route("/todos", todoRoutes());
 // 로그인 없이 부르지만, 정해 둔 시각이 된 자동 문자를 확인하는 일만 한다.
 app.post("/sms-tick", async c => { await autoTick(c.env, readConfig); return c.json({ ok: true }); });

@@ -364,3 +364,14 @@ CREATE TABLE IF NOT EXISTS todo_state (
   state TEXT NOT NULL,
   PRIMARY KEY (todo_id, day)
 );
+
+-- 통계의 「외부데이터」: 올린 엑셀 시트 하나가 한 줄. data 는 이름 칸과 숫자 칸만 남긴 표(JSON, src/lib/ext.ts 의 Table).
+-- applied 는 총평에 반영할지(NULL 아직 고르지 않음, 1 예, 0 아니오).
+CREATE TABLE IF NOT EXISTS ext_data (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  applied INTEGER,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

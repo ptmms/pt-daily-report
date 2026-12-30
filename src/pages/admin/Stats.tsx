@@ -12,15 +12,16 @@ import Tip from "../../components/Tip";
 import { tab } from "../../components/tab";
 import { useSession } from "../../lib/session";
 import { ALL, ALL_ITEMS, type Mode, StatBody, type StatPick, type Unit, chooseItem, seg, statMembers, statScreens, statView } from "./StatsView";
+import External from "./External";
 import StatsYear, { YearCard } from "./StatsYear";
 
 /** 통계더보기에서 견줄 사람: all 치료실끼리, people 팀원끼리, part:치료실 그 치료실의 팀원끼리, p:번호 한 사람 */
 type Who = string;
-const TABS: [Unit | "more", string, string][] = [["all", "물리치료팀 통계", "치료실끼리 견줘요"], ["part", "치료실별 통계", "고른 치료실의 팀원끼리 견줘요"], ["person", "개인별 통계", "팀원끼리 견주거나 한 명만 봐요"], ["more", "통계더보기", `보고 내용으로 계산한 통계 ${EXTRA_STATS.length}개를 봐요`]];
+const TABS: [Unit | "more" | "ext", string, string][] = [["all", "물리치료팀 통계", "치료실끼리 견줘요"], ["part", "치료실별 통계", "고른 치료실의 팀원끼리 견줘요"], ["person", "개인별 통계", "팀원끼리 견주거나 한 명만 봐요"], ["more", "통계더보기", `보고 내용으로 계산한 통계 ${EXTRA_STATS.length}개를 봐요`], ["ext", "외부데이터", "엑셀 파일을 올려 가로행과 세로열로 분석하고 총평에 반영해요"]];
 
 export default function Stats() {
   const { admin, can, ui, saveUi, today } = useSession();
-  const [tabKey, setTab] = useState<Unit | "more">("all"), extra = tabKey === "more";
+  const [tabKey, setTab] = useState<Unit | "more" | "ext">("all"), extra = tabKey === "more", outer = tabKey === "ext";
   const [partSel, setPart] = useState<string>(ALL);
   const [personSel, setPerson] = useState<number>(-1);
   const [whoSel, setWho] = useState<Who>("all");
@@ -41,8 +42,8 @@ export default function Stats() {
   const allMembers = useMemo(() => (data ? statMembers(data, withLeader) : []), [data, withLeader]);
   // 통계더보기에서 고른 한 사람이 목록에서 빠지면(팀장 포함을 끔) 치료실끼리로 돌아간다.
   const who = whoSel.startsWith("p:") && !allMembers.some(m => `p:${m.id}` === whoSel) ? "all" : whoSel;
-  const pick = useMemo<StatPick>(() => !extra ? { unit: tabKey as Unit, part: partSel, person: personSel, withLeader }
-    : { unit: who === "all" ? "all" : who.startsWith("part:") ? "part" : "person", part: who.startsWith("part:") ? who.slice(5) : ALL, person: who.startsWith("p:") ? Number(who.slice(2)) : -1, withLeader }, [extra, tabKey, partSel, personSel, who, withLeader]);
+  const pick = useMemo<StatPick>(() => !extra ? { unit: outer ? "all" : tabKey as Unit, part: partSel, person: personSel, withLeader }
+    : { unit: who === "all" ? "all" : who.startsWith("part:") ? "part" : "person", part: who.startsWith("part:") ? who.slice(5) : ALL, person: who.startsWith("p:") ? Number(who.slice(2)) : -1, withLeader }, [extra, outer, tabKey, partSel, personSel, who, withLeader]);
   const { unit, part, person } = pick;
   const view = useMemo(() => (data ? statView(data, from, to, pick) : null), [data, from, to, pick]);
   const [pf, pt] = prevRange(span.unit, from, to, true), unfinished = to > today;
@@ -63,12 +64,13 @@ export default function Stats() {
     <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
         <h1 className="text-[26px] font-bold tracking-[-0.02em]"><Tip text="보고 항목을 골라 전체, 파트별, 개인별로 합계와 평균을 비교해요. 제목이나 항목 이름에 마우스를 대면 설명이 나와요.">통계</Tip></h1>
-        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"><PeriodPicker p={span} side={<button type="button" aria-pressed={yearly} onClick={() => setYearly(y => !y)} title={yearly ? "비교를 끄고 이 기간만 보기" : "작년 같은 기간과 비교하기"}
-          className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>} /></div>
+        {!outer && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"><PeriodPicker p={span} side={<button type="button" aria-pressed={yearly} onClick={() => setYearly(y => !y)} title={yearly ? "비교를 끄고 이 기간만 보기" : "작년 같은 기간과 비교하기"}
+          className={`rounded-md border px-3.5 py-2 text-[15px] font-semibold ${yearly ? "border-[#B7791F] bg-[#B7791F] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#B7791F]"}`}>{yearly ? "✓ 전년과 비교" : "전년과 비교"}</button>} /></div>}
       </div>
       <nav aria-label="통계 종류" className="mt-4 flex gap-1 overflow-x-auto border-b border-[#DCE5EA]">
         {TABS.map(([k, l, about]) => <button key={k} type="button" aria-current={tabKey === k ? "page" : undefined} title={about} onClick={() => setTab(k)} className={tab({ isActive: tabKey === k })}>{l}</button>)}
       </nav>
+      {outer ? <External members={data?.members ?? null} /> : <>
       {can("excel") && <div className="mt-3"><ExcelTools from={from} to={to} canUpload={admin} onImported={() => { reload(); setLoaded(n => n + 1); }} make={make} disabled={!data || stale} /></div>}
 
       <div className="mt-5 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA]">
@@ -124,6 +126,7 @@ export default function Stats() {
           <StatBody {...{ view, chosen, mode, dimSel, extra }} onDim={setDimSel} onItem={setItem} />
         </div>
       )}
+      </>}
       {holder}
     </main>
   );

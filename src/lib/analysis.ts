@@ -141,6 +141,6 @@ export const HOURS = ["08시", "09시", "10시", "11시", "12시", "13시", "14�
 /** 받침에 맞춘 조사: josa("미실시율", "이", "가") → "미실시율이" */
 export const josa = (w: string, withB: string, without: string) => {
   const c = w.trim().replace(/[)\]」』\s]+$/, "").slice(-1).charCodeAt(0);
-  const has = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 !== 0 : /[0-9LMNRlmnr]$/.test(String.fromCharCode(c));
+  const has = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 !== 0 : /[013678LMNRlmnr]$/.test(String.fromCharCode(c));
   return w + (has ? withB : without);
 };

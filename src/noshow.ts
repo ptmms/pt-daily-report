@@ -1,5 +1,5 @@
 // 부도율관리: 시작 전 보고의 명단과 미실시 환자를 대조한 기록, 주시환자, 문자. 화면과 서버가 같이 쓴다.
-import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeStart, schedulePatients, tallyEnd } from "./domain";
+import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeStart, periodRange, schedulePatients, tallyEnd } from "./domain";
 
 /** 부도 한 건. id 가 있으면 엑셀로 넣은 기록이다. listed 는 그날 그 치료사의 스케줄에 이름이 있었는가. */
 export type NoShow = { id?: number; date: string; name: string; type: string; times: number; part: string; staff: string; reason: string; listed: boolean };
@@ -44,14 +44,35 @@ export function collect(reports: Report[], members: Who[], cfg: Config) {
 export type Booked = Record<string, [number, number, number]>;
 export type Kind = "" | "입원" | "외래";
 
-/** 주시환자 기준. 횟수와 비율 가운데 하나만 넘어도 주시환자다. 비운 기준은 보지 않는다. */
-export type Limit = { count: number | null; rate: number | null };
-export const LIMIT_DEFAULT: Limit = { count: 3, rate: 30 };
+/** 주시환자 기준을 셈하는 기간. all 은 그 환자의 모든 기록이다. */
+export type WatchSpan = "week" | "month" | "quarter" | "year" | "all" | "custom";
+export const WATCH_SPANS: [WatchSpan, string][] = [["week", "주간"], ["month", "월간"], ["quarter", "분기별"], ["year", "년간"], ["all", "전체"], ["custom", "기간별"]];
+/** 주시환자 기준. span 기간의 횟수와 비율 가운데 하나만 넘어도 주시환자다. 비운 기준은 보지 않는다. from·to 는 기간별(custom)일 때만 쓴다. */
+export type Limit = { count: number | null; rate: number | null; span: WatchSpan; from?: string; to?: string };
+export const LIMIT_DEFAULT: Limit = { count: 3, rate: 30, span: "month" };
+/** 기준 기간의 첫날과 끝날. 보고 있는 기간의 마지막 날(앞날이면 오늘)이 든 주·달·분기·해이고, 전체와 기간별은 보고 있는 기간과 상관없다. */
+export function watchRange(l: Limit, viewTo: string, today: string): [string, string] {
+  if (l.span === "all") return ["2000-01-01", today];
+  if (l.span === "custom") return [l.from!, l.to!];
+  return periodRange(l.span, viewTo > today ? today : viewTo, "", "");
+}
+/** 기준 기간 동안의 부도횟수·예약 횟수·부도율 */
+export type WatchCount = { count: number; booked: number; rate: number };
+/** 환자(이름) → 기준 기간의 셈. 기간이 길면 나누어 읽어 더한다. */
+export function addCounts(sum: Map<string, WatchCount>, { list, booked }: { list: NoShow[]; booked: Booked }) {
+  const at = (k: string) => { let v = sum.get(k); if (!v) { v = { count: 0, booked: 0, rate: 0 }; sum.set(k, v); } return v; };
+  for (const [k, n] of Object.entries(booked)) at(k).booked += n[0];
+  // 스케줄에 없던 부도도 예약은 있었던 것으로 본다(byPatient 와 같다).
+  for (const x of list) { const v = at(nameKey(x.name)); v.count += x.times; if (!x.listed) v.booked += x.times; }
+}
+export const rateOf = (count: number, booked: number) => (booked ? Math.min(100, (count / booked) * 100) : count ? 100 : 0);
 export function cleanLimit(v: unknown): Limit | null {
   // 예전에는 횟수(숫자)만 저장했다.
   const r = (typeof v === "number" ? { count: v } : v ?? {}) as Record<string, unknown>;
   const n = (x: unknown, max: number) => { const k = Math.floor(Number(x)); return x !== null && x !== "" && k >= 1 && k <= max ? k : null; };
-  const limit = { count: n(r.count, 999), rate: n(r.rate, 100) };
+  const day = (x: unknown) => (typeof x === "string" && /^20\d\d-\d\d-\d\d$/.test(x) ? x : ""), days = [day(r.from), day(r.to)].sort();
+  const want = WATCH_SPANS.find(([k]) => k === r.span)?.[0] ?? "month", span = want === "custom" && !days[0] ? "month" : want;
+  const limit: Limit = { count: n(r.count, 999), rate: n(r.rate, 100), span, ...(span === "custom" ? { from: days[0], to: days[1] } : {}) };
   return limit.count === null && limit.rate === null ? null : limit;
 }
 export const limitText = (l: Limit) => [l.count !== null && `${l.count}회 이상`, l.rate !== null && `${l.rate}% 이상`].filter(Boolean).join(" 또는 부도율 ").replace(/^(?=\d+%)/, "부도율 ");
@@ -65,23 +86,23 @@ const uniq = (l: string[]) => [...new Set(l.filter(Boolean))].sort((a, b) => a.l
 const tally = (items: NoShow[], of: (x: NoShow) => string) => { const m = new Map<string, number>(); for (const x of items) m.set(of(x), (m.get(of(x)) ?? 0) + x.times); return [...m].sort((a, b) => b[1] - a[1]); };
 export const kindsText = (r: NoShowRow) => r.kinds.map(([k, n]) => (r.kinds.length > 1 ? `${k} ${n}` : k)).join(", ");
 
-/** 환자마다 한 줄로 모은다. 이름이 같으면 같은 환자로 본다. only 를 주면 입원이나 외래만 센다(주시 여부는 늘 모두로 정한다). */
-export function byPatient(list: NoShow[], booked: Booked, saved: NoShowPatient[], limit: Limit, only: Kind = ""): NoShowRow[] {
+/** 환자마다 한 줄로 모은다. 이름이 같으면 같은 환자로 본다. only 를 주면 입원이나 외래만 센다(주시 여부는 늘 모두로 정한다). watch 는 기준 기간의 셈이고, 없으면 list 의 기간으로 정한다. */
+export function byPatient(list: NoShow[], booked: Booked, saved: NoShowPatient[], limit: Limit, only: Kind = "", watch?: Record<string, WatchCount>): NoShowRow[] {
   const info = new Map(saved.map(p => [nameKey(p.name), p])), groups = new Map<string, NoShow[]>(), at = only === "입원" ? 1 : only === "외래" ? 2 : 0;
   for (const x of list) { const k = nameKey(x.name), g = groups.get(k); if (g) g.push(x); else groups.set(k, [x]); }
   const sum = (items: NoShow[], base: number) => {
     // 스케줄에 없던 부도(엑셀 기록 등)도 예약은 있었던 것으로 본다. BID 로 한 칸에 두 번이어도 100%를 넘지 않는다.
     const count = items.reduce((n, x) => n + x.times, 0), all = base + items.reduce((n, x) => n + (x.listed ? 0 : x.times), 0);
-    return { count, booked: all, rate: all ? Math.min(100, (count / all) * 100) : 100 };
+    return { count, booked: all, rate: rateOf(count, all) };
   };
   return [...groups].flatMap(([key, every]) => {
     const items = only ? every.filter(x => x.type === only) : every;
     if (!items.length) return [];
-    const p = info.get(key), mode = p?.watch ?? "", whole = sum(every, booked[key]?.[0] ?? 0);
+    const p = info.get(key), mode = p?.watch ?? "", whole = sum(every, booked[key]?.[0] ?? 0), base = watch ? watch[key] ?? { count: 0, booked: 0, rate: 0 } : whole;
     items.sort((a, b) => b.date.localeCompare(a.date));
     return [{
       key, name: items[0].name, ...(only ? sum(items, booked[key]?.[at] ?? 0) : whole), kinds: tally(items, x => x.type || "구분 없음"), parts: uniq(items.map(x => x.part)), staff: uniq(items.map(x => x.staff)),
-      reasons: tally(items, x => x.reason || "사유 없음"), watch: mode === "on" || (mode === "" && over(limit, whole.count, whole.rate)), mode, phone: p?.phone ?? "", last: items[0].date, items,
+      reasons: tally(items, x => x.reason || "사유 없음"), watch: mode === "on" || (mode === "" && over(limit, base.count, base.rate)), mode, phone: p?.phone ?? "", last: items[0].date, items,
     }];
   });
 }
