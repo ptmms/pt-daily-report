@@ -364,3 +364,26 @@ CREATE TABLE IF NOT EXISTS todo_state (
   state TEXT NOT NULL,
   PRIMARY KEY (todo_id, day)
 );
+
+-- 통계의 「외부데이터」: 올린 엑셀 시트 하나가 한 줄. data 는 이름 칸과 숫자 칸만 남긴 표(JSON, src/lib/ext.ts 의 Table).
+-- applied 는 총평에 반영할지(NULL 아직 고르지 않음, 1 예, 0 아니오).
+CREATE TABLE IF NOT EXISTS ext_data (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  applied INTEGER,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- 전체스케줄의 「이전 스케줄 불러오기」. 그 사람이 마지막에 낸 스케줄을 옮겨 둔 것으로, 보고·통계·점수에는 쓰지 않는다.
+-- from_date 부터 다음 줄 앞까지 날마다 보인다. data 가 NULL 이면 그날부터 없다(본인이 시작 전 보고를 냈거나 지움). src_date 는 옮겨 온 보고의 날짜.
+CREATE TABLE IF NOT EXISTS loaded_starts (
+  member_id INTEGER NOT NULL,
+  from_date TEXT NOT NULL,
+  data TEXT,
+  src_date TEXT NOT NULL DEFAULT '',
+  edited_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (member_id, from_date)
+);

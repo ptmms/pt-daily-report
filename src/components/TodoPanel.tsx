@@ -94,7 +94,7 @@ export default function TodoPanel() {
           <button disabled={busy || !ready} className="shrink-0 rounded-md bg-[#0E6B78] px-3.5 text-[15px] font-semibold text-white disabled:opacity-40">추가</button>
         </div>
         <div role="radiogroup" aria-label="반복" className="flex flex-wrap gap-1.5">
-          {([["", "반복 안 함"], ["day", "매일반복"], ["span", "기간선택"], ["week", "주간반복"], ["month", "월간반복"]] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.repeat === k} onClick={() => setF({ ...f, repeat: k })} className={pill(f.repeat === k)}>{l}</button>)}
+          {([["", "반복 안 함"], ["day", "매일반복"], ["week", "주간반복"], ["month", "월간반복"], ["span", "기간선택"]] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.repeat === k} onClick={() => setF({ ...f, repeat: k })} className={pill(f.repeat === k)}>{l}</button>)}
         </div>
         {span && <div role="group" aria-label="기간" className="grid gap-1.5 border-t border-[#E6ECF0] pt-2">
           <div className="flex flex-wrap items-center gap-1.5 text-[15px]">

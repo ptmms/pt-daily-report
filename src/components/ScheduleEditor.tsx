@@ -245,6 +245,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   const strip = <>{band(right + 224 - 53, 55, "#FFFBE6")}{band(right - 2, 55, "#F2F4F6")}{pin && band(right + 230, 52, "#F5F2FD")}{equipment && band(38 + (withMissed ? 46 : 0), 40, "#EFFAF1")}{withMissed && band(38, 40, "#FDEDF3")}</>;
   const wide = `relative isolate ${withMissed ? (equipment ? (pin ? "min-w-[36.25rem]" : "min-w-[34.25rem]") : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
 
+  /** 전체스케줄에서 확장한 환자가 끝나는 때(한 칸이면 빈 글)와, 앞 칸에서 이어지는 칸 → 그 환자 */
+
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
     return (
@@ -259,21 +261,22 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
         <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-[3px]">
           {listOf(s.time).map((p, i) => (
             <div key={i} data-drop={disabled ? undefined : s.time} data-row={i}
-              className={`flex items-center gap-1.5 rounded ${drag?.t === s.time && drag.i === i ? "opacity-40" : ""} ${drag?.over?.t === s.time && drag.over.i === i && !(drag.t === s.time && drag.i === i) ? "bg-[#D6F0E0] ring-2 ring-[#0E6B78]/50" : ""}`}>
+              className={`relative flex items-center gap-1.5 rounded ${drag?.t === s.time && drag.i === i ? "opacity-40" : ""} ${drag?.over?.t === s.time && drag.over.i === i && !(drag.t === s.time && drag.i === i) ? "bg-[#D6F0E0] ring-2 ring-[#0E6B78]/50" : ""}`}>
               <button type="button" tabIndex={-1} disabled={disabled || !p.name.trim()} onPointerDown={e => grab(e, s.time, i, true)}
                 aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
                 className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
               <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onFocus={e => { before.current = e.target.value.trim(); }}
                 onBlur={e => leaveName(s.time, i, e.target.value)} onChange={e => setPatient(s.time, i, { name: e.target.value, ...cptType(p.name, e.target.value) })}
                 aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
-                className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
+                className={`h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent`} />
+              {/* 고정하지 않은 단추는 환자를 적기 전과 같은 옅은 모양이다. 커서를 대도 진해지지 않는다. */}
               {pin && (now => {
                 const week = !now.daily && now.days.length > 0, here = week && now.days.includes(pin.dow), off = disabled || pin.locked || !p.name.trim();
                 const text = now.daily ? "매일반복" : week ? `매주 ${DAYS.filter(d => now.days.includes(d)).map(d => WEEKDAYS[d]).join("·")}요일 반복` : "";
                 return (
                   <span className="flex w-[52px] shrink-0 items-center self-stretch">
                     <button type="button" data-nav aria-pressed={now.daily || here} disabled={off} onClick={e => pressPin(s.time, i, e.currentTarget.parentElement!)} title={text ? `${text}\n${HELP.pin}` : HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정${text && ` (${text})`}`}
-                      className={`h-[22px] min-w-0 flex-1 border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${week ? "rounded-l border-r-0" : "rounded"} ${now.daily ? "border-[#0E6B78] bg-[#0E6B78] text-white" : here ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : week ? "border-[#8F82CB] bg-[#EDE9FA] text-[#4B3A8C]" : "border-[#CFC7EA] bg-white text-[#5B4BA8] enabled:hover:border-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:border-[#E6E1F4] disabled:bg-transparent disabled:text-[#B9B2D3]"}`}>{now.daily ? "매일" : week ? "주간" : "고정"}</button>
+                      className={`h-[22px] min-w-0 flex-1 border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${week ? "rounded-l border-r-0" : "rounded"} ${now.daily ? "border-[#0E6B78] bg-[#0E6B78] text-white" : here ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : week ? "border-[#8F82CB] bg-[#EDE9FA] text-[#4B3A8C]" : "border-[#E6E1F4] bg-transparent text-[#B9B2D3]"}`}>{now.daily ? "매일" : week ? "주간" : "고정"}</button>
                     {week && <button type="button" tabIndex={-1} disabled={off} aria-haspopup="true" aria-expanded={days?.t === s.time && days.i === i} title={`${text}\n눌러서 요일 고르기`} aria-label={`${s.time} ${p.name} 반복할 요일 고르기`}
                       onClick={e => { if (days?.t === s.time && days.i === i) setDays(null); else openDays(s.time, i, e.currentTarget.parentElement!); }}
                       className="grid h-[22px] w-[19px] shrink-0 place-items-center rounded-r border border-[#5B4BA8] bg-white text-[11px] leading-none text-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:opacity-60">▸</button>}

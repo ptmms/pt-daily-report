@@ -3,6 +3,7 @@ import { DUTY_KEYS, DUTY_LABEL, autoDuties, dutyId, type EndReport, type Member,
 import { type ReportRow, dayIndex, useRange } from "../lib/adminData";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
+import { ask } from "../lib/ask";
 import { SURE } from "./fields";
 
 const btn = "rounded-md border border-[#C9D6DE] bg-white px-3 py-1.5 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-40";
@@ -42,8 +43,8 @@ export default function MemberRecords({ member, first, dates, editor, onSaved, o
     setBusy(true); setMsg({});
     try { await fn(); setMsg({ ok }); saved(); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   }
-  const remove = (kind: Kind) => {
-    if (!confirm(`${SURE}\n${member.name}님의 ${dateKo(date)} ${NAME[kind]} 전체가 지워져요. 현황판·통계·전체스케줄에서도 빠지고, 이 화면에서는 되돌릴 수 없어요.`)) return;
+  const remove = async (kind: Kind) => {
+    if (!await ask(`${SURE}\n${member.name}님의 ${dateKo(date)} ${NAME[kind]} 전체가 지워져요. 현황판·통계·전체스케줄에서도 빠지고, 이 화면에서는 되돌릴 수 없어요.`)) return;
     run(() => api(`/api/admin/reports/${member.id}/${date}/${kind}`, { method: "DELETE" }), `${NAME[kind]}를 지웠어요`); setOpen("");
   };
   const number = (path: string, body: (v: number | null) => object, name: string) => (v: number | null) => {
@@ -53,7 +54,7 @@ export default function MemberRecords({ member, first, dates, editor, onSaved, o
   const about = (kind: Kind, row?: ReportRow) => {
     if (!row || !data) return "";
     if (kind === "start") return `환자 ${schedulePatients(normalizeStart(row.data), data.config.lunch).length}명`;
-    const e = normalizeEnd(row.data as EndReport), n = ([["미실시", e.missed], ["추가처방", e.extra], ["토요외래", e.saturday], ["점심", e.lunch], ["상담", e.consults], ["칭찬·불만", e.feedback], ["환자사건", e.incidents], ["기타 활동", e.activities]] as [string, unknown[]][]).filter(([, l]) => l.length);
+    const e = normalizeEnd(row.data as EndReport), n = ([["미실시", e.missed], ["추가처방", e.extra], ["토요외래", e.saturday], ["점심", e.lunch], ["상담", e.consults], ["칭찬·불만", e.feedback.filter(f => f.kind)], ["환자사건", e.incidents.filter(i => i.kind)], ["기타 활동", e.activities]] as [string, unknown[]][]).filter(([, l]) => l.length);
     return n.map(([k, l]) => `${k} ${l.length}`).join(" · ") || "적은 목록 없음";
   };
   return (

@@ -10,6 +10,8 @@ import { useScreens } from "../../components/Screens";
 import Tip from "../../components/Tip";
 import { prevRange } from "../../lib/period";
 import { useSession } from "../../lib/session";
+import type { ExtItem } from "../../lib/ext";
+import { useExt } from "../../lib/extData";
 
 export type Ctx = {
   ready: boolean; error: string; cfg: Config; members: Member[]; data: RangeData | null;
@@ -19,16 +21,17 @@ export type Ctx = {
   /** 기타 활동 칸은 기간을 따로 고른다. */
   act: { span: PeriodState; data: RangeData | null; error: string; reload: () => void };
   prev: { idx: ReturnType<typeof dayIndex>; dates: string[]; from: string; to: string } | null;
+  /** 총평에 반영하기로 한 외부데이터(통계의 「외부데이터」) */ ext: ExtItem[];
 };
 const Shared = createContext<Ctx | null>(null);
 export const useAnalysis = () => useContext(Shared)!;
 
 
 /** 분석 화면들이 함께 쓰는 계산. 엑셀 메뉴도 같은 것으로 화면을 그린다. */
-export function analysisCtx(data: RangeData, prev: RangeData | null, d: { from: string; to: string; pf: string; pt: string; yearly: boolean; today: string; error?: string }): Omit<Ctx, "act"> {
+export function analysisCtx(data: RangeData, prev: RangeData | null, d: { from: string; to: string; pf: string; pt: string; yearly: boolean; today: string; error?: string; ext?: ExtItem[] }): Omit<Ctx, "act"> {
   const { from, to, pf, pt, yearly, today } = d;
   return {
-    yearly, was: yearly ? "작년 같은 기간" : "지난 기간", unfinished: to > today, ready: true, error: d.error ?? "", cfg: data.config, data,
+    ext: d.ext ?? [], yearly, was: yearly ? "작년 같은 기간" : "지난 기간", unfinished: to > today, ready: true, error: d.error ?? "", cfg: data.config, data,
     members: reportingMembers(data.members, data.reports).filter(m => m.role !== "leader" || data.config.leaderOn.analysis),
     cur: { idx: dayIndex(data, from === to), dates: datesOf(from, to), from, to },
     prev: prev ? { idx: dayIndex(prev, pf === pt), dates: datesOf(pf, pt), from: pf, to: pt } : null,
@@ -49,11 +52,12 @@ export default function AnalysisLayout() {
   const prev = useRange(pf, pt);
   const actSpan = usePeriod("year", 30), act = useRange(actSpan.from, actSpan.to);
 
-  const ctx = useMemo(() => (cur.data ? analysisCtx(cur.data, prev.data, { from, to, pf, pt, yearly, today, error: cur.error }) : null), [cur.data, cur.error, prev.data, from, to, pf, pt, yearly, today]);
+  const ext = useExt(true).items;
+  const ctx = useMemo(() => (cur.data ? analysisCtx(cur.data, prev.data, { from, to, pf, pt, yearly, today, error: cur.error, ext: ext ?? [] }) : null), [ext, cur.data, cur.error, prev.data, from, to, pf, pt, yearly, today]);
 
   const { draw, holder } = useScreens();
   // 모든 분석 화면과 그래프, 계산한 표를 담은 엑셀. 비교 기간까지 다 읽은 뒤에만 만든다.
-  const ready = !!ctx?.prev && cur.data?.version !== undefined && !cur.stale && !prev.stale;
+  const ready = !!ctx?.prev && !!ext && cur.data?.version !== undefined && !cur.stale && !prev.stale;
   const make = async () => {
     if (!ctx) return;
     const [x, s] = await Promise.all([import("../../lib/excelAnalysis"), import("./sheets")]);

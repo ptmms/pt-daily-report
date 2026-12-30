@@ -35,14 +35,20 @@ function printRows(title: string, cells: string[][]) {
 }
 
 /** 인수인계. 가로는 스케줄 항목과 메모, 세로는 환자이다. onChange 가 없으면(지난 날짜) 메모를 고치지 못하고 보기와 출력만 한다. */
-export default function Handover({ start, config, title, file, onChange, onClose }: { start: StartReport; config: Config; title: string; /** 텍스트 파일 이름 */ file: string; onChange?: (s: StartReport) => void; onClose: () => void }) {
+export default function Handover({ start, config, title, file, onChange, onSave, onClose }: { start: StartReport; config: Config; title: string; /** 텍스트 파일 이름 */ file: string; onChange?: (s: StartReport) => void; /** 적은 메모를 지금 저장한다. 저장했으면 빈 글, 못 했으면 까닭 */ onSave?: () => Promise<string>; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [msg, setMsg] = useState("");
   // 비식별을 켜면 표와 글, 복사·저장·인쇄에 모두 가린 이름이 나온다. 가린 글이 저장되지 않게 메모는 그동안 고치지 못한다.
   const [masked, setMasked] = useState(false), canMemo = !!onChange && !masked;
   const rows = useMemo(() => { const l = handRows(start, config); return masked ? maskRows(l) : l; }, [start, config, masked]), text = useMemo(() => handText(title, rows), [title, rows]);
   useEffect(() => { ref.current?.showModal(); }, []);
-  const setMemo = (t: string, i: number, memo: string) => { setMsg(""); onChange?.({ ...start, slots: { ...start.slots, [t]: start.slots[t].map((p, j) => (j === i ? { ...p, memo: memo || undefined } : p)) } }); };
+  const setMemo = (t: string, i: number, memo: string) => { setMsg(""); setBad(false); onChange?.({ ...start, slots: { ...start.slots, [t]: start.slots[t].map((p, j) => (j === i ? { ...p, memo: memo || undefined } : p)) } }); };
+  const [saving, setSaving] = useState(false), [bad, setBad] = useState(false);
+  const saveMemo = async () => {
+    setSaving(true); setMsg("");
+    const why = await onSave!();
+    setSaving(false); setBad(!!why); setMsg(why || "메모까지 저장했어요. 인수인계를 다시 열면 그대로 있어요");
+  };
   const save = () => {
     // 메모장에서 한글이 깨지지 않게 BOM 을 붙이고 윈도우 줄바꿈으로 쓴다.
     const url = URL.createObjectURL(new Blob(["\ufeff", text.replace(/\n/g, "\r\n")], { type: "text/plain;charset=utf-8" })), a = document.createElement("a");
@@ -92,9 +98,10 @@ export default function Handover({ start, config, title, file, onChange, onClose
           </label>
         </>}
         <div className="flex flex-wrap items-center gap-2">
-          <span aria-live="polite" className="text-[14px] text-[#0B6B4F]">{msg || (masked ? "이름 가운데를 가렸어요. 복사, 저장, 인쇄에도 그대로 나와요. 메모를 고치려면 비식별을 꺼 주세요" : onChange && rows.length ? "메모는 적는 대로 저장돼요" : "")}</span>
+          <span aria-live="polite" className={`text-[14px] ${bad && msg ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg || (masked ? "이름 가운데를 가렸어요. 복사, 저장, 인쇄에도 그대로 나와요. 메모를 고치려면 비식별을 꺼 주세요" : onChange && rows.length ? "메모를 적은 뒤 「저장」을 누르세요" : "")}</span>
           <span className="ml-auto flex flex-wrap gap-2">
-            <button type="button" disabled={!rows.length} aria-pressed={masked} onClick={() => { setMsg(""); setMasked(m => !m); }} title={masked ? "이름을 다시 모두 보여요" : "환자 이름의 가운데를 *로 가려요 (김*동)"}
+            {onSave && <button type="button" disabled={!canMemo || !rows.length || saving} onClick={saveMemo} title="적은 메모를 저장해요. 전체스케줄에는 이름 옆에 M 으로 보여요" className="rounded-md bg-[#C2447A] px-6 py-2 text-[15px] font-semibold text-white hover:bg-[#A73565] disabled:opacity-50">{saving ? "저장 중…" : "저장"}</button>}
+            <button type="button" disabled={!rows.length} aria-pressed={masked} onClick={() => { setMsg(""); setBad(false); setMasked(m => !m); }} title={masked ? "이름을 다시 모두 보여요" : "환자 이름의 가운데를 *로 가려요 (김*동)"}
               className={masked ? "rounded-md border border-[#10263A] bg-[#10263A] px-4 py-2 text-[15px] font-semibold text-white" : line}>{masked ? "✓ 비식별" : "비식별"}</button>
             <button type="button" disabled={!rows.length} onClick={async e => { const near = e.currentTarget.parentElement!; setMsg((await copy(text, near)) ? "텍스트를 복사했어요. 붙여넣기 하면 돼요" : "복사하지 못했어요. 위의 글을 직접 골라 복사해 주세요"); }} className={line}>복사</button>
             <button type="button" disabled={!rows.length} onClick={save} className={line}>텍스트 파일로 저장</button>

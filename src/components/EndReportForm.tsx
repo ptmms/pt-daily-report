@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, nameKey, onceOut, rxHeads,
+  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, lunchOnDuty, nameKey, onceOut, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -92,8 +92,11 @@ const TypeBand = ({ children }: { children: ReactNode }) => <span className="my-
 const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#CDBB78]" />;
 
 /** 마감 보고 입력. only 를 주면 그 항목 하나만 그린다(현황판 펼침 편집). */
-export default function EndReportForm({ value: v, onChange, config, only, date, part, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
-  value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string;
+/** 구분을 모두 푼 줄의 안내 */
+const NoKind = () => <span className="text-[13px] text-[#98463A]">구분을 풀어서 건수에 들어가지 않아요</span>;
+
+export default function EndReportForm({ value: v, onChange, config, only, date, part, lunchHost, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
+  value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string; /** 설정에서 점심시간 치료를 맡은 사람으로 고른 사람인가 */ lunchHost?: boolean;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
   /** 내 보고를 쓸 때만: 묶음 */
@@ -109,6 +112,14 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const severe = v.incidents.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length;
   // 한 항목만 그릴 때는 감춘 항목이라도 보여 준다(지난 보고 고치기).
   const show = (...keys: string[]) => (only ? keys.includes(only) : keys.some(k => !isHidden(config, k)));
+  // 점심시간 치료의 「당일근무」: 환자를 적으면 저절로 골라지고, 환자가 있는 동안에는 풀 수 없다.
+  const onDuty = lunchOnDuty(v), byRows = onDuty && v.lunch.some(r => r.name.trim());
+  const dutyBtn = (
+    <button type="button" role="switch" aria-checked={onDuty} aria-label="점심시간 치료 당일근무" onClick={() => { if (!byRows) set("lunchDuty", !v.lunchDuty); }}
+      title={byRows ? "환자를 적어서 저절로 골라졌어요" : "점심시간에 근무한 날이면 눌러 주세요. 근무한 사람끼리 그날의 평균을 내요"}
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-2 px-1 py-1 text-[16px] font-bold leading-6 text-[#14532D] w-[7rem] lg:mt-1 ${onDuty ? "border-[#2F8F55] bg-[#A9E5BD]" : "border-[#7CC797] bg-[#DDF6E5] hover:border-[#2F8F55]"} ${byRows ? "cursor-default" : ""}`}>
+      <span aria-hidden className={`grid h-5 w-5 place-items-center rounded border-2 text-[14px] leading-none ${onDuty ? "border-[#1F7A45] bg-[#1F7A45] text-white" : "border-[#5FB07E] bg-white"}`}>{onDuty ? "✓" : ""}</span>당일근무</button>
+  );
   const L = (k: string) => itemLabel(config, k);
   const fbKinds = (["칭찬", "불만"] as const).filter(k => show(k === "칭찬" ? "praise" : "complaint"));
   const partGroup = PART_RX[part ?? ""] ?? config.rxGroups[0]?.name ?? "";
@@ -212,7 +223,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("lunch") && (
-        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`}>
+        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`} after={dutyBtn}>
+          {lunchHost && !onDuty && <p className="mb-1.5 text-[14px] text-[#8A5A00] [word-break:keep-all]">점심시간 치료를 맡은 사람이에요. 오늘 근무했으면 환자가 없어도 「당일근무」를 눌러 주세요. 누르지 않으면 근무하지 않은 날로 보고 그날의 평균을 받아요.</p>}
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
               {nameInput("lunch", r.name, put, () => put({ name: "", staff: false, type: "", items: [], etc: "" }))}
@@ -266,7 +278,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 <NameInput label="칭찬/불만 환자명" value={r.name} onChange={put} onClear={() => put({ name: "", type: "", kind: fbKinds[0] })} />
                 {typeBand(r, put, "칭찬/불만 환자")}
                 <Boxes label="칭찬/불만 구분" options={fbKinds} value={r.kind} chips={FEEDBACK_CHIPS} tone={r.kind === "불만" ? "red" : "green"}
-                  onChange={x => put({ kind: (x[0] as "칭찬" | "불만") ?? r.kind })} compact />
+                  onChange={x => put({ kind: (x[0] ?? "") as "" | "칭찬" | "불만" })} compact />
+                {!r.kind && <NoKind />}
                 <input aria-label="칭찬/불만 환자이름, 병실, 간단사유" placeholder="환자이름, 병실, 간단사유 작성" value={r.reason} onChange={e => put({ reason: e.target.value })} className={`${inputCls} min-w-48 flex-1 py-1`} />
               </Line>
             )} />
@@ -274,14 +287,15 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
       )}
 
       {show("incident") && (
-        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
+        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.filter(i => i.kind).length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
           <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (
               <div className="flex flex-wrap gap-x-3 gap-y-1 lg:flex-nowrap">
                 <div className="grid min-w-0 content-start gap-1">
                   <Line>
                     <Boxes label="환자사건 구분" options={INCIDENT_KINDS} value={r.kind} tone={SEVERE_INCIDENTS.includes(r.kind) ? "red" : "green"}
-                      onChange={x => put({ kind: x[0] ?? r.kind })} compact />
+                      onChange={x => put({ kind: x[0] ?? "" })} compact />
+                    {!r.kind && <NoKind />}
                     {typeBand(r, put, "환자사건")}
                     <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 text-[14px]">
                       <input type="checkbox" checked={r.reported} onChange={e => put({ reported: e.target.checked })} className={boxCls()} />보고서 작성

@@ -11,6 +11,8 @@ import Everyone from "./Everyone";
 import Tip from "../../components/Tip";
 import { KPI_HELP } from "../../lib/help";
 import { useAnalysis } from "./Layout";
+import { personReview } from "../../lib/review";
+import ReviewCard from "./ReviewCard";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
 const RANKED = ["perDay", "feePerDay", "score", "missRate"];
@@ -19,9 +21,9 @@ const ALL = "all";
 export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
 
 export default function Person({ first = "" }: { /** 처음에 고를 사람(엑셀에 옮길 때) */ first?: string }) {
-  const { cfg, members, cur, prev, yearly, was, unfinished } = useAnalysis();
+  const { cfg, members, cur, prev, yearly, was, unfinished, ext, data } = useAnalysis();
   const { today } = useSession();
-  const [sel, setSel] = useState(first);
+  const [sel, setSel] = useState(first), [openReview, setOpenReview] = useState(false);
   const me = members.find(m => String(m.id) === sel) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
 
   const everyone = sel === ALL || PARTS.some(p => p === sel);
@@ -65,8 +67,10 @@ export default function Person({ first = "" }: { /** 처음에 고를 사람(엑
     const weekdays = weekdaysOf(cur.dates, today);
 
     const ins = personInsights(me.id, a, p, { perPerson, rank }, weekdays, was);
-    return { a, p, perPerson, rank, ins, weekdays, charts: { trend, items, points, hours } };
-  }, [me, cfg, members, cur, prev, today, was, everyone]);
+    const mates = people.filter(x => x.m.part === me.part), room = mates.length > 1 ? aggregate(cur.idx, mates.map(x => x.m), cur.dates, cfg) : null;
+    const review = a.pd ? personReview({ m: me, a, p, team, room, rank, was, from: cur.from, to: cur.to, today, ext, members: data?.members ?? members }) : null;
+    return { a, p, perPerson, rank, ins, review, weekdays, charts: { trend, items, points, hours } };
+  }, [me, cfg, members, cur, prev, today, was, everyone, ext, data]);
 
   if (!me) return <p className="rounded-lg bg-white p-8 text-center text-[#7C93A2] shadow-[0_0_0_1px_#DCE5EA]">이 기간에 보고한 팀원이 없어요.</p>;
   const who = (
@@ -126,6 +130,7 @@ export default function Person({ first = "" }: { /** 처음에 고를 사람(엑
         </div>
         <VoiceList members={mine} />
         <ActivityCard key={me.id} members={mine} />
+        {r.review && <ReviewCard key={`review-${me.id}`} name={me.name} review={r.review} open={openReview} onOpen={setOpenReview} />}
       </>}
     </div>
   );

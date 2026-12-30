@@ -13,10 +13,10 @@ export type Plan = {
 export type Source = File | XLSX.WorkBook;
 
 /** 화면 시트의 그림까지 든 파일도 받는다. */
-export async function readBook(src: Source): Promise<XLSX.WorkBook> {
+export async function readBook(src: Source, /** 칸의 표시 형식(%·날짜)까지 읽는다 */ formats = false): Promise<XLSX.WorkBook> {
   if (!(src instanceof Blob)) return src;
   if (src.size > 60_000_000) throw new Error("파일이 너무 커요. 60MB 까지만 올릴 수 있어요");
-  try { return XLSX.read(await src.arrayBuffer(), { cellHTML: false, cellFormula: false }); } catch { throw new Error("엑셀 파일을 읽을 수 없어요. .xlsx 파일인지 확인해 주세요"); }
+  try { return XLSX.read(await src.arrayBuffer(), { cellHTML: false, cellFormula: false, cellNF: formats }); } catch { throw new Error("엑셀 파일을 읽을 수 없어요. .xlsx 파일인지 확인해 주세요"); }
 }
 export const str = (v: unknown) => String(v ?? "").trim();
 export type Row = { /** 엑셀의 줄 번호 */ no: number; raw: (head: string) => unknown; has: (head: string) => boolean; get: (head: string) => string };

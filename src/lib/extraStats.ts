@@ -49,7 +49,7 @@ export function baseCounts(day: DayInput, cfg: Config): Base {
     add("inc", inc.length);
     add("incSevere", inc.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length);
     add("incReported", inc.filter(i => i.reported).length);
-    const fb = e.feedback.filter(f => f.name || f.reason);
+    const fb = e.feedback.filter(f => f.kind && (f.name || f.reason));
     add("praise", fb.filter(f => f.kind === "칭찬").length);
     add("fb", fb.length);
     const cs = named(e.consults);

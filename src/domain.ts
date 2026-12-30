@@ -99,19 +99,19 @@ export const satLow = (min: SatCounts, n: SatCounts) => SAT_GROUPS.filter(g => m
 export type SatAlert = { on: boolean; time: string; min: SatCounts; by: "fri" | "sat" };
 export const SAT_ALERT_ASK = "토요일 환자가 적습니다. 근무자를 조정하겠습니까?";
 /**
- * 그 업무를 하는 치료실(from)의 연간 평일 평균을 하지 않는 치료실(to)의 팀원에게 부여하는 항목.
- * 평균은 마감 보고를 낸 사람(팀장 제외)의 하루 건수이고 소수 둘째 자리까지 쓴다(점수는 소수 첫째 자리).
- * from 은 이 항목의 「적용인원」에서 휴가자를 뺄 치료실이기도 하다(boardOff).
+ * 그날의 평균으로 점수를 고르게 하는 항목(업무자동화 3D·TETRAX, 점심시간 치료). from 은 맡은 사람(config.fillWho)을 고르기 전에 맡은 것으로 보는 치료실이고,
+ * 이 항목의 「적용인원」에서 휴가자를 뺄 치료실이기도 하다(boardOff). 규칙은 meanFills 와 fillOf.
  */
 export const ROOM_FILL = {
-  d3: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
-  tetrax: { to: ["작업치료실"], from: ["운동치료실", "통증물리실"] },
-  lunch: { to: ["작업치료실", "운동치료실"], from: ["통증물리실"] },
-} as const satisfies Record<string, { to: readonly Part[]; from: readonly Part[] }>;
+  d3: { from: ["운동치료실", "통증물리실"] },
+  tetrax: { from: ["운동치료실", "통증물리실"] },
+  lunch: { from: ["통증물리실"] },
+} as const satisfies Record<string, { from: readonly Part[] }>;
 export type FillKey = keyof typeof ROOM_FILL;
 export const FILL_KEYS = Object.keys(ROOM_FILL) as FillKey[];
-export const fillAvg = (k: FillKey) => `${ROOM_FILL[k].from.join("·")}의 연간 평일 평균`;
-export const fillHow = (k: FillKey) => `${fillAvg(k)}을 ${ROOM_FILL[k].to.join("과 ")} 팀원에게 부여함`;
+/** 이 항목을 맡은 사람인가. 설정에서 고르기 전에는 원래 하던 치료실(from)의 팀원이다. */
+export const isDoer = (cfg: Config, k: FillKey, m: { id: number; part: string; role: string }) =>
+  cfg.fillWho[k] ? cfg.fillWho[k]!.includes(m.id) : m.role !== "leader" && (ROOM_FILL[k].from as readonly string[]).includes(m.part) && !isHidden(cfg, k, m.part);
 /** 현황판 「적용인원」에서 휴가자를 뺄 치료실. 업무자동화와 점심시간 치료(더보기의 점심 줄 포함)는 운동치료실과 통증물리실(전기치료)만, 나머지는 모두 뺀다. */
 export const boardOff = (key: string, part: string) => !(FILL_KEYS.includes(key as FillKey) || key.startsWith("x:lunch")) || part === "운동치료실" || part === "통증물리실";
 export type Config = {
@@ -143,8 +143,10 @@ export type Config = {
   boardCounts: Record<string, number>;
   /** 현황판 맨 아래에 더 넣는 항목. 팀원이 적는 items 와 달리 팀장이 현황판에서 사람마다 값을 넣고, 값 × weight 를 총 평가 점수에 더한다. */
   boardItems: BoardItem[];
-  /** 하지 않는 치료실의 현황판에 다른 치료실의 평균을 넣을지(ROOM_FILL) */
+  /** 그날의 평균을 점수에 반영할지(ROOM_FILL) */
   roomFill: Record<FillKey, boolean>;
+  /** 항목마다 맡은 사람의 id. 고른 적이 없는 항목은 없다(isDoer 의 기본값) */
+  fillWho: Partial<Record<FillKey, number[]>>;
   /** 금요일에 환자가 적으면 팀장에게 토요일 근무자를 조정할지 묻는 알림 */
   satAlert: SatAlert;
   /** 시작 전 보고의 동명이인 이름 뒤에 붙이는 표시 */
@@ -245,6 +247,7 @@ export const DEFAULT_CONFIG: Config = {
   boardCounts: {},
   boardItems: [],
   roomFill: { d3: true, tetrax: true, lunch: true },
+  fillWho: {},
   satAlert: { on: true, time: "15:00", min: { move: 20, pain: 20, work: 10 }, by: "fri" },
   sameMark: "☆",
   stayDays: 0,
@@ -390,6 +393,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     boardCounts: cleanCounts(c.boardCounts),
     boardItems: cleanBoardItems(c.boardItems),
     roomFill: Object.fromEntries(FILL_KEYS.map(k => [k, c.roomFill?.[k] !== false])) as Config["roomFill"],
+    fillWho: Object.fromEntries(FILL_KEYS.flatMap(k => (Array.isArray(c.fillWho?.[k]) ? [[k, cleanIds(c.fillWho[k])]] : []))),
     satAlert: cleanSatAlert(c.satAlert),
     sameMark: cleanMark(c.sameMark) || DEFAULT_CONFIG.sameMark,
     stayDays: days1(c.stayDays),
@@ -405,7 +409,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string; /** 전체스케줄의 치료 시간표에서 확장한 길이(분). long 은 제 시간부터 아래로(제 칸까지), up 은 위로. 없으면 한 칸이고, 늘 한 사람으로 센다. 일일 보고에는 보이지 않는다 */ long?: number; up?: number; /** 장비사용에서 확장한 길이. 치료 시간표와 따로다 */ gearLong?: number; gearUp?: number; /** 전체스케줄에서 다른 치료사로 옮겨 온 환자의 원래 치료사(번호). 이름 앞에 그 성을 보여 주기만 하고 이름에는 넣지 않는다 */ home?: number };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -422,10 +426,12 @@ export type EndReport = {
   extra: RxRow[];
   d3: number;
   tetrax: number;
-  feedback: { name: string; type: PatientType; kind: "칭찬" | "불만"; reason: string }[];
+  feedback: { name: string; type: PatientType; /** "" 는 구분을 푼 줄. 건수에 들어가지 않는다 */ kind: "" | "칭찬" | "불만"; reason: string }[];
   incidents: IncidentRow[];
   saturday: RxRow[];
   lunch: LunchRow[];
+  /** 점심시간 치료의 「당일근무」. 환자를 적으면 고르지 않아도 근무한 것이다(lunchOnDuty) */
+  lunchDuty?: boolean;
   consults: ConsultRow[];
   activities: ActivityRow[];
   custom: Record<string, string | number | string[]>;
@@ -446,12 +452,15 @@ const ptype = (v: unknown): PatientType => (v === "외래" || v === "입원" ? v
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+const STRETCH = ["long", "up", "gearLong", "gearUp"] as const;
+/** 확장한 길이들만 골라낸다 */
+export const stretchOf = (p: unknown): Pick<Patient, (typeof STRETCH)[number]> => { const x = (p ?? {}) as Record<string, unknown>; return Object.fromEntries(STRETCH.flatMap(k => (Number.isInteger(x[k]) && (x[k] as number) > 0 && (x[k] as number) <= 540 ? [[k, x[k]]] : []))); };
 /** 예전 모양(칸마다 글자 한 줄)도 새 모양으로 바꾼다. */
 export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(Number.isInteger(p?.home) && p.home > 0 ? { home: p.home as number } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}), ...stretchOf(p?.equip ? p : { long: p?.long, up: p?.up }) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -470,21 +479,26 @@ export function normalizeEnd(d: Partial<EndReport> | null | undefined): EndRepor
   });
   e.extra = arr(r.extra).map(rx);
   e.saturday = arr(r.saturday).map(rx);
+  // 구분을 일부러 푼 줄("")은 빈 채로 둔다. 건수와 점수에는 들어가지 않는다.
   e.incidents = arr(r.incidents).map(x => ({
-    kind: fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
+    kind: x?.kind === "" ? "" : fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
     items: arr(x?.items).map(String), etc: str(x?.etc), reason: str(x?.reason),
   }));
-  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), type: ptype(x?.type), kind: x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
+  e.feedback = arr(r.feedback).map(x => ({ name: str(x?.name), type: ptype(x?.type), kind: x?.kind === "" ? "" : x?.kind === "불만" ? "불만" : "칭찬", reason: str(x?.reason) }));
   e.lunch = arr(r.lunch).map(x => ({
     name: str(x?.name), staff: !!x?.staff, type: ptype(x?.type), group: str(x?.group),
     items: [...new Set((Array.isArray(x?.items) ? (x.items as unknown[]).map(String) : x?.item ? [str(x.item)] : []).map(fixTx))], etc: str(x?.etc),
   }));
+  if (r.lunchDuty === true) e.lunchDuty = true; else delete e.lunchDuty;
   e.consults = arr(r.consults).map(x => ({
     name: str(x?.name), type: ptype(x?.type), topics: arr(x?.topics).map(String), etc: str(x?.etc ?? x?.note), always: !!x?.always,
   }));
   e.activities = arr(r.activities).map(x => ({ kind: x?.kind === "긍정" || x?.kind === "부정" ? x.kind : "", reason: str(x?.reason) }));
   return e;
 }
+
+/** 그날 점심시간 치료를 근무했는가: 「당일근무」를 골랐거나 환자를 적었다. 고르는 칸이 없던 지난 보고는 환자로 안다. */
+export const lunchOnDuty = (e: Pick<EndReport, "lunch" | "lunchDuty">) => !!e.lunchDuty || e.lunch.some(r => r.name.trim());
 
 const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
 const toHm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -505,21 +519,36 @@ export const slotPatients = (s: StartReport, slot: { time: string; part: SlotPar
   slot.part === "lunch" && !s.lunchOn ? [] : (s.slots[slot.time] ?? []).filter(p => p.name.trim() && (p.inOff || !halfOff(s, slot.part)));
 export const schedulePatients = (s: StartReport, lunch: Config["lunch"]) =>
   makeSlots(s.interval, lunch).flatMap(slot => slotPatients(s, slot).map(p => ({ ...p, time: slot.time })));
-/** 장비를 쓰는 환자 한 명. from·to 는 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
+/** 치료 시간표의 확장(long·up)과 장비사용의 확장(gearLong·gearUp). 둘은 서로 따로다. */
+type Stretch = Pick<Patient, "long" | "up" | "gearLong" | "gearUp" | "inOff">;
+/**
+ * 환자가 차지하는 칸들과 그 처음·끝(분). 환자는 늘 제 시간(time)에 있고 위아래로 칸만 넓힌다. 확장하지 않았으면 그 칸 하나다.
+ * 닫힌 점심이나 쉬는 시간(일부러 넣은 환자는 빼고)을 만나면 거기서 멈춘다. inGear 면 장비사용의 확장을 본다.
+ */
+export function coverOf(s: StartReport, lunch: Config["lunch"], time: string, p: Stretch, inGear = false): { times: string[]; from: number; to: number } {
+  const at = toMin(time), long = (inGear ? p.gearLong : p.long) ?? 0, up = (inGear ? p.gearUp : p.up) ?? 0, times = [time];
+  if (long > s.interval || up > 0) {
+    const l = makeSlots(s.interval, lunch), k = l.findIndex(x => x.time === time), shut = (x: (typeof l)[number]) => (x.part === "lunch" && !s.lunchOn) || (!p.inOff && halfOff(s, x.part));
+    for (let i = k + 1; k >= 0 && i < l.length && toMin(l[i].time) < at + long && !shut(l[i]); i++) times.push(l[i].time);
+    for (let i = k - 1; i >= 0 && toMin(l[i].time) >= at - up && !shut(l[i]); i--) times.unshift(l[i].time);
+  }
+  return { times, from: toMin(times[0]), to: toMin(times[times.length - 1]) + s.interval };
+}
+/** 장비를 쓰는 환자 한 명. from·to 는 장비사용에서 확장한 것까지 넣은 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
 export type EquipUse = { time: string; i: number; from: number; to: number; name: string; equip: string; /** 외래·입원. 고르지 않았으면 없다 */ type?: Patient["type"]; /** 미실시. 이름은 남지만 장비를 쓰지 않으므로 겹침으로 보지 않는다 */ missed?: true };
 /** 한 사람의 시작 전 보고에서 장비를 쓰는 환자들. 미실시로 체크해도 이름은 남고(missed), 반휴로 쉬는 시간에 남은 환자는 뺀다. */
 export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
   makeSlots(s.interval, lunch).flatMap(({ time, part }) => part === "lunch" && !s.lunchOn ? [] : (s.slots[time] ?? []).flatMap((p, i): EquipUse[] => {
-    const from = toMin(time);
-    return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: from + s.interval, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
+    const { from, to } = coverOf(s, lunch, time, p, true);
+    return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
   }));
 /** 같은 시간에 그 장비를 쓰는 환자들(미실시는 뺀다) */
 export const sameTime = <T extends { equip: string; from: number; to: number; missed?: true }>(l: T[], equip: string, from: number, to: number) => l.filter(u => !u.missed && u.equip === equip && u.from < to && from < u.to);
 
-/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모는 그날 것이라 버린다. */
+/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모, 전체스케줄에서 확장한 칸은 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
-  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, ...p }) => p)])) };
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, long: _____, up: ______, gearLong: _______, gearUp: ________, home: _________, ...p }) => p)])) };
 };
 
 /**
@@ -704,10 +733,12 @@ export type DayInput = {
   expected?: Expected;
   /** 마감 시각을 넘겨 처음 낸 보고(isLate). 안 낸 것과 같은 점수를 매긴다. */
   late?: Partial<Expected>;
-  /** 이 치료실이 하지 않는 항목에 넣는 다른 치료실의 평균(fillOf). 현황판과 점수에만 쓴다. */
+  /** 그날의 평균을 넣은 항목(fillOf). 현황판과 점수에만 쓴다. */
   fill?: Fill;
   /** 팀장이 고치기 전의 평균. fill 과 다르면 고친 값이 들어가 있다. */
   avg?: Fill;
+  /** 팀이 근무한 평일에 이 사람이 일한 날(on)인가 휴가인 날(off)인가. 기간의 하루 평균을 낼 때 쓴다(fillPeriod). */
+  shift?: "on" | "off";
 };
 export type Metrics = Record<string, number>;
 
@@ -773,36 +804,81 @@ export function autoDuties(day: DayInput, cfg: Config): Record<DutyKey, boolean>
 }
 
 export type Fill = Partial<Record<FillKey, number>>;
-/** 날짜와 치료실마다 마감 보고를 낸 사람 수(n)와 건수 합계 */
-export type RoomDay = { work_date: string; part: string; n: number } & Record<FillKey, number>;
-/** 항목 → 해(2026) → 평균 */
+/** 마감 보고 한 건의 건수 */
+export type DoneRow = { work_date: string; member_id: number; /** 「당일근무」를 골랐는가 */ duty?: number } & Record<FillKey, number>;
+/** 항목 → 날짜 → 그날의 평균. 평균이 없는 날은 없다. */
 export type Fills = Record<FillKey, Record<string, number>>;
-const isWorkday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() % 6 !== 0 && !holidayOf(d);
-/** 치료실 평균. 미반영으로 둔 항목은 비우고, 그 항목을 감춘 치료실은 평균에서 뺀다. 평일(공휴일 제외)만 센다. rows 는 1월 1일부터 12월 31일(올해는 오늘)까지다. */
-export function roomFills(rows: RoomDay[], cfg: Config): Fills {
+type Person = { id: number; part: string; role: string; active?: number; created_at?: string };
+export const isWorkday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() % 6 !== 0 && !holidayOf(d);
+const round2 = (n: number) => Math.round(n * 100 + 1e-7) / 100;
+/** 그날 일했는가(on). 휴가인데도 마감 보고를 냈으면 일한 것으로 본다. 휴가면 off, 셀 것이 없는 날(주말, 공휴일, 팀이 아무도 보고하지 않은 날, 앞날)은 undefined. */
+export function shiftOf(date: string, m: Person, day: { worked: Set<string>; leave: boolean; ended: boolean }): "on" | "off" | undefined {
+  if (!isWorkday(date)) return undefined;
+  if (day.ended) return "on";
+  return m.active !== 0 && workDay(date, m, day.worked) ? (day.leave ? "off" : "on") : undefined;
+}
+/**
+ * 날마다의 평균 = 맡은 사람들이 실제로 한 건수의 합 ÷ 그날 일한 맡은 사람 수(휴가 빼고, 보고를 안 낸 사람은 넣는다).
+ * 점심시간 치료는 그날 「당일근무」인 사람만 맡은 사람으로 센다. 설정에서 고른 사람이어도 고르지 않은 날은 빼고, 고르지 않은 사람이어도 근무한 날은 넣는다.
+ * 맡은 사람 가운데 마감 보고를 낸 사람이 없거나 모두 0건이면 평균이 없다. 미반영으로 둔 항목은 비운다.
+ */
+export function meanFills(rows: DoneRow[], members: Person[], leaves: Leave[], worked: Set<string>, cfg: Config): Fills {
+  const at = new Map(rows.map(r => [`${r.work_date}|${r.member_id}`, r])), dates = [...new Set(rows.map(r => r.work_date))].filter(isWorkday);
   return Object.fromEntries(FILL_KEYS.map(k => {
-    const { from } = ROOM_FILL[k], sums = new Map<string, [number, number]>();
-    if (cfg.roomFill[k]) for (const r of rows) {
-      if (!(from as readonly string[]).includes(r.part) || isHidden(cfg, k, r.part) || !isWorkday(r.work_date)) continue;
-      const at = r.work_date.slice(0, 4), s = sums.get(at);
-      if (s) { s[0] += r[k]; s[1] += r.n; } else sums.set(at, [r[k], r.n]);
+    const list = cfg.roomFill[k] ? members.filter(m => k === "lunch" || isDoer(cfg, k, m)) : [], out: Record<string, number> = {};
+    if (list.length) for (const d of dates) {
+      let sum = 0, n = 0;
+      for (const m of list) {
+        const r = at.get(`${d}|${m.id}`);
+        if (k === "lunch" && !(r && (r.duty || r.lunch))) continue;
+        if (r) sum += r[k];
+        if (shiftOf(d, m, { worked, leave: onLeave(leaves, m.id, d), ended: !!r }) === "on") n++;
+      }
+      if (n && round2(sum / n) > 0) out[d] = round2(sum / n);
     }
-    return [k, Object.fromEntries([...sums].filter(([, s]) => s[1]).map(([at, s]) => [at, Math.round((s[0] / s[1]) * 100 + 1e-7) / 100]))];
+    return [k, out];
   })) as Fills;
 }
 /**
- * 이 사람의 그날에 부여할 평균. 본인이 마감 보고를 냈는지와 상관없이 근무한 평일(workDay)이면 부여한다.
- * 휴가인 날은 빼되, 휴가인데도 마감 보고를 냈으면(ended) 근무한 것으로 본다.
+ * 이 사람의 그날에 평균을 넣을 항목. 한 건수가 평균보다 적으면 평균까지 올리고, 많으면 그대로 둔다(넣지 않는다).
+ * 맡은 사람은 마감 보고를 냈을 때만 올린다(안 냈으면 0). 점심시간 치료는 「당일근무」가 아니면 맡지 않은 날이라, 맡은 사람도 보고와 상관없이 평균을 받는다. 맡지 않은 사람은 보고와 상관없이 일한 날이면 넣는다(팀장은 맡은 항목만). 휴가인 날은 아무것도 넣지 않는다.
  */
-export function fillOf(fills: Fills | undefined, date: string, m: { part: string; role: string; created_at?: string } | undefined, day: { worked: Set<string>; leave: boolean; ended: boolean }): Fill | undefined {
-  if (!fills || !m || m.role === "leader" || !isWorkday(date) || !(day.ended || (!day.leave && workDay(date, m, day.worked)))) return undefined;
+export function fillOf(fills: Fills | undefined, date: string, m: Person | undefined, end: unknown, shift: DayInput["shift"], cfg: Config): Fill | undefined {
+  if (!fills || !m || shift !== "on") return undefined;
   const out: Fill = {};
+  let e: ReturnType<typeof doneOf> | null = null;
   for (const k of FILL_KEYS) {
-    const v = fills[k]?.[date.slice(0, 4)];
-    if (v !== undefined && (ROOM_FILL[k].to as readonly string[]).includes(m.part)) out[k] = v;
+    const mean = fills[k]?.[date];
+    if (!mean) continue;
+    e ??= doneOf(end);
+    if (isDoer(cfg, k, m) ? k !== "lunch" && !end : m.role === "leader" && !(k === "lunch" && e.duty)) continue;
+    if (e[k] < mean) out[k] = mean;
   }
   return Object.keys(out).length ? out : undefined;
 }
+/** 마감 보고에 적은 건수(metrics 와 같은 기준) */
+const doneOf = (end: unknown): Record<FillKey, number> & { duty: boolean } => {
+  if (!end) return { d3: 0, tetrax: 0, lunch: 0, duty: false };
+  const e = tallyEnd(end as EndReport);
+  return { d3: Number(e.d3) || 0, tetrax: Number(e.tetrax) || 0, lunch: headRows(e.lunch).length, duty: lunchOnDuty(e) };
+};
+export type FillSum = { /** 일한 날 */ days: number; /** 일한 날의 합계와 하루 평균(건수, 점수) */ n: number; p: number; perN: number; perP: number; /** 휴가인 날만큼 하루 평균으로 채운 건수와 점수 */ offN: number; offP: number };
+/**
+ * 기간의 점수를 고르게 하는 항목: 하루 점수를 더해 일한 날로 나눈 하루 평균. 기간 합계에는 휴가인 날을 본인의 하루 평균으로 채워, 휴가를 쓴 사람이 불리하지 않게 한다.
+ */
+export function fillPeriod(days: DayInput[], cfg: Config): Partial<Record<FillKey, FillSum>> {
+  const keys = FILL_KEYS.filter(k => cfg.roomFill[k] && !cfg.hidden.includes(k)), off = days.filter(d => d.shift === "off").length, on = days.filter(d => d.shift === "on");
+  if (!keys.length) return {};
+  const m = on.map(d => (d.end || d.fill ? { ...doneOf(d.end), ...d.fill } : null));
+  return Object.fromEntries(keys.map(k => {
+    let n = 0, p = 0;
+    for (const x of m) if (x) { n += x[k]; p += round1(x[k] * cfg.weights[k]); }
+    const c = on.length, perN = c ? n / c : 0, perP = c ? p / c : 0;
+    return [k, { days: c, n, p, perN, perP, offN: perN * off, offP: round1(perP * off) }];
+  }));
+}
+/** 기간 합계에 더할, 휴가인 날의 점수 */
+export const offPoints = (days: DayInput[], cfg: Config) => (days.some(d => d.shift === "off") ? Object.values(fillPeriod(days, cfg)).reduce((n, x) => n + x.offP, 0) : 0);
 /** 평균을 부여한 항목에 팀장이 고친 값(board_scores 의 fill:…)이 있으면 그 값을 쓴다. */
 export const fixFill = (fill: Fill | undefined, board: Record<string, number> | undefined): Fill | undefined =>
   fill && board ? Object.fromEntries(Object.entries(fill).map(([k, v]) => [k, board[fillId(k as FillKey)] ?? v])) : fill;

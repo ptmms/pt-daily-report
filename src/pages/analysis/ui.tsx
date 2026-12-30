@@ -17,11 +17,11 @@ import { type Agg, type Kpi, type RxLists, KPIS, delta, fmtU, rankRows, sumOf } 
 export const PALETTE = ["#0E6B78", "#2D5596", "#6A4C9C", "#B7791F", "#2F855A", "#C0352B", "#4A5568", "#D53F8C", "#3182CE", "#805AD5"];
 
 /** help 를 주지 않으면 제목으로 설명을 찾는다(lib/help). */
-export function Card({ title, sub, children, className = "", help = HELP[title] }: { title: string; sub?: string; children: ReactNode; className?: string; help?: string }) {
+export function Card({ title, sub, children, className = "", help = HELP[title], side, closed }: { title: string; sub?: string; children: ReactNode; className?: string; help?: string; /** 제목 오른쪽 끝 */ side?: ReactNode; /** 제목만 보인다 */ closed?: boolean }) {
   return (
     <section className={`rounded-lg bg-white p-4 shadow-[0_0_0_1px_#DCE5EA] ${className}`}>
-      <h2 className="font-semibold"><Tip text={help}>{title}</Tip>{sub && <span className="ml-2 text-[13px] font-normal text-[#7C93A2]">{sub}</span>}</h2>
-      <div className="mt-3">{children}</div>
+      {side ? <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold"><Tip text={help}>{title}</Tip>{sub && <span className="ml-2 text-[13px] font-normal text-[#7C93A2]">{sub}</span>}</h2>{side}</div> : <h2 className="font-semibold"><Tip text={help}>{title}</Tip>{sub && <span className="ml-2 text-[13px] font-normal text-[#7C93A2]">{sub}</span>}</h2>}
+      {!closed && <div className="mt-3">{children}</div>}
     </section>
   );
 }

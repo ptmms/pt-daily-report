@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import ExcelTools from "../../components/ExcelTools";
 import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
-import { type Member, PARTS, PART_COLOR, addDays, dateKo, num, round1, score, shiftYear } from "../../domain";
+import { type Member, PARTS, PART_COLOR, addDays, dateKo, num, offPoints, round1, score, shiftYear } from "../../domain";
 import { type RangeData, dayIndex, refreshingCls, reportingMembers, useRange } from "../../lib/adminData";
 import { prevRange } from "../../lib/period";
 import { useSession } from "../../lib/session";
@@ -13,9 +13,10 @@ function sums(data: RangeData, from: string, to: string, members: Member[]): Map
   const idx = dayIndex(data, false), dates: string[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
   return new Map(members.map(m => {
-    let total = 0, days = 0;
-    for (const d of dates) {
-      const day = idx.get(d, m.id);
+    const all = dates.map(d => idx.get(d, m.id));
+    // 업무자동화와 점심시간 치료는 휴가인 날을 본인의 하루 평균으로 채운다.
+    let total = offPoints(all, data.config), days = 0;
+    for (const day of all) {
       total += score(day, data.config);
       if (day.start || day.end || day.attendance != null) days++;
     }

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline/promises";
 import { BACKUPS, describe, listBackups, readBackup, restore, sizeOf } from "./backup.mjs";
 import { ensureInstalled } from "./install.mjs";
 import { PORT, alive, parseAddress, startLink } from "./link.mjs";
-import { anyBusy, autoOn, hasData, readPc, readRunning, root, setAuto, stopRunning, takeLock, writePc } from "./pc.mjs";
+import { anyBusy, autoOn, hasData, readPc, readRunning, root, runningFor, setAuto, stopRunning, takeLock, writePc } from "./pc.mjs";
 import { LOG } from "./server.mjs";
 import { ACCESS, addresses, writeAccess } from "./share.mjs";
 
@@ -44,13 +44,42 @@ async function tell(...head) {
   say("", LINE, ...head.map(x => `  ${x}`), `  다른 PC에서는 이 폴더의 「${ACCESS}」을 복사해 두 번 누르세요.`, "  이 PC의 주소",
     ...(ips.length ? ips.map(x => `      http://${x}:${PORT}`) : ["      (내부망에 아직 연결되지 않았어요. 연결되면 「자동 실행 설정.bat」에서 볼 수 있어요)"]), LINE, "");
 }
-/** 켜지지 않은 까닭을 볼 수 있게 기록의 끝을 보인다. */
-function tail() {
-  try { say("", ...readFileSync(LOG, "utf8").trimEnd().split("\n").slice(-15), "", `자세한 기록: ${LOG}`); } catch { /* 아직 적은 것이 없다 */ }
+/** 이번에 켜면서 적은 기록. 서버가 안 떴다는 되풀이와 오류의 위치 줄은 까닭을 가리므로 뺀다. */
+function readLog() {
+  try {
+    // eslint-disable-next-line no-control-regex
+    return readFileSync(LOG, "utf8").replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).filter(l => l.trim() && !/http proxy error|ECONNREFUSED 127\.0\.0\.1|^\s+at |hmr update|page reload/.test(l));
+  } catch { return []; }
+}
+const COPY = ["새 버전의 파일이 일부만 바뀐 것 같아요.", "압축을 푼 폴더의 파일을 모두 골라 쓰던 폴더에 다시 복사하고, 물어보면 「대상 폴더의 파일 덮어쓰기」를 고르세요.", "「.wrangler」 폴더는 기록이니 지우지 마세요."];
+/** 기록에서 알아볼 수 있는 까닭과 할 일 */
+const CAUSES = [
+  [/Build failed|No matching export|Could not resolve|Cannot find module|ERR_MODULE_NOT_FOUND/i, COPY],
+  [/SQLITE_CORRUPT|SQLITE_NOTADB|disk image is malformed/i, ["기록 파일을 읽지 못했어요. 아무것도 지우지 말고 이 화면을 사진으로 보내 주세요.", "매일 백업해 둔 것이 있으면 「백업에서 되돌리기.bat」으로 되돌릴 수 있어요."]],
+  [/SQLITE_BUSY|database is locked/i, ["다른 프로그램이 기록 파일을 쓰고 있어요. PC를 다시 시작한 뒤 다시 눌러 주세요."]],
+  [/ENOSPC|SQLITE_FULL/i, ["PC의 저장 공간이 가득 찼어요. 공간을 비운 뒤 다시 눌러 주세요."]],
+  [/spawn (UNKNOWN|EPERM|EACCES|ENOENT)|workerd.*(ENOENT|EPERM|EACCES)/i, ["실행 파일이 막혔어요. 병원 보안 프로그램(백신)이 막은 것 같아요. 전산팀에 workerd.exe 와 esbuild.exe 를 허용해 달라고 해 주세요."]],
+  [/Port 5173 is already in use|EADDRINUSE|listen EACCES/i, ["업무보고가 쓰는 자리(5173)를 쓸 수 없어요. PC를 다시 시작한 뒤 다시 눌러 주세요."]],
+];
+const causeOf = lines => CAUSES.find(([re]) => lines.some(l => re.test(l)))?.[1];
+/** 켜지지 않은 까닭을 보인다. */
+function explain(lines) {
+  say("", LINE, "  업무보고가 켜지지 않았어요. 기록은 그대로 있어요.", LINE, "", ...(causeOf(lines) ?? ["PC를 다시 시작한 뒤 다시 눌러 주세요."]), "그래도 안 되면 이 화면을 사진으로 보내 주세요.", "",
+    ...lines.slice(-14).map(l => l.slice(0, 200)), "", `자세한 기록: ${LOG}`);
+}
+/** 기다리는 동안 멈춘 것처럼 보이지 않게 지난 시간을 보인다. 창에서는 한 줄을 고쳐 쓰고, 창이 아니면 10초마다 적는다. */
+function progress() {
+  const from = Date.now(), tty = process.stdout.isTTY;
+  let last = 0;
+  return { show() {
+    const s = Math.round((Date.now() - from) / 1000);
+    if (tty) process.stdout.write(`\r  ${s}초 지났어요. 보통 1분 안에 켜져요.   `);
+    else if (s - last >= 10) { last = s; say(`  ${s}초 지났어요.`); }
+  }, end() { if (tty) say(""); } };
 }
 
 /** 이 PC 에 기록을 두고 프로그램을 켠다. 설치처럼 볼 것이 있는 일은 이 창에서 끝내고, 켜 두는 것은 창 없는 server.mjs 에 맡긴다. */
-async function serve() {
+async function serve(retried = false) {
   done();
   const unlock = await takeLock();
   let bg;
@@ -68,18 +97,35 @@ async function serve() {
   }
   if (AUTO) { await wait(500); return bg && !bg.pid ? 1 : 0; }
   say("업무보고를 켜고 있어요. 잠시만 기다려 주세요…");
-  for (const end = Date.now() + 240_000; Date.now() < end;) {
-    if (await alive("127.0.0.1", PORT, 2000)) {
+  const bar = progress(), from = Date.now(), mine = Boolean(bg);
+  let told = false, broken = 0;
+  for (const end = from + 240_000; Date.now() < end;) {
+    if (await alive("127.0.0.1", PORT, 5000)) {
+      bar.end();
       await tell("업무보고가 켜졌어요. 이 창을 닫아도 뒤에서 계속 켜져 있어요.", "끄려면 「업무보고 끄기.bat」을 누르세요. 기록은 매일 저절로 백업돼요.");
       openBrowser();
       return 0;
     }
+    bar.show();
     if (bg && (!bg.pid || bg.exitCode)) break; // 0 이면 다른 쪽이 먼저 켠 것이니 기다린다.
+    if (mine) {
+      // 까닭이 분명한 오류가 15초 넘게 그대로면 끝까지 기다리지 않고 알린다.
+      broken = causeOf(readLog()) ? broken || Date.now() : 0;
+      if (broken && Date.now() - broken > 15_000) break;
+    } else if (!told && Date.now() - from > 15_000 && runningFor() > 90) {
+      // 뒤에 남아 있는 업무보고가 대답하지 않는다. 그대로 두면 몇 번을 눌러도 켜지지 않으므로 끄고 새로 켠다.
+      told = true;
+      bar.end();
+      say("먼저 켜 둔 업무보고가 대답하지 않아요. 끄고 다시 켤게요. 기록은 그대로예요.");
+      if (!retried && await stopRunning()) return serve(true);
+      say("끄지 못했어요. 다른 창에서 켜고 있는 중이면 조금 더 기다려 주세요.", "아니면 이 창을 닫고 PC를 다시 시작한 뒤 다시 눌러 주세요. 기록은 그대로 있어요.");
+    }
     await wait(1000);
   }
+  bar.end();
+  const lines = readLog();
   if (bg) await stopRunning();
-  tail();
-  say("", "업무보고가 켜지지 않았어요. 「업무보고 끄기.bat」을 누른 뒤 다시 켜 주세요. 그래도 안 되면 위의 내용을 사진으로 보내 주세요.");
+  explain(lines);
   return 1;
 }
 

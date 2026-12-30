@@ -9,7 +9,7 @@ import { prevRange } from "../lib/period";
 import { api } from "../lib/api";
 import type { NoShowData } from "../lib/excelNoShow";
 import { useSession } from "../lib/session";
-import { type Kind, type NoShowRow, WATCH_LABEL, type Watch, byPatient, kindsText, limitText, phoneText } from "../noshow";
+import { type Kind, type Limit, type NoShowRow, WATCH_LABEL, WATCH_SPANS, type WatchSpan, type Watch, byPatient, kindsText, limitText, phoneText } from "../noshow";
 
 const excel = () => import("../lib/excelNoShow");
 const btn = "h-9 rounded-md border border-[#C9D6DE] bg-white px-3 text-[14px] font-medium hover:border-[#0E6B78] disabled:opacity-50";
@@ -74,8 +74,8 @@ export default function NoShow({ fixed }: { /** 엑셀에 옮기려고 정해진
     try { const ok = await fn(); if (ok) setMsg({ ok }); } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   };
 
-  const every = useMemo(() => (data ? byPatient(data.list, data.booked, data.patients, data.limit) : []), [data]);
-  const rows = useMemo(() => (data && kind ? byPatient(data.list, data.booked, data.patients, data.limit, kind) : every), [data, kind, every]);
+  const every = useMemo(() => (data ? byPatient(data.list, data.booked, data.patients, data.limit, "", data.watch.by) : []), [data]);
+  const rows = useMemo(() => (data && kind ? byPatient(data.list, data.booked, data.patients, data.limit, kind, data.watch.by) : every), [data, kind, every]);
   const shown = useMemo(() => {
     const q = find.replace(/\s/g, ""), dir = sort.down ? -1 : 1;
     return rows.filter(r => (!only || r.watch) && (!q || [r.name, ...r.staff, ...r.parts, ...r.reasons.map(x => x[0])].some(x => x.replace(/\s/g, "").includes(q))))
@@ -88,7 +88,7 @@ export default function NoShow({ fixed }: { /** 엑셀에 옮기려고 정해진
   }, [rows, find, only, sort]);
   const chosen = every.filter(r => picked.includes(r.key)), now = useMemo(() => (data ? totals(data, rows, kind) : null), [data, rows, kind]);
   // 전년과 비교: 작년 같은 기간을 같은 기준(입원·외래, 주시 기준)으로 센다.
-  const past = useMemo(() => (yearly && old?.key === oldKey ? totals(old.data, byPatient(old.data.list, old.data.booked, old.data.patients, old.data.limit, kind), kind) : null), [yearly, old, oldKey, kind]);
+  const past = useMemo(() => (yearly && old?.key === oldKey ? totals(old.data, byPatient(old.data.list, old.data.booked, old.data.patients, old.data.limit, kind, old.data.watch.by), kind) : null), [yearly, old, oldKey, kind]);
   const stats: NoShowStat[] = now && past ? STATS.filter(s => !kind || (s.key !== "inn" && s.key !== "out")).map(s => ({ label: s.label, unit: s.unit, now: now[s.key], was: past[s.key] })) : [];
   const all = shown.length > 0 && shown.every(r => picked.includes(r.key));
 
@@ -101,10 +101,19 @@ export default function NoShow({ fixed }: { /** 엑셀에 옮기려고 정해진
   const saveLimit = (key: "count" | "rate", v: string) => {
     const n = Number(v) || null;
     if (!data || n === data.limit[key]) return;
-    const limit = { ...data.limit, [key]: n };
-    if (limit.count === null && limit.rate === null) { setMsg({ error: "횟수나 비율 가운데 하나는 있어야 해요. 다른 칸을 먼저 적고 지워 주세요" }); reload(); return; }
-    run(async () => { await api("/api/noshow/limit", { method: "PUT", json: { limit } }); reload(); return `주시환자 기준을 「${limitText(limit)}」으로 바꿨어요`; });
+    putLimit({ ...data.limit, [key]: n });
   };
+  const putLimit = (limit: Limit) => {
+    if (limit.count === null && limit.rate === null) { setMsg({ error: "횟수나 비율 가운데 하나는 있어야 해요. 다른 칸을 먼저 적고 지워 주세요" }); reload(); return; }
+    run(async () => { await api("/api/noshow/limit", { method: "PUT", json: { limit } }); reload(); return `주시환자 기준을 「${spanText(limit.span)} ${limitText(limit)}」으로 바꿨어요`; });
+  };
+  const spanText = (k: WatchSpan) => WATCH_SPANS.find(x => x[0] === k)![1];
+  /** 기준 기간. 기간별을 처음 고르면 보고 있는 기간으로 시작한다. */
+  const pickSpan = (k: WatchSpan) => { if (data && k !== data.limit.span) putLimit({ ...data.limit, span: k, ...(k === "custom" ? { from, to: to > today ? today : to } : {}) }); };
+  const pickDay = (key: "from" | "to", v: string) => { if (data && /^20\d\d-/.test(v) && v !== data.limit[key]) putLimit({ ...data.limit, [key]: v }); };
+  const w = data?.watch, wText = !data || !w ? "" : data.limit.span === "all" ? "환자의 모든 기록" : `${dateKo(w.from)} ~ ${dateKo(w.to)}`;
+  /** 기준 기간이 보고 있는 기간과 다르면 줄마다 기준 기간의 셈도 적는다. */
+  const apart = !!w && (w.from !== from || w.to !== to);
   const limitBox = (key: "count" | "rate", unit: string, name: string) => data && (
     data.canLimit ? <span className="inline-flex items-center gap-1"><input key={`${tick}${data.limit[key]}`} inputMode="numeric" defaultValue={data.limit[key] ?? ""} placeholder="–" maxLength={3} aria-label={`주시환자 기준 ${name}`} title="비우면 이 기준은 쓰지 않아요" onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }} onBlur={e => saveLimit(key, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-14 py-1 text-center font-semibold`} />{unit}</span>
       : <span className={data.limit[key] === null ? "text-[#A3B3BD]" : ""}><b>{data.limit[key] ?? "–"}</b>{unit}</span>
@@ -130,7 +139,13 @@ export default function NoShow({ fixed }: { /** 엑셀에 옮기려고 정해진
           {([["", "전체"], ["입원", "입원"], ["외래", "외래"]] as [Kind, string][]).map(([k, l]) => <button key={l} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={`border-l border-[#C9D6DE] px-3 py-1.5 text-[15px] first:border-l-0 ${kind === k ? "bg-[#A9446B] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDEDF3]"}`}>{l}</button>)}
         </div>
         <label className={`ml-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[17px] font-semibold ${only ? "border-[#B3261E] bg-[#FDF1EF] text-[#B3261E]" : "border-[#C9D6DE] hover:border-[#B3261E]"}`}><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} className="h-5 w-5 accent-[#B3261E]" />주시환자만 보기</label>
-        <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-10" title="횟수와 비율 가운데 하나만 해당돼도 주시환자로 봐요. 비운 칸은 쓰지 않아요"><b className="font-semibold">주시환자 기준</b>{limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">또는</span>{limitBox("rate", "%", "부도율")}이상</span>
+        <span className="inline-flex flex-wrap items-center gap-2 text-[15px] text-[#3B5566] sm:ml-6" title="고른 기간 동안의 횟수와 비율 가운데 하나만 해당돼도 주시환자로 봐요. 비운 칸은 쓰지 않아요"><b className="font-semibold">주시환자 기준</b>
+          {data && (data.canLimit ? <span role="radiogroup" aria-label="주시환자 기준 기간" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE] [&>button]:whitespace-nowrap">
+            {WATCH_SPANS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={data.limit.span === k} disabled={busy} title={k === "all" ? "그 환자의 처음부터 오늘까지 모든 기록으로 정해요" : k === "custom" ? "시작일과 종료일을 정해요" : undefined} onClick={() => pickSpan(k)} className={`border-l border-[#C9D6DE] px-2.5 py-1.5 text-[14px] first:border-l-0 ${data.limit.span === k ? "bg-[#B3261E] font-semibold text-white" : "bg-white text-[#3B5566] hover:bg-[#FDF1EF]"}`}>{l}</button>)}</span>
+            : <b>{spanText(data.limit.span)}</b>)}
+          {data?.canLimit && data.limit.span === "custom" ? <span className="inline-flex flex-wrap items-center gap-1.5">{(["from", "to"] as const).map((k, i) => <Fragment key={k}>{i > 0 && "~"}<input type="date" key={data.limit[k]} aria-label={`주시환자 기준 ${i ? "종료일" : "시작일"}`} defaultValue={data.limit[k]} max={today} onBlur={e => pickDay(k, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} py-1`} /></Fragment>)}</span>
+            : wText && <span className="text-[13px] text-[#7C93A2]">({wText})</span>}
+          {limitBox("count", "회", "부도횟수")}<span className="text-[#A3B3BD]">또는</span>{limitBox("rate", "%", "부도율")}이상</span>
       </section>
       <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
         {([["부도 환자", `${now?.patients}명`], ["부도횟수", kind ? `${now?.total}회` : `${now?.total}회 (입원 ${now?.inn} · 외래 ${now?.out})`], ["전체 부도율", `${num(now?.rate ?? 0)}%`], ["주시환자", `${now?.watched}명`]] as const).map(([l, v], i) => { const s = stats.find(x => x.label === l), watched = !!now?.watched; return (
@@ -177,7 +192,8 @@ export default function NoShow({ fixed }: { /** 엑셀에 옮기려고 정해진
                     <td className="px-3 py-2">{r.staff.join(", ") || "—"}</td>
                     <td className="px-3 py-2 text-[14px]">{r.reasons.map(([k, n]) => `${k} ${n}`).join(", ")}</td>
                     <td className="whitespace-nowrap px-3 py-2">{r.watch ? <span className="rounded-full bg-[#B3261E] px-2.5 py-0.5 text-[13px] font-semibold text-white">주시</span> : <span className="text-[#A3B3BD]">—</span>}
-                      {r.mode && <span className="ml-1.5 text-[12px] text-[#7C93A2]">{WATCH_LABEL[r.mode]}</span>}</td>
+                      {r.mode && <span className="ml-1.5 text-[12px] text-[#7C93A2]">{WATCH_LABEL[r.mode]}</span>}
+                      {apart && w && data && <span title={`${spanText(data.limit.span)} ${wText}`} className="block text-[12px] tabular-nums text-[#7C93A2]">{spanText(data.limit.span)} {w.by[r.key]?.count ?? 0}회 · {num(w.by[r.key]?.rate ?? 0)}%</span>}</td>
                     <td className="px-3 py-1.5"><input key={r.phone} inputMode="tel" defaultValue={r.phone && phoneText(r.phone)} placeholder="010-0000-0000" maxLength={20} aria-label={`${r.name} 전화번호`} onBlur={e => { const v = e.target.value.trim(); if (v !== (r.phone && phoneText(r.phone))) savePatient(r, { phone: v }); }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} className={`${inputCls} w-40 py-1 tabular-nums`} /></td>
                   </tr>
                   {open === r.key && (

@@ -1,5 +1,5 @@
 // 이 PC 에 적어 두는 것(쓰임, 자동 실행, 백업 자리)과 기록이 있는 곳. start.mjs·dev.mjs·backup.mjs 가 같이 쓴다.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -71,10 +71,13 @@ export async function takeLock(stop) {
 const RUNNING = join(HOME, "running.json");
 /** { key, folder }. 꺼진 뒤에도 남아 있을 수 있으므로, 켜져 있는지는 이것으로 판단하지 않는다. */
 export const readRunning = () => { try { const v = JSON.parse(readFileSync(RUNNING, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+/** 뒤에서 켜기 시작한 지 몇 초 지났는가. 알 수 없으면 아주 오래된 것으로 본다. */
+export const runningFor = () => { try { return (Date.now() - statSync(RUNNING).mtimeMs) / 1000; } catch { return Infinity; } };
 export const writeRunning = v => { mkdirSync(HOME, { recursive: true }); writeFileSync(RUNNING, JSON.stringify(v), { mode: 0o600 }); };
 
 const busy = port => new Promise(ok => {
   const s = connect(port, "127.0.0.1");
+  s.setTimeout(2000, () => { s.destroy(); ok(true); });
   s.once("connect", () => { s.destroy(); ok(true); }).once("error", () => ok(false));
 });
 /** 자물쇠나 화면·서버 포트 가운데 하나라도 쓰이고 있는가 */

@@ -2,9 +2,9 @@ import { createContext, useContext, useId, type ReactNode } from "react";
 import { OTHER } from "../domain";
 
 export const SURE = "정말로 삭제하겠습니까?";
-/** 켜면 그 안의 줄 「삭제」가 한 번 더 묻는다(현황판). 일일 보고에서는 묻지 않는다. */
-export const AskDelete = createContext(false);
-export function useSure() { const ask = useContext(AskDelete); return (go: () => void) => { if (!ask || confirm(SURE)) go(); }; }
+/** 그 안의 줄 「삭제」를 대신 맡는다(현황판: 되묻고, 지운 것을 바로 저장). 없으면 묻지 않고 칸에서만 지운다(일일 보고). */
+export const AskDelete = createContext<((go: () => void) => void) | null>(null);
+export function useSure() { const hand = useContext(AskDelete); return (go: () => void) => (hand ? hand(go) : go()); }
 
 /** 휴가와 반차 칸의 옅은 빗금. 전체스케줄과 현황판이 같이 쓴다. */
 export const OFF = "bg-[repeating-linear-gradient(135deg,#FFF4DC_0_8px,#FFFAEE_8px_16px)]";
@@ -12,7 +12,7 @@ export const inputCls =
   "min-w-0 rounded-md border border-[#C9D6DE] bg-white px-2.5 py-1.5 text-[15px] outline-none focus:border-[#0E6B78] focus:ring-2 focus:ring-[#0E6B78]/20 disabled:bg-[#F5F8FA]";
 
 /** 한 항목. 넓은 화면에서는 제목이 왼쪽, 입력이 오른쪽에 붙어 세로 길이를 줄인다. */
-export function Section({ id, no, title, count, children, tone }: { id?: string; no?: string; title: string; count?: string; children: ReactNode; tone?: "alert" }) {
+export function Section({ id, no, title, count, after, children, tone }: { id?: string; no?: string; title: string; count?: string; /** 수 바로 뒤에 놓을 것 */ after?: ReactNode; children: ReactNode; tone?: "alert" }) {
   return (
     <section id={id} className="scroll-mt-24 grid gap-2 border-t border-[#E3EAEE] py-2.5 first:border-t-0 lg:grid-cols-[8.5rem_minmax(0,1fr)] lg:gap-3">
       <div className="flex items-baseline gap-2 lg:flex-col lg:gap-1 lg:pt-1.5">
@@ -22,6 +22,7 @@ export function Section({ id, no, title, count, children, tone }: { id?: string;
         {count && (
           <span className={`rounded-full px-2.5 py-0.5 text-[13px] font-semibold tabular-nums max-lg:ml-auto ${tone === "alert" ? "bg-[#FDECEA] text-[#A42A22]" : "bg-[#E3F0F2] text-[#0B5862]"}`}>{count}</span>
         )}
+        {after}
       </div>
       <div className="min-w-0">{children}</div>
     </section>

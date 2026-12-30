@@ -53,13 +53,14 @@ export function breakdown(day: DayInput, cfg: Config, item: string, dim: string)
       break;
     case "incident":
       for (const r of e.incidents) {
+        if (!r.kind) continue;
         if (dim !== "items") add(dim === "type" ? typeOf(r.type) : dim === "reported" ? (r.reported ? "보고서 작성" : "보고서 안 씀") : r.kind);
         else if (!r.items.length) add("항목 안 고름");
         else for (const it of r.items) add(pick(it, r.etc));
       }
       break;
     case "praise": case "complaint":
-      for (const r of named(e.feedback)) if ((item === "praise") === (r.kind === "칭찬")) add(r.kind);
+      for (const r of named(e.feedback)) if (r.kind && (item === "praise") === (r.kind === "칭찬")) add(r.kind);
       break;
     case "activity":
       for (const r of e.activities) if (r.kind) add(r.kind);

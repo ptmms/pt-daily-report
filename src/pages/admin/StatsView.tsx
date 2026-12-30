@@ -3,7 +3,7 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import type { Screen } from "../../components/Screens";
 import Tip from "../../components/Tip";
-import { type Config, addDays, boardKey, ITEM_KEYS, ITEM_UNIT, dateKo, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, personColors, score, won } from "../../domain";
+import { type Config, addDays, boardKey, ITEM_KEYS, ITEM_UNIT, dateKo, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, offPoints, personColors, score, won } from "../../domain";
 import { type RangeData, dayIndex } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
@@ -69,7 +69,9 @@ export function statView(data: RangeData, from: string, to: string, { unit, part
     }
     let sum = 0, days = 0;
     for (const d of span) for (const m of g.members) { const day = idx.get(d, m.id); if (!hasData(day)) { if (key === "score" || key.startsWith("board:")) sum += val(day, key); continue; } sum += val(day, key); days++; }
-    return { sum, avg: days ? sum / days : 0, days };
+    // 기간 합계의 평가 점수는 현황판과 같게 휴가인 날을 채운다. 하루 평균은 보고한 날로만 낸다.
+    const rest = key === "score" && span.length > 1 ? g.members.reduce((n, m) => n + offPoints(span.map(d => idx.get(d, m.id)), cfg), 0) : 0;
+    return { sum: sum + rest, avg: days ? sum / days : 0, days };
   };
   const total = { label: unit === "part" && part !== ALL ? `${part} 전체` : "전체", color: "#10263A", members: groups.flatMap(g => g.members) };
   return { cfg, items, groups, dates, cell, total, idx, hasData };
