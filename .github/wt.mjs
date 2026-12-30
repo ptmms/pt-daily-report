@@ -16,6 +16,7 @@ const over = () => cpSync(NEW, DIR, { recursive: true, force: true });
 const only = process.env.ONLY?.split(",");
 const S = {
   async first() { cpSync(OLD, DIR, { recursive: true }); await bat(DIR, "업무보고 실행.bat"); log(await health()); await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); },
+  async live() { cpSync(OLD, DIR, { recursive: true }); await bat(DIR, "업무보고 실행.bat"); log(await health()); over(); for (let i = 0; i < 6; i++) { await wait(5000); log(await health()); } log(runlog(), "\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health()); await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); await bat(DIR, "업무보고 끄기.bat", "1"); },
   async overwrite() { over(); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); },
   async stopstart() { await bat(DIR, "업무보고 끄기.bat", "1"); log("after stop:\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health()); },
   async deadapi() { kill(/workerd|wrangler/); await wait(3000); log(await health(), "\n" + procs()); await bat(DIR, "업무보고 실행.bat"); log(await health(), runlog()); },

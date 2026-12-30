@@ -4,7 +4,8 @@ jobs:
   t:
     runs-on: windows-latest
     timeout-minutes: 40
-    strategy: { fail-fast: false, matrix: { node: [26] } }
+    strategy: { fail-fast: false, matrix: { node: [26], only: ["live", "first,overwrite,stopstart,deadapi,clean", "first,orphan,portbusy", "first,blackhole"] } }
+    env: { ONLY: "${{ matrix.only }}" }
     steps:
       - uses: actions/checkout@v4
         with: { path: new }
