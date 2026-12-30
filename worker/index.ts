@@ -974,8 +974,8 @@ app.get("/schedule", async c => {
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
     db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
   ]);
-  // 설정에서 전체스케줄의 「팀장 보여주기」를 껐으면 팀장을 뺀다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
-  const everyone = m.results as { id: number; role: string }[], hidden = (x: { role: string }) => !cfg.leaderOn.schedule && x.role === "leader";
+  // 설정에서 전체스케줄의 「팀장 보여주기」를 껐으면 팀장을 뺀다. 팀장 본인에게는 늘 보인다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
+  const everyone = m.results as { id: number; role: string }[], self = c.get("me").id, hidden = (x: { id: number; role: string }) => !cfg.leaderOn.schedule && x.role === "leader" && x.id !== self;
   const members = everyone.filter(x => !hidden(x)), sent = new Set((r.results as { member_id: number }[]).map(x => x.member_id));
   const all = await canEditAll(c), me = c.get("me").id;
   // 아직 안 낸 보고는 고칠 수 있는 사람에게만 통째로 주고, 나머지에게는 장비를 쓰는 환자와 전체스케줄에서 옮긴 환자만 준다.

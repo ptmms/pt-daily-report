@@ -86,8 +86,8 @@ export function deep({ cur, prev, list, team, cfg, data, today }: DeepInput) {
       for (const slot of makeSlots(s.interval, cfg.lunch)) for (const q of slotPatients(s, slot)) {
         const x = q.equip && !q.missed ? equip.get(q.equip) : undefined;
         if (!x) continue;
-        const from = Number(slot.time.slice(0, 2)) * 60 + Number(slot.time.slice(3)), mine = inList.has(m.id);
-        uses.push({ id: q.equip!, from, to: coverOf(s, cfg.lunch, slot.time, q).to, mine });
+        const { from, to } = coverOf(s, cfg.lunch, slot.time, q, true), mine = inList.has(m.id);
+        uses.push({ id: q.equip!, from, to, mine });
         if (!mine) continue;
         x.count++; x.names.add(nameKey(q.name)); x.days.add(date); bump(x.staff, m.id); bump(x.hours, slot.time.slice(0, 2));
       }

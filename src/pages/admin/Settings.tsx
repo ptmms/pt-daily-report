@@ -361,7 +361,7 @@ export default function Settings() {
           <button type="button" className={btn} onClick={() => patchCfg({ ...cfg, boardHidden: [] })}>모두 보이기</button>
         </div>
         <h3 className="mt-5 border-t border-[#EEF2F4] pt-4 text-[16px] font-semibold">다음 메뉴에서 팀장 보여주기</h3>
-        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">체크를 빼면 그 메뉴에서 팀장이 빠져요. 팀장의 보고는 그대로 남아 있어 다시 체크하면 돌아와요. 전체스케줄의 장비사용에는 함께 쓰는 장비라 팀장의 환자도 계속 나와요. 부도율관리에서 빼면 팀장 환자의 부도는 횟수와 자동 문자에서도 빠져요.</p>
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">체크를 빼면 그 메뉴에서 팀장이 빠져요. 전체스케줄은 팀원들에게만 감춰지고 팀장 본인에게는 계속 보여요. 팀장의 보고는 그대로 남아 있어 다시 체크하면 돌아와요. 전체스케줄의 장비사용에는 함께 쓰는 장비라 팀장의 환자도 계속 나와요. 부도율관리에서 빼면 팀장 환자의 부도는 횟수와 자동 문자에서도 빠져요.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {(Object.keys(LEADER_MENUS) as LeaderMenu[]).map(k => {
             const on = cfg.leaderOn[k];

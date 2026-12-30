@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, WEEKDAYS, blankPatient, coverOf, cptType, isCpt, makeSlots, nameKey, sameName, schedulePatients, slotPatients } from "../domain";
+import { type Config, type Equip, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, WEEKDAYS, blankPatient, cptType, isCpt, makeSlots, nameKey, sameName, schedulePatients, slotPatients } from "../domain";
 
 import SameGear, { type GearUser } from "./SameGear";
 import SameName from "./SameName";
@@ -246,8 +246,6 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   const wide = `relative isolate ${withMissed ? (equipment ? (pin ? "min-w-[36.25rem]" : "min-w-[34.25rem]") : "min-w-[32.75rem]") : "min-w-[30.25rem]"}`;
 
   /** 전체스케줄에서 확장한 환자가 끝나는 때(한 칸이면 빈 글)와, 앞 칸에서 이어지는 칸 → 그 환자 */
-  const untilOf = (t: string, p: Patient) => { if (!p.long || !p.name.trim()) return ""; const c = coverOf(value, config.lunch, t, p); return c.times.length > 1 ? `${String(Math.floor(c.to / 60)).padStart(2, "0")}:${String(c.to % 60).padStart(2, "0")}` : ""; };
-  const held = new Map(listed.flatMap(p => (p.long ? coverOf(value, config.lunch, p.time, p).times.slice(1).map((t): [string, string] => [t, p.name.trim()]) : [])));
 
   const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
     const disabled = off(part);
@@ -269,10 +267,8 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
               <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onFocus={e => { before.current = e.target.value.trim(); }}
                 onBlur={e => leaveName(s.time, i, e.target.value)} onChange={e => setPatient(s.time, i, { name: e.target.value, ...cptType(p.name, e.target.value) })}
-                aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : held.has(s.time) ? `↑ ${held.get(s.time)}` : "환자이름"}
-                title={untilOf(s.time, p) ? `전체스케줄에서 ${untilOf(s.time, p)}까지 확장한 환자예요` : undefined}
-                className={`h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] ${untilOf(s.time, p) ? "pb-2.5" : ""} outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent`} />
-              {(end => end && <span className="pointer-events-none absolute bottom-0.5 left-[19px] text-[10px] font-semibold leading-none tabular-nums text-[#0E6B78]">~{end}까지</span>)(untilOf(s.time, p))}
+                aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
+                className={`h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent`} />
               {/* 고정하지 않은 단추는 환자를 적기 전과 같은 옅은 모양이다. 커서를 대도 진해지지 않는다. */}
               {pin && (now => {
                 const week = !now.daily && now.days.length > 0, here = week && now.days.includes(pin.dow), off = disabled || pin.locked || !p.name.trim();

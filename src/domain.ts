@@ -405,7 +405,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string; /** 전체스케줄에서 여러 칸으로 확장한 길이(분). 없으면 한 칸이다. 한 사람으로 센다 */ long?: number };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string; /** 전체스케줄의 치료 시간표에서 확장한 길이(분). long 은 제 시간부터 아래로(제 칸까지), up 은 위로. 없으면 한 칸이고, 늘 한 사람으로 센다. 일일 보고에는 보이지 않는다 */ long?: number; up?: number; /** 장비사용에서 확장한 길이. 치료 시간표와 따로다 */ gearLong?: number; gearUp?: number };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -446,12 +446,15 @@ const ptype = (v: unknown): PatientType => (v === "외래" || v === "입원" ? v
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+const STRETCH = ["long", "up", "gearLong", "gearUp"] as const;
+/** 확장한 길이들만 골라낸다 */
+export const stretchOf = (p: unknown): Pick<Patient, (typeof STRETCH)[number]> => { const x = (p ?? {}) as Record<string, unknown>; return Object.fromEntries(STRETCH.flatMap(k => (Number.isInteger(x[k]) && (x[k] as number) > 0 && (x[k] as number) <= 540 ? [[k, x[k]]] : []))); };
 /** 예전 모양(칸마다 글자 한 줄)도 새 모양으로 바꾼다. */
 export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}), ...(Number.isInteger(p?.long) && p.long > 0 && p.long <= 540 ? { long: p.long as number } : {}) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}), ...stretchOf(p?.equip ? p : { long: p?.long, up: p?.up }) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -506,34 +509,36 @@ export const slotPatients = (s: StartReport, slot: { time: string; part: SlotPar
   slot.part === "lunch" && !s.lunchOn ? [] : (s.slots[slot.time] ?? []).filter(p => p.name.trim() && (p.inOff || !halfOff(s, slot.part)));
 export const schedulePatients = (s: StartReport, lunch: Config["lunch"]) =>
   makeSlots(s.interval, lunch).flatMap(slot => slotPatients(s, slot).map(p => ({ ...p, time: slot.time })));
+/** 치료 시간표의 확장(long·up)과 장비사용의 확장(gearLong·gearUp). 둘은 서로 따로다. */
+type Stretch = Pick<Patient, "long" | "up" | "gearLong" | "gearUp" | "inOff">;
 /**
- * 환자가 차지하는 칸들과 끝나는 때(분). 확장하지 않았으면 그 칸 하나다. 닫힌 점심이나 쉬는 시간(일부러 넣은 환자는 빼고)을 만나면 거기서 멈춘다.
+ * 환자가 차지하는 칸들과 그 처음·끝(분). 환자는 늘 제 시간(time)에 있고 위아래로 칸만 넓힌다. 확장하지 않았으면 그 칸 하나다.
+ * 닫힌 점심이나 쉬는 시간(일부러 넣은 환자는 빼고)을 만나면 거기서 멈춘다. inGear 면 장비사용의 확장을 본다.
  */
-export function coverOf(s: StartReport, lunch: Config["lunch"], time: string, p: Pick<Patient, "long" | "inOff">): { times: string[]; to: number } {
-  const from = toMin(time), times = [time];
-  if ((p.long ?? 0) > s.interval) for (const x of makeSlots(s.interval, lunch)) {
-    const m = toMin(x.time);
-    if (m <= from) continue;
-    if (m >= from + p.long! || (x.part === "lunch" && !s.lunchOn) || (!p.inOff && halfOff(s, x.part))) break;
-    times.push(x.time);
+export function coverOf(s: StartReport, lunch: Config["lunch"], time: string, p: Stretch, inGear = false): { times: string[]; from: number; to: number } {
+  const at = toMin(time), long = (inGear ? p.gearLong : p.long) ?? 0, up = (inGear ? p.gearUp : p.up) ?? 0, times = [time];
+  if (long > s.interval || up > 0) {
+    const l = makeSlots(s.interval, lunch), k = l.findIndex(x => x.time === time), shut = (x: (typeof l)[number]) => (x.part === "lunch" && !s.lunchOn) || (!p.inOff && halfOff(s, x.part));
+    for (let i = k + 1; k >= 0 && i < l.length && toMin(l[i].time) < at + long && !shut(l[i]); i++) times.push(l[i].time);
+    for (let i = k - 1; i >= 0 && toMin(l[i].time) >= at - up && !shut(l[i]); i--) times.unshift(l[i].time);
   }
-  return { times, to: toMin(times[times.length - 1]) + s.interval };
+  return { times, from: toMin(times[0]), to: toMin(times[times.length - 1]) + s.interval };
 }
-/** 장비를 쓰는 환자 한 명. from·to 는 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
+/** 장비를 쓰는 환자 한 명. from·to 는 장비사용에서 확장한 것까지 넣은 자정부터의 분이고, i 는 그 시간 안에서 몇 번째 환자인가. */
 export type EquipUse = { time: string; i: number; from: number; to: number; name: string; equip: string; /** 외래·입원. 고르지 않았으면 없다 */ type?: Patient["type"]; /** 미실시. 이름은 남지만 장비를 쓰지 않으므로 겹침으로 보지 않는다 */ missed?: true };
 /** 한 사람의 시작 전 보고에서 장비를 쓰는 환자들. 미실시로 체크해도 이름은 남고(missed), 반휴로 쉬는 시간에 남은 환자는 뺀다. */
 export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
   makeSlots(s.interval, lunch).flatMap(({ time, part }) => part === "lunch" && !s.lunchOn ? [] : (s.slots[time] ?? []).flatMap((p, i): EquipUse[] => {
-    const from = toMin(time);
-    return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to: coverOf(s, lunch, time, p).to, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
+    const { from, to } = coverOf(s, lunch, time, p, true);
+    return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
   }));
 /** 같은 시간에 그 장비를 쓰는 환자들(미실시는 뺀다) */
 export const sameTime = <T extends { equip: string; from: number; to: number; missed?: true }>(l: T[], equip: string, from: number, to: number) => l.filter(u => !u.missed && u.equip === equip && u.from < to && from < u.to);
 
-/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모는 그날 것이라 버린다. */
+/** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모, 전체스케줄에서 확장한 칸은 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
-  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, ...p }) => p)])) };
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, long: _____, up: ______, gearLong: _______, gearUp: ________, ...p }) => p)])) };
 };
 
 /**
