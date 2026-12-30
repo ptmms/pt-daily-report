@@ -1,0 +1,17 @@
+name: wintest
+on: { push: { branches: ["claude/project-thread-qr6sll"] } }
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { node: [26] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { path: old, ref: 8448923e613820055f6bb98d31bb1d1eeafce816 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}" }
+      - run: |
+          Remove-Item -Recurse -Force new\.git, old\.git
+          node new\.github\wt.mjs "$pwd\old" "$pwd\new" "C:\pt test\pt-daily-report"
