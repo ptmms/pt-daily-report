@@ -104,8 +104,8 @@ export async function planSchedule(src: Source, cfg: Config, today: string, read
           if (slot.part === "lunch") next.lunchOn = true;
           // 파일에 없는 확장한 길이, 장비 표시, 인수인계 메모, 미실시 체크는 같은 이름의 환자에게 있던 것을 이어 준다.
           const equip = Object.values(old.slots).flat().find(p => p.name.trim() === l.name && p.equip)?.equip;
-          const had = [...(old.slots[time] ?? []), ...Object.values(old.slots).flat()].filter(p => p.name.trim() === l.name), memo = had.find(p => p.memo)?.memo, missed = (old.slots[time] ?? []).find(p => p.name.trim() === l.name)?.missed ?? had.find(p => p.missed)?.missed, wide = stretchOf((old.slots[time] ?? []).find(p => p.name.trim() === l.name));
-          (next.slots[time] ??= []).push(placed(next, time, { name: l.name, type, tx: MAIN_TX.filter(x => tx.includes(x)), ...(memo ? { memo } : {}), ...(missed ? { missed } : {}), ...(equip ? { equip } : {}), ...wide }, cfg.lunch));
+          const had = [...(old.slots[time] ?? []), ...Object.values(old.slots).flat()].filter(p => p.name.trim() === l.name), memo = had.find(p => p.memo)?.memo, missed = (old.slots[time] ?? []).find(p => p.name.trim() === l.name)?.missed ?? had.find(p => p.missed)?.missed, home = had.find(p => p.home)?.home, wide = stretchOf((old.slots[time] ?? []).find(p => p.name.trim() === l.name));
+          (next.slots[time] ??= []).push(placed(next, time, { name: l.name, type, tx: MAIN_TX.filter(x => tx.includes(x)), ...(memo ? { memo } : {}), ...(missed ? { missed } : {}), ...(equip ? { equip } : {}), ...(home ? { home } : {}), ...wide }, cfg.lunch));
         }
       }
       // 한 줄이라도 못 읽으면 그 환자가 빠진 채 저장되지 않게, 그 치료사의 하루를 통째로 건너뛴다.

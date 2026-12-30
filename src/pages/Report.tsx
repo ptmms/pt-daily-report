@@ -19,6 +19,9 @@ const TAB: Record<Kind, { on: string; off: string; title: string }> = {
   end: { on: "border-[#4B4FA6] bg-[#DEDFF6]", off: "border-transparent bg-[#F4F4FC] hover:bg-[#EAEBF9]", title: "text-[#363A8C]" },
 };
 
+const LOADED_NOTE = "전체스케줄에서 「스케줄 불러오기」로 채운 스케줄이에요. 아직 제출한 것은 아니니 확인하고 제출해 주세요.";
+/** 날짜 옆 단추. 전체스케줄과 같은 모양이다 */
+const nav = "h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px] hover:border-[#0E6B78] disabled:opacity-40";
 const draftKey = (id: number, d: string, k: Kind) => `pt.draft.${id}.${d}.${k}`;
 const readDraft = <T,>(key: string): T | null => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; } };
 /** 휴가 메뉴에 넣은 휴가와 반차(그날 쉬는 시간) */
@@ -32,7 +35,7 @@ type StartDraft = StartReport & { off?: Off };
 const fitOff = (s: StartReport, off: Off, was?: Off): StartReport =>
   off.am || off.pm ? { ...s, halfAm: off.am, halfPm: off.pm } : { ...s, halfAm: s.halfAm && !was?.am, halfPm: s.halfPm && !was?.pm };
 /** 내가 고치기 시작한 내용: 서버에 있던 것과 그때(at). 그 사이 전체스케줄에서 바뀐 것과 합칠 때 쓴다. at 이 비었으면 서버에 아직 없던 때다. */
-type Sync = { at: string; data: StartReport };
+type Sync = { at: string; data: StartReport; /** 전체스케줄의 「스케줄 불러오기」로 채운 것에서 시작했는가 */ loaded?: boolean };
 /** 서버에 있는 내 시작 전 보고. row 가 없으면 아직 내지 않고 적어 둔 것이다. */
 type Remote = Sync & { row?: Row };
 const syncKey = (id: number, d: string) => `pt.draft.${id}.${d}.sync`;
@@ -63,6 +66,8 @@ export default function Report() {
   const [waiting, setWaiting] = useState<Instruction[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [handing, setHanding] = useState(false);
+  /** 처음부터 다시 읽게 한다 */
+  const [again, setAgain] = useState(0);
   // 「고정」한 환자들(모든 요일). 차례로 저장하고, loose 는 줄만 지워 고정이 남은 환자다.
   const [fixed, setFixed] = useState<Fixed[]>([]), [loose, setLoose] = useState<Fixed | null>(null);
   const pins = useRef<Fixed[]>([]), pinRow = useRef<Promise<void>>(Promise.resolve());
@@ -150,10 +155,14 @@ export default function Report() {
       setEnd(begun && !map.end && date <= today ? { ...e, missed: syncMissed(e.missed, missedOf(begun, config.lunch)) } : e);
       if (begun) setStart(begun);
       else {
-        const last = await api<{ report: Row | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null }));
+        const last = await api<{ report: Row | null; loaded: StartReport | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null, loaded: null }));
         if (!live) return;
         const n = pins.current.filter(f => isOn(f, dowOf(date))).length, from = last.report && (last.report as Row & { work_date: string }).work_date;
-        if ((from || n) && date >= today) {
+        if (last.loaded) {
+          sync.current = { at: "", data: withOff(normalizeStart(last.loaded)), loaded: true };
+          setStart(sync.current.data);
+          setNote(LOADED_NOTE);
+        } else if ((from || n) && date >= today) {
           sync.current = { at: "", data: withOff(applyFixed(carryStart(last.report?.data), from, date, pins.current, config.lunch)) };
           setStart(sync.current.data);
           setNote(`${from ? `내가 마지막에 보낸 ${dateKo(from)} 스케줄${n ? `과 ${WEEKDAYS[dowOf(date)]}요일에 들어가는 고정 환자 ${n}명` : ""}을` : `${WEEKDAYS[dowOf(date)]}요일에 들어가는 고정 환자 ${n}명을`} 채워 뒀어요. ${date === today ? "오늘" : "이날"} 일정에 맞게 고쳐 주세요.`);
@@ -163,7 +172,7 @@ export default function Report() {
       setLoaded(true);
     })().catch(e => live && setMsg({ error: (e as Error).message }));
     return () => { live = false; };
-  }, [date, me, today]);
+  }, [date, me, today, again]);
 
   // 전체스케줄이나 휴가에서 바뀐 내용을 20초 안에 가져온다. 고치던 내용이 있으면 덮지 않고 알린다.
   const now = useRef({ saved: saved.start, start, dirty: dirty.start, fresh });
@@ -206,11 +215,30 @@ export default function Report() {
       }
       if (o) now.current.start = cur;
       if (!now.current.fresh && !sending.current) joinNow.current(r);
+      if (live) await followNow.current(r);
     };
     const t = setInterval(check, 20_000);
     document.addEventListener("visibilitychange", check); window.addEventListener("focus", check);
     return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
   }, [me, date, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 아직 내지도 적어 두지도 않은 날이면, 전체스케줄에서 불러오거나 바꾼 스케줄을 따라간다. 적던 것이 있으면 바뀐 환자만 합치고, 합칠 수 없으면 그대로 둔다.
+  async function follow(r: Remote | null) {
+    if (!me) return;
+    if (r || now.current.saved || sync.current.at || sending.current || date < today || (now.current.dirty && !sync.current.loaded)) return;
+    const next = await api<{ loaded: StartReport | null }>(`/api/reports/last-start?date=${date}`).catch(() => null);
+    if (day.current !== date || !next || now.current.saved || sync.current.at || sending.current) return;
+    const l = next.loaded && fitOff(normalizeStart(next.loaded), off.current), base = sync.current;
+    if (!l) { if (base.loaded && !now.current.dirty) setAgain(x => x + 1); return; }
+    if (base.loaded && JSON.stringify(carryStart(l)) === JSON.stringify(carryStart(base.data))) return;
+    if (now.current.dirty) {
+      const m = base.loaded ? mergeStart(base.data, l, now.current.start) : null;
+      if (!m) return;
+      now.current.start = m; setStart(m); writeDraft(draftKey(me.id, date, "start"), { ...m, off: off.current }); setSync({ at: "", data: l, loaded: true }, true);
+    } else { sync.current = { at: "", data: l, loaded: true }; now.current.start = l; setStart(l); }
+    setNote(LOADED_NOTE);
+  }
+  const followNow = useRef(follow);
+  followNow.current = follow;
   // 20초마다 부르는 곳에서도 지금 화면의 마감 보고를 보게 한다.
   const joinNow = useRef(join);
   joinNow.current = join;
@@ -252,11 +280,11 @@ export default function Report() {
   // 이미 낸 보고는 그대로 다시 저장하고, 아직 안 낸 보고는 시작 전 보고를 따로 적어 둔다(낸 것으로 치지 않는다).
   const gearSig = useMemo(() => sigOf(start), [start, config.lunch]); // eslint-disable-line react-hooks/exhaustive-deps
   const savedSig = useMemo(() => saved.start && sigOf(normalizeStart(saved.start.data)), [saved.start, config.lunch]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pending = useRef<(() => void) | null>(null), day = useRef(date), sending = useRef(false);
+  const pending = useRef<(() => Promise<string>) | null>(null), sent = useRef<Promise<string>>(Promise.resolve("")), day = useRef(date), sending = useRef(false);
   day.current = date;
   // 화면을 떠나거나 날짜를 바꿀 때 기다리던 것이 있으면 바로 보낸다(아래 효과보다 먼저 두어야 먼저 불린다).
   useEffect(() => {
-    const flush = () => { pending.current?.(); };
+    const flush = () => { void pending.current?.(); };
     window.addEventListener("pagehide", flush);
     return () => { window.removeEventListener("pagehide", flush); flush(); };
   }, [date]);
@@ -264,13 +292,14 @@ export default function Report() {
     if (!me || !loaded || !editable || !dirty.start || busy || fresh) return;
     const base = saved.start?.updated_at;
     if (base ? gearSig === savedSig : gearSig === sentSig.current) return;
-    const send = async () => {
+    // 저장했으면 빈 글, 못 했으면 까닭을 준다.
+    const send = async (): Promise<string> => {
       window.clearTimeout(timer); pending.current = null; sending.current = true;
       try {
         if (base === undefined) {
           sentSig.current = gearSig;
           const r = await api<{ updated_at: string }>(`/api/equip/${date}`, { method: "PUT", keepalive: true, json: { data: start, base: sync.current.at } });
-          if (day.current === date) setSync({ at: r.updated_at, data: r.updated_at ? normalizeStart(start) : sync.current.data }, true); else writeDraft(syncKey(me.id, date), { at: r.updated_at, data: start });
+          if (day.current === date) setSync({ at: r.updated_at, data: r.updated_at ? normalizeStart(start) : sync.current.data, loaded: !r.updated_at && sync.current.loaded }, true); else writeDraft(syncKey(me.id, date), { at: r.updated_at, data: start });
         }
         else {
           const r = await api<{ report: Row }>(`/api/reports/${date}/start`, { method: "PUT", keepalive: true, json: { data: start, base } });
@@ -282,19 +311,30 @@ export default function Report() {
           }
         }
         window.dispatchEvent(new Event("pt:equip"));
+        return "";
       } catch (e) {
         if (base === undefined) sentSig.current = "";
-        if (day.current !== date) return;
+        if (day.current !== date) return "";
         if (e instanceof ApiError && e.status === 409) {
           const r = await readServer().catch(() => null);
           if (day.current === date) joinNow.current(r);
-        } else setMsg({ error: `바뀐 내용을 바로 저장하지 못했어요. ${(e as Error).message}` });
+          return "그 사이 다른 화면에서 바뀐 내용이 있어 합쳤어요. 한 번 더 눌러 주세요";
+        }
+        setMsg({ error: `바뀐 내용을 바로 저장하지 못했어요. ${(e as Error).message}` });
+        return `저장하지 못했어요. ${(e as Error).message}`;
       } finally { sending.current = false; }
     };
-    const timer = window.setTimeout(send, 600);
-    pending.current = send;
+    const go = () => (sent.current = send()), timer = window.setTimeout(go, 600);
+    pending.current = go;
     return () => { window.clearTimeout(timer); pending.current = null; };
   }, [gearSig, savedSig, start, loaded, editable, dirty.start, busy, fresh, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 인수인계의 「저장」. 기다리던 것이 있으면 바로 보내고, 보내는 중이면 끝날 때까지 기다린다. */
+  async function saveHand(): Promise<string> {
+    if (now.current.fresh) return "다른 화면에서 시작 전 보고가 바뀌었어요. 이 창을 닫고 위의 알림을 먼저 확인해 주세요";
+    const why = await sent.current;
+    if (pending.current) return pending.current();
+    return why;
+  }
   /** 그 시간에 그 장비를 쓰는 환자들: 다른 치료사는 서버에서 방금 읽고, 내 것은 화면에서 본다. */
   async function gearUsers(equip: string, time: string, skip: { t: string; i: number }) {
     const from = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)), to = from + start.interval;
@@ -382,7 +422,7 @@ export default function Report() {
         // 화면을 켜 둔 사이 휴가나 반차가 바뀌었을 수 있어, 보내기 직전에 한 번 더 맞춘다. 서버도 휴가대로 맞춘다.
         const o = await readOff(me!.id).catch(() => null);
         // 전체스케줄에서 방금 바뀐 것이 있으면 덮어쓰지 않고 합쳐서 낸다. 합칠 수 없으면 알리고 멈춘다(알림을 보고 다시 누르면 지금 화면대로 낸다).
-        if (!fresh) { const r = await readServer().catch(() => null); if (!join(r)) { setMsg({ error: "고치는 사이에 전체스케줄에서 내 스케줄이 바뀌었어요. 위의 알림을 확인해 주세요" }); window.scrollTo({ top: 0, behavior: "smooth" }); return; } }
+        if (!fresh) { const r = await readServer().catch(() => null); if (!join(r)) { setMsg({ error: "고치는 사이에 전체스케줄에서 내 스케줄이 바뀌었어요. 위의 알림을 확인해 주세요" }); window.scrollTo({ top: 0, behavior: "smooth" }); return; } if (sync.current.loaded) await follow(r); }
         const mine = now.current.start;
         data = o ? fitOff(mine, o.off, off.current) : mine;
         if (o) { o.show(); off.current = o.off; }
@@ -405,6 +445,7 @@ export default function Report() {
     finally { setBusy(false); }
   }
 
+  const go = (d: string) => { if (!d) return; setDate(d); if (d > today) setTab("start"); };
   const cur = saved[tab];
   const lack = asking === "lack" || tab === "end" ? missingItems(end, endConfig) : [];
   /** 덜 적은 곳으로 간다. 고르지 않으면 첫 번째로. */
@@ -432,10 +473,12 @@ export default function Report() {
         <div className="order-last w-full min-w-0 md:order-none md:w-auto md:flex-1">
           <div className="md:ml-auto md:w-[70%]"><InstructionBox date={date} canReply={editable} /></div>
         </div>
-        <label className="ml-auto flex items-center gap-2 text-sm font-medium text-[#3B5566] md:ml-0">
-          날짜
-          <input type="date" value={date} max={addDays(today, 366)} onChange={e => { const d = e.target.value; if (!d) return; setDate(d); if (d > today) setTab("start"); }} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]" />
-        </label>
+        <div className="ml-auto flex items-center gap-1.5 text-sm font-medium text-[#3B5566] md:ml-0">
+          <label htmlFor="report-date" className="mr-0.5">날짜</label>
+          <button type="button" aria-label="전날" onClick={() => go(addDays(date, -1))} className={nav}>‹</button>
+          <input id="report-date" type="date" value={date} max={addDays(today, 366)} onChange={e => go(e.target.value)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]" />
+          <button type="button" aria-label="다음 날" disabled={date >= addDays(today, 366)} onClick={() => go(addDays(date, 1))} className={nav}>›</button>
+        </div>
         {date !== today && <button onClick={() => setDate(today)} className="h-10 rounded-md border border-[#C9D6DE] bg-white px-3 text-[15px]">오늘로</button>}
       </div>
       {leave && <p className="mt-3 rounded-md bg-[#FCE8EF] px-4 py-2 text-[15px] text-[#8A1F44]">{date === today ? "오늘은 휴가예요." : "휴가로 넣은 날이에요."} 시작 전 보고에 오전반휴와 오후반휴가 켜져 있고, 보고를 내지 않아도 평가 점수에 반영하지 않아요.</p>}
@@ -495,7 +538,7 @@ export default function Report() {
           </div>
         </div>
       )}
-      {handing && <Handover start={start} config={config} title={`${dateKo(date)} ${me.part} ${me.name}`} file={`인수인계_${date}_${me.name}`} onChange={editable ? changeStart : undefined} onClose={() => setHanding(false)} />}
+      {handing && <Handover start={start} config={config} title={`${dateKo(date)} ${me.part} ${me.name}`} file={`인수인계_${date}_${me.name}`} onChange={editable ? changeStart : undefined} onSave={editable ? saveHand : undefined} onClose={() => setHanding(false)} />}
       {asking && <ConfirmSend key={asking} kind={asking} lack={lack} onGo={goLack} onClose={() => (asking === "lack" ? goLack() : asking === "reply" ? goReply() : setAsking(""))} onSend={() => { setAsking(""); if (asking === "reply") next(); else submit(); }}
         notes={asking === "reply" ? waiting.map(i => i.text) : []} names={asking === "type" ? schedulePatients(start, config.lunch).filter(p => !p.type).map(p => `${p.time} ${p.name}`) : []} />}
     </main>

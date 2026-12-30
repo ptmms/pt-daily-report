@@ -253,7 +253,7 @@ export default function LeavePage() {
         <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" aria-pressed={onlyKind} onClick={toggleKind} title={onlyKind ? "모든 종류를 다시 보여요" : "달력과 목록에 아래에서 고른 종류만 보여요. 이름을 고르면 그 사람 것만 보여요"}
           className={`rounded-md border px-3 text-[13px] leading-[22px] font-semibold ${onlyKind ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C4CDD3] bg-[#E9EDF0] text-[#3B5566] hover:border-[#0E6B78]"}`}>{onlyKind ? `✓ ${whoOnly && !isNote && !isBirth ? `${members.find(m => m.id === whoOnly)?.name ?? me.name} ` : ""}${KIND_LABEL[form.kind]}만 보는 중` : "선택한 항목만 보기"}</button>
-        {form.from && <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 text-[13px] leading-[22px] font-semibold text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => { const l = everyRow.find(x => picked(x)); if (l) remove(l, form.from?.day); }}>{form.from.day ? "이날만 지우기" : "지우기"}</button>}
+        {form.from && <button type="button" disabled={busy} className="rounded-md border border-[#C9302C] bg-[#D9362F] px-3 text-[13px] leading-[22px] font-semibold text-white hover:bg-[#B82A24] disabled:opacity-50" onClick={() => { const l = everyRow.find(x => picked(x)); if (l) remove(l, form.from?.day); }}>{form.from.day ? "이날만 지우기" : "지우기"}</button>}
         {(form.from || form.ranges.length > 0) && <button type="button" onClick={() => { reset(); setMsg({}); }} className="rounded-md border border-[#C9D6DE] bg-white px-3 text-[13px] leading-[22px] font-semibold text-[#3B5566] hover:border-[#0E6B78]">취소</button>}
         </div>
         <div role="radiogroup" aria-label="종류" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#C9D6DE]">
@@ -403,7 +403,7 @@ export default function LeavePage() {
                   {now && !l.comp && <span className="rounded-full bg-[#C2476F] px-2 text-[13px] font-semibold text-white">{note || l.type === "duty" ? "오늘" : l.type === "half" ? "오늘 반차" : "휴가 중"}</span>}
                   {mine && <span className="ml-auto flex gap-1.5">
                     <button type="button" disabled={busy} className={btn} onClick={() => { edit(l); setMonth(l.start_date.slice(0, 7)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>고치기</button>
-                    <button type="button" disabled={busy} className="rounded-md border border-[#E3C3C0] bg-white px-3 py-1 text-[14px] text-[#A42A22] hover:bg-[#FDECEA]" onClick={() => remove(l)}>지우기</button>
+                    <button type="button" disabled={busy} className="rounded-md border border-[#C9302C] bg-[#D9362F] px-3 py-1 text-[14px] font-semibold text-white hover:bg-[#B82A24] disabled:opacity-50" onClick={() => remove(l)}>지우기</button>
                   </span>}
                 </li>
               );

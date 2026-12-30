@@ -409,7 +409,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
 // --- 보고서 모양 ---------------------------------------------------------------------------
 /** inOff: 반휴·휴가로 쉬는 시간에 일부러 넣은 환자. 이 표시가 있어야 반휴 중에도 보이고 센다(지난 스케줄을 이어받아 남은 환자는 세지 않는다). */
 /** missed: 시작 전 보고의 「미실시」. 체크하면 같은 날 마감 보고의 미실시 환자에 들어간다. */
-export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string; /** 전체스케줄의 치료 시간표에서 확장한 길이(분). long 은 제 시간부터 아래로(제 칸까지), up 은 위로. 없으면 한 칸이고, 늘 한 사람으로 센다. 일일 보고에는 보이지 않는다 */ long?: number; up?: number; /** 장비사용에서 확장한 길이. 치료 시간표와 따로다 */ gearLong?: number; gearUp?: number };
+export type Patient = { name: string; type: PatientType; tx: string[]; inOff?: true; missed?: true; /** 전체스케줄에서 아직 안 낸 사람에게 옮기거나 넣은 환자. 내기 전에도 그 사람의 칸에 보인다 */ moved?: true; /** 인수인계에 적은 메모. 그날 것이라 다음 날로 이어받지 않는다 */ memo?: string; /** 쓸 장비(설정 equipment 의 id). 전체스케줄의 「장비사용」에 나온다 */ equip?: string; /** 전체스케줄의 치료 시간표에서 확장한 길이(분). long 은 제 시간부터 아래로(제 칸까지), up 은 위로. 없으면 한 칸이고, 늘 한 사람으로 센다. 일일 보고에는 보이지 않는다 */ long?: number; up?: number; /** 장비사용에서 확장한 길이. 치료 시간표와 따로다 */ gearLong?: number; gearUp?: number; /** 전체스케줄에서 다른 치료사로 옮겨 온 환자의 원래 치료사(번호). 이름 앞에 그 성을 보여 주기만 하고 이름에는 넣지 않는다 */ home?: number };
 export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean; lunchOn: boolean; slots: Record<string, Patient[]> };
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
@@ -460,7 +460,7 @@ export function normalizeStart(d: unknown): StartReport {
   const raw = (d ?? {}) as Record<string, unknown>;
   const slots: Record<string, Patient[]> = {};
   for (const [t, v] of Object.entries((raw.slots ?? {}) as Record<string, unknown>)) {
-    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}), ...stretchOf(p?.equip ? p : { long: p?.long, up: p?.up }) }));
+    if (Array.isArray(v)) slots[t] = v.map(p => ({ name: str(p?.name), type: ptype(p?.type), tx: [...new Set(arr(p?.tx).map(x => fixMain(String(x))))], ...(p?.inOff ? { inOff: true as const } : {}), ...(p?.missed ? { missed: true as const } : {}), ...(p?.moved ? { moved: true as const } : {}), ...(Number.isInteger(p?.home) && p.home > 0 ? { home: p.home as number } : {}), ...(typeof p?.memo === "string" && p.memo.trim() ? { memo: p.memo.slice(0, MEMO_MAX) } : {}), ...(typeof p?.equip === "string" && p.equip ? { equip: p.equip.slice(0, 40) } : {}), ...stretchOf(p?.equip ? p : { long: p?.long, up: p?.up }) }));
     else if (typeof v === "string") slots[t] = v.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, type: "", tx: [] }));
   }
   return { interval: raw.interval === 20 ? 20 : 30, halfAm: !!raw.halfAm, halfPm: !!raw.halfPm, lunchOn: !!raw.lunchOn, slots };
@@ -548,7 +548,7 @@ export const sameTime = <T extends { equip: string; from: number; to: number; mi
 /** 지난 보고의 스케줄을 새 날에 이어받는다. 반휴, 쉬는 시간에 넣은 표시, 미실시 표시, 인수인계 메모, 전체스케줄에서 확장한 칸은 그날 것이라 버린다. */
 export const carryStart = (d: unknown): StartReport => {
   const s = normalizeStart(d);
-  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, long: _____, up: ______, gearLong: _______, gearUp: ________, ...p }) => p)])) };
+  return { ...s, halfAm: false, halfPm: false, slots: Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.map(({ inOff: _, missed: __, memo: ___, moved: ____, long: _____, up: ______, gearLong: _______, gearUp: ________, home: _________, ...p }) => p)])) };
 };
 
 /**

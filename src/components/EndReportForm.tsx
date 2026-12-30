@@ -117,8 +117,8 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   const dutyBtn = (
     <button type="button" role="switch" aria-checked={onDuty} aria-label="점심시간 치료 당일근무" onClick={() => { if (!byRows) set("lunchDuty", !v.lunchDuty); }}
       title={byRows ? "환자를 적어서 저절로 골라졌어요" : "점심시간에 근무한 날이면 눌러 주세요. 근무한 사람끼리 그날의 평균을 내요"}
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border-2 px-3.5 py-1.5 text-[17px] font-bold leading-6 lg:mt-1 ${onDuty ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#8CA3B1] bg-white text-[#3B5566] hover:border-[#0E6B78] hover:text-[#0B5862]"} ${byRows ? "cursor-default" : ""}`}>
-      <span aria-hidden className={`grid h-5 w-5 place-items-center rounded border-2 text-[14px] leading-none ${onDuty ? "border-white" : "border-[#8CA3B1]"}`}>{onDuty ? "✓" : ""}</span>당일근무</button>
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-2 px-1 py-1 text-[16px] font-bold leading-6 text-[#14532D] w-[7rem] lg:mt-1 ${onDuty ? "border-[#2F8F55] bg-[#A9E5BD]" : "border-[#7CC797] bg-[#DDF6E5] hover:border-[#2F8F55]"} ${byRows ? "cursor-default" : ""}`}>
+      <span aria-hidden className={`grid h-5 w-5 place-items-center rounded border-2 text-[14px] leading-none ${onDuty ? "border-[#1F7A45] bg-[#1F7A45] text-white" : "border-[#5FB07E] bg-white"}`}>{onDuty ? "✓" : ""}</span>당일근무</button>
   );
   const L = (k: string) => itemLabel(config, k);
   const fbKinds = (["칭찬", "불만"] as const).filter(k => show(k === "칭찬" ? "praise" : "complaint"));
