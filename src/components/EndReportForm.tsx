@@ -115,7 +115,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   // 점심시간 치료의 「당일근무」: 환자를 적으면 저절로 골라지고, 환자가 있는 동안에는 풀 수 없다.
   const onDuty = lunchOnDuty(v), byRows = onDuty && v.lunch.some(r => r.name.trim());
   const dutyBtn = (
-    <button type="button" role="switch" aria-checked={onDuty} aria-disabled={byRows} aria-label="점심시간 치료 당일근무" onClick={() => { if (!byRows) set("lunchDuty", !v.lunchDuty); }}
+    <button type="button" role="switch" aria-checked={onDuty} aria-label="점심시간 치료 당일근무" onClick={() => { if (!byRows) set("lunchDuty", !v.lunchDuty); }}
       title={byRows ? "환자를 적어서 저절로 골라졌어요" : "점심시간에 근무한 날이면 눌러 주세요. 근무한 사람끼리 그날의 평균을 내요"}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border-2 px-3.5 py-1.5 text-[17px] font-bold leading-6 lg:mt-1 ${onDuty ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#8CA3B1] bg-white text-[#3B5566] hover:border-[#0E6B78] hover:text-[#0B5862]"} ${byRows ? "cursor-default" : ""}`}>
       <span aria-hidden className={`grid h-5 w-5 place-items-center rounded border-2 text-[14px] leading-none ${onDuty ? "border-white" : "border-[#8CA3B1]"}`}>{onDuty ? "✓" : ""}</span>당일근무</button>
