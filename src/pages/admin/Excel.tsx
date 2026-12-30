@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import ExcelBar from "../../components/ExcelBar";
+import ExtUpload from "../../components/ExtUpload";
 import PeriodPicker, { usePeriod } from "../../components/PeriodPicker";
 import { useScreens } from "../../components/Screens";
 import { datesBetween } from "../../domain";
@@ -75,6 +76,7 @@ export default function Excel() {
             <ExcelBar disabled={!!wrong || locked} wait="파일을 만드는 중이에요" down={() => make([x], "down", `${x.label.replace(/\s/g, "")}_${files}`)}
               blank={canUp(x) && x.blank ? () => make([x], "blank", `${x.label.replace(/\s/g, "")}_빈양식`) : undefined}
               up={canUp(x) ? file => planAll(file, [x], env()) : undefined} />
+            {x.key === "stats" && admin && <ExtUpload />}
           </li>
         ))}
       </ul>

@@ -137,17 +137,16 @@ export default function External({ members }: { members: Member[] | null }) {
 
   const upload = (files: File[]) => files.length > 0 && run("올리는 중…", async () => {
     setProblems([]);
-    const { readExternal } = await import("../../lib/extRead"), r = await readExternal(files.slice(0, 20), people);
-    setProblems([...r.problems, ...(files.length > 20 ? ["한 번에 20개까지만 올릴 수 있어요. 나머지는 다시 올려 주세요"] : [])]);
+    const { uploadExternal } = await import("../../lib/extRead"), r = await uploadExternal(files, people);
+    setProblems(r.problems);
     if (!r.drafts.length) return;
-    await api("/api/external", { method: "POST", json: { items: r.drafts.map(d => ({ name: d.name, table: d.table })) } });
     const before = new Set(list.map(x => x.id)), fresh = (await api<{ items: ExtItem[] }>("/api/external")).items.filter(x => !before.has(x.id));
     setDrafts(d => { const n = { ...d }; for (const x of fresh) { const m = r.drafts.find(q => q.name === x.name); if (m) n[x.id] = m; } return n; });
     await load();
     setSel(fresh.length > 1 && joinTables(fresh).length ? JOIN : fresh[0]?.id ?? 0); setPart(0);
     return `자료 ${r.drafts.length}개를 읽었어요`;
   });
-  const apply = (ids: number[], on: boolean) => run("저장하는 중…", async () => { await api("/api/external/applied", { method: "PUT", json: { ids, on } }); await load(); return on ? "총평에 반영했어요. 분석의 개인별 분석에서 팀원을 고르면 보여요" : "총평에 넣지 않아요. 분석은 여기서 계속 볼 수 있어요"; });
+  const apply = (ids: number[], on: boolean) => run("저장하는 중…", async () => { await api("/api/external/applied", { method: "PUT", json: { ids, on } }); await load(); return on ? "총평에 반영했어요. 분석의 개인별 분석에서 팀원을 고르고 맨 아래 「총평」을 펴면 보여요" : "총평에 넣지 않아요. 분석은 여기서 계속 볼 수 있어요"; });
   const remove = (id: number) => run("지우는 중…", async () => { await api(`/api/external/${id}`, { method: "DELETE" }); setAsking(0); setSel(0); await load(); return "자료를 지웠어요"; });
   const again = (head: number, label: number) => cur && draft && run("다시 읽는 중…", async () => {
     const table = toTable(draft.grid, head, label);

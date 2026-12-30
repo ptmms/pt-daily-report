@@ -1,5 +1,6 @@
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScheduleExcel from "../components/ScheduleExcel";
+import DragTip from "../components/DragTip";
 import SameGear, { type GearUser } from "../components/SameGear";
 import { OFF, inputCls } from "../components/fields";
 import {
@@ -24,8 +25,10 @@ type How = { sure?: boolean; gear?: boolean; was?: Patient; again?: boolean; cop
 /** 끄는 방법: 그냥 끌면 옮기기, Ctrl 은 복사, Alt 는 확장 */
 type Mode = "" | "복사" | "확장";
 const modeOf = (e: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): Mode => (e.ctrlKey || e.metaKey ? "복사" : e.altKey ? "확장" : "");
+/** 끄는 중에 누른 키. 한글 자판에서는 오른쪽 Alt 가 한/영, 오른쪽 Ctrl 이 한자라 altKey·ctrlKey 가 켜지지 않는다. */
+const keyMode = (k: KeyboardEvent): Mode => (k.key === "Control" || k.key === "Meta" || k.key === "HanjaMode" || k.code === "ControlRight" || k.code === "Lang2" ? "복사" : k.key === "Alt" || k.key === "AltGraph" || k.key === "HangulMode" || k.code === "AltRight" || k.code === "Lang1" ? "확장" : "");
 /** 환자에 커서를 대면 나오는 설명 */
-const DRAG_HELP = "끌면 옮겨요\nCtrl 을 누르고 끌면 복사해요\nAlt 를 누르고 아래나 위 칸으로 끌면 그 시간까지 확장해요(처음 칸으로 되돌리면 줄어요)";
+const DRAG_HELP: [string, string][] = [["끌기", "다른 칸으로 옮겨요"], ["Ctrl + 끌기", "그대로 두고 하나 더 복사해요"], ["Alt + 끌기", "아래나 위 칸까지 늘려요. 처음 칸으로 끌면 줄어요"]];
 /** 장비사용에서 보는 치료사: 아직 안 냈으면 적던 보고를 쓴다. */
 const inGearView = (c: Col, lunch: Parameters<typeof makeSlots>[1]): Col => (c.draft ? { ...c, start: c.draft.start, slots: makeSlots(c.draft.start.interval, lunch) } : c);
 const tick = () => new Promise<void>(r => { window.setTimeout(r, 0); });
@@ -238,8 +241,8 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     return time ? { equip, time } : { why: `${c.m.name}님의 시간표에 없는 시간이거나 닫힌 점심시간이에요` };
   }
   /** Alt 로 끌어 key 칸까지 늘리거나 줄였을 때의 시작 시간과 길이, 또는 안 되는 까닭. 위로 끌면 시작이 앞당겨지고, 차지한 칸 안에 놓으면 거기까지로 줄어든다. */
-  function stretch(key: string, from: Spot, p: Patient): { time: string; long: number; cells: string[]; same: boolean } | { why: string } {
-    const [id, time] = key.split("|"), c = latest.current.everyone.find(x => x.m.id === from.member);
+  function stretch(key: string, from: Spot, p: Patient, c = latest.current.everyone.find(x => x.m.id === from.member)): { time: string; long: number; cells: string[]; same: boolean } | { why: string } {
+    const [id, time] = key.split("|");
     if (!c || Number(id) !== from.member) return { why: "확장은 같은 치료사의 위아래 칸으로만 할 수 있어요" };
     const now = coverOf(c.start, config.lunch, from.time, p).times, at = (t: string) => c.slots.findIndex(s => s.time === t), to = at(time), first = at(from.time);
     const list = c.slots.slice(Math.min(to, first), (to < first ? first + now.length - 1 : to) + 1), rest = (part: (typeof list)[number]["part"]) => halfOff(c.start, part);
@@ -253,28 +256,33 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     if (e.button !== 0 || e.pointerType === "touch") return;
     stop.current?.();
     const x0 = e.clientX, y0 = e.clientY, chip = e.currentTarget;
-    let ghost: HTMLElement | null = null, note: HTMLElement | null = null, over = "", why = "", mode: Mode = inGear ? "" : modeOf(e), shown = "", x = x0, y = y0, frame = 0;
+    let ghost: HTMLElement | null = null, note: HTMLElement | null = null, over = "", why = "", mode: Mode = modeOf(e), shown = "", x = x0, y = y0, frame = 0;
+    const col = inGear ?? latest.current.everyone.find(c => c.m.id === from.member);
+    /** 장비사용의 30분 칸으로 끌었을 때 늘릴 시간. 아래로는 그 칸의 마지막, 위로는 처음 시간이다. */
+    const gearTime = (k: string) => { const m = Number(k.split("|")[1]), l = (col?.slots ?? []).filter(s => min(s.time) >= m && min(s.time) < m + 30); return (m >= min(from.time) ? l[l.length - 1] : l[0])?.time; };
+    const growTo = (k: string) => { const t = inGear ? gearTime(k) : k.split("|")[1]; return !t ? { why: `${col?.m.name ?? ""}님의 시간표에 없는 시간이에요` } : stretch(inGear ? `${from.member}|${t}` : k, from, p, col); };
+    const badge = () => { if (ghost) { if (mode) ghost.dataset.mode = mode; else delete ghost.dataset.mode; } };
     const look = () => {
+      badge();
       if (inGear) {
-        const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-gear]"), k = el && box.current?.contains(el) ? el.dataset.gear! : "", to = k ? gearDrop(k, inGear, from, p.equip) : null;
-        why = to && "why" in to ? to.why : "";
+        const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-gear]"), k = el && box.current?.contains(el) ? el.dataset.gear! : "", grow = k && mode === "확장" ? growTo(k) : null, to = k && !grow ? gearDrop(k, inGear, from, p.equip) : null;
+        why = grow && "why" in grow ? grow.why : to && "why" in to ? to.why : "";
         // 놓을 수 없는 칸이면 끄는 이름표 아래에 까닭을 바로 보인다.
         if (note) { note.textContent = why; note.hidden = !why; }
-        const key = to && !why ? k : "";
-        if (key !== over) { over = key; setDrag({ from, over }); }
+        const key = k && !why ? k : "", sign = `${mode}|${key}`;
+        if (sign !== shown) { shown = sign; over = key; setDrag({ from, over, mode, cells: !key ? [] : grow && "cells" in grow ? [...grow.cells, ...grow.cells.map(c => `${p.equip}|${Math.floor(min(c.split("|")[1]) / 30) * 30}`)] : [key] }); }
         return;
       }
       // 확장한 환자는 다음 칸 위에 떠 있으므로, 이름표 밑의 칸을 찾는다. 머리글이나 시간 줄 위면 놓을 수 없다.
-      const top = document.elementFromPoint(x, y), el = top?.closest("[data-cell], [data-span]") && document.elementsFromPoint(x, y).find((n): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.cell), k = el && box.current?.contains(el) ? el.dataset.cell! : "", grow = k && mode === "확장" ? stretch(k, from, p) : null;
+      const top = document.elementFromPoint(x, y), el = top?.closest("[data-cell], [data-span]") && document.elementsFromPoint(x, y).find((n): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.cell), k = el && box.current?.contains(el) ? el.dataset.cell! : "", grow = k && mode === "확장" ? growTo(k) : null;
       why = !k ? "" : grow ? ("why" in grow ? grow.why : "") : noDrop(k);
       const key = why ? "" : k, sign = `${mode}|${key}`;
       if (note) { note.textContent = why; note.hidden = !why; }
-      if (ghost) { if (mode) ghost.dataset.mode = mode; else delete ghost.dataset.mode; }
       if (sign !== shown) { shown = sign; over = key; setDrag({ from, over, mode, cells: !key ? [] : grow && "cells" in grow ? grow.cells : [key] }); }
     };
     const move = (ev: PointerEvent) => {
       x = ev.clientX; y = ev.clientY;
-      if (!inGear) mode = modeOf(ev);
+      mode = modeOf(ev) || mode;
       if (!ghost) {
         if (Math.hypot(x - x0, y - y0) < 6) return;
         ghost = document.createElement("div"); ghost.className = "drag-ghost"; ghost.style.width = `${chip.offsetWidth}px`; ghost.append(chip.cloneNode(true)); note = document.createElement("p"); note.hidden = true; note.className = "mt-1 w-60 rounded-md bg-[#A42A22] px-2 py-1 text-[13px] leading-snug text-white [word-break:keep-all]"; if (x0 > window.innerWidth - 280) note.style.marginLeft = `${chip.offsetWidth - 240}px`; ghost.append(note); document.body.append(ghost);
@@ -300,20 +308,24 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
       if (mode === "확장") { const hush = (k: KeyboardEvent) => { if (k.key === "Alt") k.preventDefault(); window.removeEventListener("keyup", hush); }; window.addEventListener("keyup", hush); }
       // 끈 뒤에 오는 누르기만 막고, 다음 누르기는 막지 않는다.
       window.setTimeout(() => { dragged.current = false; }, 0);
-      if (inGear) {
-        if (keep && why) { setMsg({ error: why }); return; }
+      if (keep && why) { setMsg({ error: why }); return; }
+      if (inGear && mode !== "확장") {
         const to = keep && over ? gearDrop(over, inGear, from, p.equip) : null;
         if (!to || "why" in to || (to.time === from.time && to.equip === p.equip)) return;
+        if (mode === "복사") {
+          const { missed: _, ...q } = p;
+          put(null, { member: from.member, time: to.time, i: Number.MAX_SAFE_INTEGER }, { ...q, equip: to.equip }, `${p.name}님을 ${to.time} ${config.equipment.find(q => q.id === to.equip)?.name ?? ""}에 복사했어요${inGear.draft ? ". 아직 안 낸 시작 전 보고에도 반영돼요" : ""}`, { gear: true, copyOf: from.member });
+          return;
+        }
         const same = to.time === from.time;
         put(from, { member: from.member, time: to.time, i: same ? from.i : Number.MAX_SAFE_INTEGER }, { ...p, equip: to.equip }, `${p.name}님을 ${to.time} ${config.equipment.find(q => q.id === to.equip)?.name ?? ""}(으)로 옮겼어요${inGear.draft ? ". 아직 안 낸 시작 전 보고에도 반영돼요" : ""}`, { gear: true, was: p });
         return;
       }
-      if (keep && why) { setMsg({ error: why }); return; }
       if (keep && over && mode === "확장") {
-        const s = stretch(over, from, p);
-        if ("why" in s || s.same) return;
-        const { long: _, ...q } = p, last = latest.current.everyone.find(c => c.m.id === from.member)!.start.interval + min(s.cells[s.cells.length - 1].split("|")[1]);
-        put(from, { member: from.member, time: s.time, i: s.time === from.time ? from.i : Number.MAX_SAFE_INTEGER }, s.long ? { ...q, long: s.long } : q, s.long ? `${p.name}님을 ${s.time}~${hm(last)}(으)로 확장했어요` : `${p.name}님을 ${s.time} 한 칸으로 줄였어요`, { was: p });
+        const s = growTo(over);
+        if ("why" in s || s.same || !col) return;
+        const { long: _, ...q } = p, last = col.start.interval + min(s.cells[s.cells.length - 1].split("|")[1]);
+        put(from, { member: from.member, time: s.time, i: s.time === from.time ? from.i : Number.MAX_SAFE_INTEGER }, s.long ? { ...q, long: s.long } : q, s.long ? `${p.name}님을 ${s.time}~${hm(last)}(으)로 확장했어요` : `${p.name}님을 ${s.time} 한 칸으로 줄였어요`, { was: p, gear: !!inGear });
         return;
       }
       if (!keep || !over || over === `${from.member}|${from.time}`) return;
@@ -329,9 +341,11 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     const up = () => end(true), cancel = () => end(false), keys = (k: KeyboardEvent) => {
       if (k.key === "Escape") { end(false); return; }
       // 윈도우에서는 Alt 를 떼면 브라우저 메뉴로 넘어가므로 막는다.
-      if (k.key === "Alt") k.preventDefault();
-      if (inGear || modeOf(k) === mode) return;
-      mode = modeOf(k); if (ghost) look();
+      const m = keyMode(k);
+      if (m) k.preventDefault();
+      // 한 번 누르면 놓을 때까지 그대로다. 마우스보다 키를 먼저 떼도 옮기기로 바뀌지 않는다. 그만두려면 Esc.
+      if (k.type !== "keydown" || !m || m === mode) return;
+      mode = m; if (ghost) look();
     };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", keys); window.addEventListener("keyup", keys);
     stop.current = cancel;
@@ -394,7 +408,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
       ? <><b className="max-w-full truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="max-w-full truncate text-[10.5px] leading-3 opacity-80">{p.tx.join("·")}</span>}{till && <span className="max-w-full truncate text-[10.5px] leading-3 tabular-nums opacity-80">{till}</span>}</>
       : <><b className="shrink-0 font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="min-w-0 truncate text-[11.5px] opacity-80">{p.tx.join("·")}</span>}</>;
     return c.can
-      ? <button key={i} type="button" title={`${label}\n\n${DRAG_HELP}`} aria-label={`${label} 고치기`} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
+      ? <button key={i} type="button" data-tip={label} aria-label={`${label} 고치기`} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
           className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${drag && drag.mode !== "복사" && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === i ? "opacity-40" : ""}`}>{inside}</button>
       : <span key={i} title={label} className={cls}>{inside}</span>;
   }
@@ -443,7 +457,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#174A8B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
         <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#2B63AB] bg-[#8FBCEC]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원<i className={`ml-1.5 h-3 w-6 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC] ${CPT}`} />CPT{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
-        <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? `${all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요(Ctrl 복사, Alt 확장). 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.${all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}` : "읽기만 할 수 있어요."}</span>
+        <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? <>{all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. <b className="text-[#1F7A45]">Ctrl</b> 을 누르고 끌면 복사, <b className="text-[#A8620F]">Alt</b> 를 누르고 끌면 확장이에요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요.{all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}</> : "읽기만 할 수 있어요."}</span>
       </div>
 
       {data?.date !== date ? <div className="mt-2.5 h-[60vh] animate-pulse rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]" />
@@ -472,7 +486,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
               <div key={m} style={{ gridColumn: 1, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`sticky left-0 z-10 border-t border-[#C9D6DE] px-1.5 pt-1 text-center text-[14px] font-semibold tabular-nums ${m >= lunch.from && m < lunch.to ? "bg-[#F1EEE4] text-[#6B5B2E]" : "bg-[#F5F8FA] text-[#3B5566]"}`}>{hm(m)}</div>
             ))}
             {gears.map((e, x) => slots30.map(m => (
-              <div key={`${e.id}|${m}`} data-gear={`${e.id}|${m}`} onClick={everyone.some(c => c.can) ? ev => { if (ev.target === ev.currentTarget && !dragged.current) openGear(e.id, m); } : undefined} style={{ gridColumn: shown.length + 2 + x, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`group relative grid min-w-0 grid-cols-2 content-center gap-0.5 border-t border-[#DFE7EC] p-0.5 ${everyone.some(c => c.can) ? "cursor-cell hover:shadow-[inset_0_0_0_2px_#A9D3B6]" : ""} ${x ? "border-l" : "border-l-2 border-l-[#A9D3B6]"} ${drag?.over === `${e.id}|${m}` ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#2F7A4B]" : m >= lunch.from && m < lunch.to ? "bg-[#F8F6EF]" : "bg-[#FAFDFB]"}`}>
+              <div key={`${e.id}|${m}`} data-gear={`${e.id}|${m}`} onClick={everyone.some(c => c.can) ? ev => { if (ev.target === ev.currentTarget && !dragged.current) openGear(e.id, m); } : undefined} style={{ gridColumn: shown.length + 2 + x, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`group relative grid min-w-0 grid-cols-2 content-center gap-0.5 border-t border-[#DFE7EC] p-0.5 ${everyone.some(c => c.can) ? "cursor-cell hover:shadow-[inset_0_0_0_2px_#A9D3B6]" : ""} ${x ? "border-l" : "border-l-2 border-l-[#A9D3B6]"} ${drag?.cells?.includes(`${e.id}|${m}`) ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#2F7A4B]" : m >= lunch.from && m < lunch.to ? "bg-[#F8F6EF]" : "bg-[#FAFDFB]"}`}>
                 {inCell(e.id, m).map((u, _, here) => {
                   // 같은 시간대의 환자는 한 줄에 두 명씩 좌우로 놓는다. 좁아서 이름이 길면 자르지 않고 줄을 바꾼다.
                   const pair = beside(u, here);
@@ -480,7 +494,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.time}${u.p.long ? `~${hm(u.to)}` : ""} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
                   const cls = `block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : "col-span-2 truncate px-1 text-[13px] leading-5"} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : gearTone(u.p.type)} ${isCpt(u.p.name) ? CPT : ""}`, at = { member: u.c.m.id, time: u.time, i: u.i };
                   const held = drag && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === at.i;
-                  return u.c.can ? <button key={id} type="button" title={title} aria-label={`${title.split("\n")[0]} 고치기`} onPointerDown={goes ? undefined : ev => grab(ev, at, u.p, u.c)}
+                  return u.c.can ? <button key={id} type="button" {...(goes ? { title } : { "data-tip": title })} aria-label={`${title.split("\n")[0]} 고치기`} onPointerDown={goes ? undefined : ev => grab(ev, at, u.p, u.c)}
                     onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: u.p, gear: e.id }); }}
                     className={`${cls} ${goes ? "cursor-pointer" : "cursor-grab"} select-none hover:border-[#0E6B78] ${held ? "opacity-40" : ""}`}>{text}</button> : <span key={id} title={title} className={cls}>{text}</span>;
                 })}
@@ -521,6 +535,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         onSave={(from, to, p, was) => put(from, to, p, from ? "고친 내용을 저장했어요" : `${p.name}님을 넣었어요`, { gear: !!edit.gear, was })} onRemove={() => { if (edit.from) put(edit.from, null, edit.patient, `${edit.patient.name}님을 지웠어요`, { gear: !!edit.gear, was: edit.patient }); }}
         onUnplug={() => { if (edit.from) { const { equip: _, ...p } = edit.patient; put(edit.from, edit.from, p, `${p.name}님을 장비사용에서 지웠어요`, { gear: true, was: edit.patient }); } }} />}
       {shared && <SameGear gear={shared.gear} users={shared.users} onNo={() => setShared(null)} onYes={() => { setShared(null); shared.go(); }} />}
+      {!fixed && cols.some(c => c.can) && <DragTip box={box} help={DRAG_HELP} />}
     </main>
   );
 }

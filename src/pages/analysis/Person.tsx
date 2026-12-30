@@ -23,7 +23,7 @@ export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch"
 export default function Person({ first = "" }: { /** 처음에 고를 사람(엑셀에 옮길 때) */ first?: string }) {
   const { cfg, members, cur, prev, yearly, was, unfinished, ext, data } = useAnalysis();
   const { today } = useSession();
-  const [sel, setSel] = useState(first);
+  const [sel, setSel] = useState(first), [openReview, setOpenReview] = useState(false);
   const me = members.find(m => String(m.id) === sel) ?? [...PARTS, "관리"].flatMap(part => members.filter(m => m.part === part))[0];
 
   const everyone = sel === ALL || PARTS.some(p => p === sel);
@@ -99,7 +99,6 @@ export default function Person({ first = "" }: { /** 처음에 고를 사람(엑
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {CARDS.map((k, i) => <KpiCard key={k} k={KPI[k]} value={KPI[k].get(a)} compare={p?.pd ? KPI[k].get(p) : null} compareLabel={was} strong={i === 0} />)}
         </div>
-        {r.review && <ReviewCard key={`review-${me.id}`} name={me.name} review={r.review} />}
         {yearly && prev && <YearCompare a={a} p={p} dates={cur.dates} prevDates={prev.dates} unfinished={unfinished} />}
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card title="한눈에 보기" sub={`팀 평균·${was}과 비교`}>
@@ -131,6 +130,7 @@ export default function Person({ first = "" }: { /** 처음에 고를 사람(엑
         </div>
         <VoiceList members={mine} />
         <ActivityCard key={me.id} members={mine} />
+        {r.review && <ReviewCard key={`review-${me.id}`} name={me.name} review={r.review} open={openReview} onOpen={setOpenReview} />}
       </>}
     </div>
   );

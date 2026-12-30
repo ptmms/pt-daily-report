@@ -21,7 +21,7 @@ const TABS: [Unit | "more" | "ext", string, string][] = [["all", "물리치료�
 
 export default function Stats() {
   const { admin, can, ui, saveUi, today } = useSession();
-  const [tabKey, setTab] = useState<Unit | "more" | "ext">("all"), extra = tabKey === "more", outer = tabKey === "ext";
+  const [tabKey, setTab] = useState<Unit | "more" | "ext">(() => (location.hash === "#ext" ? "ext" : "all")), extra = tabKey === "more", outer = tabKey === "ext";
   const [partSel, setPart] = useState<string>(ALL);
   const [personSel, setPerson] = useState<number>(-1);
   const [whoSel, setWho] = useState<Who>("all");

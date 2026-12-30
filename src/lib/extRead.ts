@@ -1,6 +1,7 @@
 // 외부데이터 엑셀을 읽는다(화면에서만). 파일은 이 컴퓨터에서 읽고, 서버에는 이름 칸과 숫자 칸만 보낸다.
 import * as XLSX from "xlsx";
 import { type Grid, type Table, type XCell, EXT_MAX, findHead, findLabel, numOf, toTable } from "./ext";
+import { api } from "./api";
 import { readBook } from "./excelPlan";
 
 export type Draft = { name: string; grid: Grid; head: number; label: number; table: Table };
@@ -60,4 +61,11 @@ export async function readExternal(files: File[], people: string[]): Promise<{ d
     } catch (e) { problems.push(`${f.name}: ${(e as Error).message}`); }
   }
   return { drafts, problems };
+}
+
+/** 고른 파일들을 읽어 서버에 넣는다. 통계의 「외부데이터」와 엑셀 메뉴가 같이 쓴다. */
+export async function uploadExternal(files: File[], people: string[]) {
+  const r = await readExternal(files.slice(0, 20), people), problems = [...r.problems, ...(files.length > 20 ? ["한 번에 20개까지만 올릴 수 있어요. 나머지는 다시 올려 주세요"] : [])];
+  if (r.drafts.length) await api("/api/external", { method: "POST", json: { items: r.drafts.map(d => ({ name: d.name, table: d.table })) } });
+  return { drafts: r.drafts, problems };
 }

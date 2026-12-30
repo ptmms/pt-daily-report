@@ -4,12 +4,12 @@ import { type Review, reviewText } from "../../lib/review";
 import { useCap } from "../../lib/xl/cap";
 import { Card } from "./ui";
 
-/** 개인별 분석의 총평. 상담할 때 읽거나 복사해서 쓴다. */
-export default function ReviewCard({ name, review }: { name: string; review: Review }) {
+/** 개인별 분석의 맨 아래 총평. 상담할 때 읽거나 복사해서 쓴다. 처음에는 접혀 있고, 엑셀에는 늘 펴서 담는다. */
+export default function ReviewCard({ name, review, open, onOpen }: { name: string; review: Review; open: boolean; onOpen: (open: boolean) => void }) {
   const box = useRef<HTMLDivElement>(null), [msg, setMsg] = useState(""), cap = useCap();
   const onCopy = async () => setMsg(box.current && (await copy(reviewText(review), box.current)) ? "복사했어요" : "복사하지 못했어요. 글을 끌어서 복사해 주세요");
   return (
-    <Card title="총평" sub={`${name} 선생님과 상담할 때 쓰는 글이에요`} className="border-l-4 border-l-[#0E6B78]">
+    <Card title="총평" side={!cap && <button type="button" aria-expanded={open} aria-label={open ? "총평 닫기" : "총평 열기"} onClick={() => onOpen(!open)} className="rounded-md border border-[#0E6B78] bg-white px-4 py-1 text-[15px] font-semibold text-[#0B5862] hover:bg-[#E3F0F2]">{open ? "닫기 ▲" : "열기 ▼"}</button>} closed={!open && !cap} sub={`${name} 선생님과 상담할 때 쓰는 글이에요`} className="border-l-4 border-l-[#0E6B78]">
       <div ref={box} className="grid max-w-[1100px] gap-3">
         {review.parts.map(p => (
           <div key={p.title} className="grid gap-x-4 gap-y-0.5 md:grid-cols-[8.5rem_minmax(0,1fr)]">
