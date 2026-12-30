@@ -122,8 +122,8 @@ export function shoot(root: HTMLElement, name: string): Omit<Sheet, "pics"> & { 
     if (bg[3] > 0 && s.display !== "contents" && !(flowing(s.display) && s.display === "inline")) {
       under = over(bg, back);
       const w = r.width, h = r.height, bare = !e.childNodes.length && !/^(TD|TH|TR|INPUT|SELECT|TEXTAREA)$/.test(tag);
-      // 글 없이 색만 있는 것은 막대나 점이다. 글자 뒤에 깔린 막대는 비치게 글자 위에 얹는다.
-      if (bare && w < 600 && !e.hasAttribute("data-cell")) { if (w >= 2 && h >= 2) shapes.push({ x: b.x0, y: b.y0, w, h, round: w === h && w <= 16, ...(s.position === "absolute" ? { color: code(over([bg[0], bg[1], bg[2], 1], WHITE)) === "CFE6EA" ? "0E6B78" : code(bg), alpha: 18 } : { color: code(under), alpha: 100 }) }); }
+      // 글 없이 색만 있는 것은 막대나 점이다(스케줄의 확장한 빈 칸 data-wide 는 칸에 칠한다). 글자 뒤에 깔린 막대는 비치게 글자 위에 얹는다.
+      if (bare && w < 600 && !e.hasAttribute("data-cell") && !e.hasAttribute("data-wide")) { if (w >= 2 && h >= 2) shapes.push({ x: b.x0, y: b.y0, w, h, round: w === h && w <= 16, ...(s.position === "absolute" ? { color: code(over([bg[0], bg[1], bg[2], 1], WHITE)) === "CFE6EA" ? "0E6B78" : code(bg), alpha: 18 } : { color: code(under), alpha: 100 }) }); }
       else if (code(under) !== code(back) && w > 2 && h > 2) fills.push({ box: b, color: code(under) });
     }
     // 여러 단추를 묶은 테두리는 고른 단추만 남으므로 그리지 않는다.

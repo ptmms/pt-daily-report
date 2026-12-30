@@ -29,12 +29,14 @@ function TwoLines({ good, bad }: { good: number | string; bad: number | string }
   return <span className="inline-grid gap-0.5 text-right leading-tight tabular-nums [button[aria-expanded=true]_&_span]:text-white">{show(good, "text-[#1F7A45]")}{show(bad, "text-[#B3261E]")}</span>;
 }
 /** 건수와 점수: 1 (3점) */
+/** 보고나 입력으로 생긴 점수의 글자색(옅은 붉은색). 0점과 아직 안 보낸 사람의 값은 기본값이라 원래 색을 두고, 빼는 점수는 더 진한 붉은색이다. */
+const SCORE = "text-[#CF5650]";
 const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 다 0 이면 옅게 */ zero?: boolean }) => (
-  <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? "text-[#0B5862]" : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
+  <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? SCORE : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
 );
 /** 「보고 보내지 않음·미실시 없음」 줄의 값. 보고를 보낸 사람은 위 항목들과 같은 보통 글씨, 아직 안 보낸 사람은 옅은 글씨로 적는다. */
 const DutyValue = ({ n, p, sent, only }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean }) => (
-  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : sent ? "text-[#0B5862]" : ""}`}>({num(p)}점)</span></span>
+  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : !sent ? "" : p ? SCORE : "text-[#0B5862]"}`}>({num(p)}점)</span></span>
 );
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
@@ -399,14 +401,14 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
             )}
             <tfoot>
               {([["fee", "환산 수가", (id: number) => view.per.get(id)!.fee, won], ["score", "총 평가 점수", (id: number) => view.per.get(id)!.score, num]] as const).map(([key, label, get, fmt]) => {
-                const vals = view.ordered.map(m => get(m.id));
+                const vals = view.ordered.map(m => get(m.id)), tone = (v: number) => (key !== "score" || !v ? "" : v > 0 ? SCORE : "text-[#B3261E]");
                 const sum = vals.reduce((a, b) => a + b, 0);
                 return (
                   <tr key={label} className="border-t-2 border-[#10263A] bg-[#EEF4F7] font-semibold">
                     <th scope="row" className={`${th} bg-[#EEF4F7]`}>{label}</th>
-                    {vals.map((v, i) => <td key={i} className={`${td} ${rest(view.ordered[i].id)}`}>{fmt(v)}</td>)}
-                    <td className={td}>{fmt(sum)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{fmt(sum / people(key))}</td>
+                    {vals.map((v, i) => <td key={i} className={`${td} ${rest(view.ordered[i].id)} ${tone(v)}`}>{fmt(v)}</td>)}
+                    <td className={`${td} ${tone(sum)}`}>{fmt(sum)}</td>
+                    <td className={`px-3 py-2 text-right tabular-nums ${tone(sum)}`}>{fmt(sum / people(key))}</td>
                     {countCell(key, label)}
                   </tr>
                 );

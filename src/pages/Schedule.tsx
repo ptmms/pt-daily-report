@@ -1,4 +1,5 @@
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lanesOf, type Lane } from "../lib/lanes";
 import ScheduleExcel from "../components/ScheduleExcel";
 import DragTip from "../components/DragTip";
 import SameGear, { type GearUser } from "../components/SameGear";
@@ -51,6 +52,8 @@ const CPT = "bg-[repeating-linear-gradient(135deg,transparent_0_8px,rgb(16_38_58
 /** 장비사용의 이름표. 외래환자는 더 진한 녹색이다. */
 /** 날짜 옆 인원 칸과 그 숫자 */
 const tally = "inline-flex items-baseline gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[14px] font-semibold", tallyNo = "text-[18px] font-extrabold leading-[1.3] tabular-nums";
+/** 같은 시간에 한 장비를 둘이 쓰는 표시. 외래·입원 색은 그대로 두고 테두리만 붉게 한다 */
+const CLASH = "border-[#D92D20]!";
 const gearTone = (type: Patient["type"] | undefined) => (type === "외래" ? "border-[#3F8E5C] bg-[#93D3A7] text-[#0B3A1F]" : "border-[#A9D3B6] bg-[#E3F5E8] text-[#17512F]");
 const KINDS = [["", "전체보기"], ["외래", "외래환자만 보기"], ["입원", "입원환자만 보기"]] as const;
 const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E9F2FC]" : p.type === "외래" ? "border-[#2B63AB] bg-[#8FBCEC]" : "border-[#D3DEE5] bg-white");
@@ -363,6 +366,8 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   const gears = gearOn ? config.equipment : [];
   /** 장비 한 칸(30분)에 있는 환자. 확장한 환자는 이어지는 칸에도 나온다 */
   const atCell = (u: Use, m: number) => u.from < m + 30 && (min(u.time) >= m && min(u.time) < m + 30 || (u.to - u.from > u.c.start.interval && u.to > m));
+  /** 이 칸 밖까지 이어지는가 */
+  const isWide = (u: Use, m: number) => u.to - u.from > u.c.start.interval && (u.from < m || u.to > m + 30);
   const inCell = (id: string, m: number) => gear.get(id)!.filter(u => atCell(u, m) && seen(u.p));
   const beside = (u: Use, here: Use[]) => here.some(o => o !== u && o.from < u.to && u.from < o.to);
   const paired = new Set(gears.filter(e => slots30.some(m => inCell(e.id, m).some((u, _, l) => beside(u, l)))).map(e => e.id));
@@ -388,55 +393,52 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   /** 이 칸에서 시작하는 환자들. i 는 저장된 자리 */
   const inSlot = (c: Col, s: Col["slots"][number]) => (closed(c, s.time) ? [] : (c.start.slots[s.time] ?? []).map((p, i) => ({ p, i })).filter(y => y.p.name.trim() && (!c.onlyMoved || y.p.moved) && (y.p.inOff || !halfOff(c.start, s.part))));
   /**
-   * 확장한 환자의 빈 칸들. 이름은 제 칸에 그대로 두고 칸마다 이어지는 네모를 깐다. left·width 는 칸 너비의 몫(0~1)이다.
-   * own 은 이름이 있는 칸에 까는 바탕이다. 그 칸에 셋 이상이면 자리가 없어 이어지는 칸에만 깐다.
+   * 확장한 환자와 거기에 닿는 환자들의 자리. 이름은 제 칸에 두고, 칸마다 같은 자리에 이어지는 네모를 깔아 곧은 네모 하나로 보이게 한다.
+   * spots 는 「시간|자리」 마다의 좌우 자리, pieces 는 칸마다 깔 네모다. own 은 이름이 있는 칸에 까는 바탕이다.
    */
-  type Piece = { time: string; i: number; p: Patient; left: number; width: number; own: boolean; first: boolean; last: boolean };
+  type Piece = { time: string; i: number; p: Patient; at: Lane; own: boolean; first: boolean; last: boolean };
   function spread(c: Col) {
-    const lists = new Map(c.slots.map(s => [s.time, inSlot(c, s).filter(y => seen(y.p))])), blanks = new Map<string, { time: string; i: number; p: Patient; times: string[] }[]>(), wide = new Set<string>(), pieces = new Map<string, Piece[]>();
-    for (const [time, l] of lists) for (const { p, i } of l) {
-      if (!p.long && !p.up) continue;
-      const times = coverOf(c.start, config.lunch, time, p).times;
-      if (times.length < 2) continue;
-      wide.add(`${time}|${i}`);
-      for (const t of times) if (t !== time) blanks.set(t, [...(blanks.get(t) ?? []), { time, i, p, times }]);
-    }
-    /** 그 칸에서 빈 네모들이 왼쪽에 차지한 너비 */
-    const side = (t: string) => { const n = blanks.get(t)?.length ?? 0; return n && lists.get(t)?.length ? n / (n + 1) : 0; };
-    const ownAt = (time: string, i: number) => { const l = lists.get(time)!, k = l.findIndex(y => y.i === i), s = side(time); return s ? { left: s, width: 1 - s, fits: l.length === 1 } : l.length === 1 ? { left: 0, width: 1, fits: true } : { left: (k % 2) / 2, width: 0.5, fits: l.length === 2 }; };
-    const add = (t: string, x: Piece) => pieces.set(t, [...(pieces.get(t) ?? []), x]);
-    for (const [t, l] of blanks) l.forEach((x, k) => {
-      const own = ownAt(x.time, x.i), n = l.length + (lists.get(t)?.length ? 1 : 0), at = x.times.indexOf(t), me = x.times.indexOf(x.time);
-      add(t, { ...x, ...(n === 1 ? { left: own.left, width: own.width } : { left: k / n, width: 1 / n }), own: false, first: at === 0 || (!own.fits && at === me + 1), last: at === x.times.length - 1 || (!own.fits && at === me - 1) });
+    const spots = new Map<string, Lane>(), pieces = new Map<string, Piece[]>(), order = new Map(c.slots.map((s, k) => [s.time, k]));
+    const all = c.slots.flatMap((s, home) => inSlot(c, s).filter(y => seen(y.p)).map(({ p, i }) => ({ time: s.time, i, p, home, cells: p.long || p.up ? coverOf(c.start, config.lunch, s.time, p).times.map(t => order.get(t)!) : [home] })));
+    lanesOf(all).forEach((at, k) => {
+      if (!at) return;
+      const { cells, home, ...x } = all[k];
+      spots.set(`${x.time}|${x.i}`, at);
+      if (cells.length > 1) cells.forEach((n, j) => { const t = c.slots[n].time; pieces.set(t, [...(pieces.get(t) ?? []), { ...x, at, own: n === home, first: j === 0, last: j === cells.length - 1 }]); });
     });
-    for (const [time, l] of lists) for (const { p, i } of l) if (wide.has(`${time}|${i}`)) {
-      const own = ownAt(time, i), times = coverOf(c.start, config.lunch, time, p).times;
-      if (own.fits) add(time, { time, i, p, left: own.left, width: own.width, own: true, first: times[0] === time, last: times[times.length - 1] === time });
-    }
-    return { pieces, side };
+    return { pieces, spots };
   }
+  /** 장비 하나의 자리. 칸은 30분이고, 같은 규칙으로 곧은 네모가 된다. */
+  const gearSpots = new Map(gears.map(e => {
+    const l = gear.get(e.id)!.filter(u => seen(u.p)).map(u => ({ u, cells: slots30.flatMap((m, k) => (atCell(u, m) ? [k] : [])), home: slots30.findIndex(m => min(u.time) >= m && min(u.time) < m + 30) })).filter(x => x.cells.length);
+    const at = lanesOf(l);
+    return [e.id, new Map(l.flatMap((x, k) => (at[k] ? [[x.u, at[k]] as const] : [])))] as const;
+  }));
   /** 이어지는 네모 하나의 모양. 위아래가 이어지면 그쪽 테두리와 칸의 줄을 덮는다. */
   const pieceCls = (first: boolean, last: boolean) => `absolute ${first ? "top-0.5 rounded-t" : "-top-px border-t-0"} ${last ? "bottom-0.5 rounded-b" : "bottom-0 border-b-0"} border`;
-  const pieceAt = (left: number, width: number) => ({ left: `calc(${left * 100}% + 2px)`, width: `calc(${width * 100}% - 4px)` });
+  const pieceAt = (a: Lane) => ({ left: `calc(${(a.lane / a.n) * 100}% + 2px)`, width: `calc(${(a.span / a.n) * 100}% - 4px)` });
+  /** 이름표들을 pieceAt 과 같은 자리에 놓는 틀(칸의 여백 2px, 사이 4px) */
+  const laneGrid = (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, columnGap: 4 });
+  const laneAt = (a: Lane | undefined) => (a ? { gridColumn: `${a.lane + 1} / span ${a.span}`, gridRow: 1 } : undefined);
   const held = (at: Spot) => !!drag && !drag.mode && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === at.i;
   const labelOf = (c: Col, time: string, p: Patient) => { const v = coverOf(c.start, config.lunch, time, p); return `${v.times.length > 1 ? `${hm(v.from)}~${hm(v.to)}` : time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}`; };
   /** 확장한 빈 칸. 이름표처럼 누르면 고치고 끌 수 있다. */
   function piece(c: Col, x: Piece) {
-    const at = { member: c.m.id, time: x.time, i: x.i }, cls = `${pieceCls(x.first, x.last)} ${c.onlyMoved ? "border-dashed" : ""} ${typeTone(x.p)} ${isCpt(x.p.name) ? CPT : ""} ${held(at) ? "opacity-40" : ""}`, style = pieceAt(x.left, x.width);
+    const at = { member: c.m.id, time: x.time, i: x.i }, cls = `${pieceCls(x.first, x.last)} ${c.onlyMoved ? "border-dashed" : ""} ${typeTone(x.p)} ${isCpt(x.p.name) ? CPT : ""} ${held(at) ? "opacity-40" : ""}`, style = pieceAt(x.at);
     return x.own || !c.can ? <span key={`${x.time}|${x.i}|p`} aria-hidden="true" data-wide={x.p.name} className={`${cls} ${x.own ? "pointer-events-none" : ""}`} style={style} />
       : <span key={`${x.time}|${x.i}|p`} aria-hidden="true" data-wide={x.p.name} data-tip={labelOf(c, x.time, x.p)} className={`${cls} cursor-grab select-none`} style={style} onPointerDown={e => grab(e, at, x.p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: x.p }); }} />;
   }
   /** 환자 이름표. tight 는 좁은 자리라 이름과 치료를 위아래로 놓는 것, bare 는 확장한 네모가 뒤에 깔려 있어 테두리와 색을 뺀 것 */
-  function chip(c: Col, time: string, i: number, p: Patient, tight: boolean, bare = false) {
-    const at = { member: c.m.id, time, i }, label = labelOf(c, time, p);
-    const cls = `relative flex w-full min-w-0 rounded border py-px text-center ${c.onlyMoved ? "border-dashed" : ""} ${tight && col < COL ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${tight ? "flex-col items-center justify-center px-[3px] leading-4" : "items-center justify-center gap-1 px-1.5 leading-5"} ${typeTone(p)} ${isCpt(p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`;
+  function chip(c: Col, time: string, i: number, p: Patient, tight: boolean, bare = false, lane?: Lane) {
+    const at = { member: c.m.id, time, i }, label = labelOf(c, time, p), slim = !!lane && lane.span / lane.n < 0.5, name = slim ? "max-w-full break-all text-[12px] leading-[14px]" : lane ? "max-w-full break-all leading-[15px]" : "max-w-full truncate";
+    const cls = `relative flex w-full min-w-0 rounded border py-px text-center ${c.onlyMoved ? "border-dashed" : ""} ${tight && (col < COL || lane) ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${tight ? `flex-col items-center justify-center ${lane ? "px-px" : "px-[3px]"} leading-4` : "items-center justify-center gap-1 px-1.5 leading-5"} ${typeTone(p)} ${isCpt(p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`;
     const inside = tight
-      ? <><b className="max-w-full truncate font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="max-w-full truncate text-[10.5px] leading-3 opacity-80">{p.tx.join("·")}</span>}</>
+      ? <><b className={`${name} font-semibold`}>{p.name}</b>{p.tx.length > 0 && <span className="max-w-full truncate text-[10.5px] leading-3 opacity-80">{p.tx.join("·")}</span>}</>
       : <><b className="shrink-0 font-semibold">{p.name}</b>{p.tx.length > 0 && <span className="min-w-0 truncate text-[11.5px] opacity-80">{p.tx.join("·")}</span>}</>;
     return c.can
-      ? <button key={i} type="button" data-chip={Object.values(at).join("|")} data-tip={label} aria-label={`${label} 고치기`} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
+      ? <button key={i} type="button" data-chip={Object.values(at).join("|")} data-tip={label} aria-label={`${label} 고치기`} style={laneAt(lane)} onPointerDown={e => grab(e, at, p)} onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: p }); }}
           className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${held(at) ? "opacity-40" : ""}`}>{inside}</button>
-      : <span key={i} title={label} className={cls}>{inside}</span>;
+      : <span key={i} title={label} style={laneAt(lane)} className={cls}>{inside}</span>;
   }
   const events = data?.date === date ? data.d.events : [];
   const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off && c.m.role !== "leader");
@@ -512,35 +514,34 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
               <div key={m} style={{ gridColumn: 1, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`sticky left-0 z-10 border-t border-[#C9D6DE] px-1.5 pt-1 text-center text-[14px] font-semibold tabular-nums ${m >= lunch.from && m < lunch.to ? "bg-[#F1EEE4] text-[#6B5B2E]" : "bg-[#F5F8FA] text-[#3B5566]"}`}>{hm(m)}</div>
             ))}
             {gears.map((e, x) => slots30.map(m => (
-              <div key={`${e.id}|${m}`} data-gear={`${e.id}|${m}`} onClick={everyone.some(c => c.can) ? ev => { if (ev.target === ev.currentTarget && !dragged.current) openGear(e.id, m); } : undefined} style={{ gridColumn: shown.length + 2 + x, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`group relative grid min-w-0 grid-cols-2 content-center gap-0.5 border-t border-[#DFE7EC] p-0.5 ${everyone.some(c => c.can) ? "cursor-cell hover:shadow-[inset_0_0_0_2px_#A9D3B6]" : ""} ${x ? "border-l" : "border-l-2 border-l-[#A9D3B6]"} ${drag?.cells?.includes(`${e.id}|${m}`) ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#2F7A4B]" : m >= lunch.from && m < lunch.to ? "bg-[#F8F6EF]" : "bg-[#FAFDFB]"}`}>
-                {inCell(e.id, m).map((u, k, here) => {
-                  const anchor = min(u.time), blank = anchor < m || anchor >= m + 30, spot = { member: u.c.m.id, time: u.time, i: u.i }, wide = u.to - u.from > u.c.start.interval && (u.from < m || u.to > m + 30), two = beside(u, here), left = two ? (k % 2) / 2 : 0;
-                  if (!wide || here.length > 2) return null;
-                  const cls = `${pieceCls(u.from >= m, u.to <= m + 30)} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4]" : gearTone(u.p.type)} ${isCpt(u.p.name) ? CPT : ""} ${held(spot) ? "opacity-40" : ""}`, style = pieceAt(left, two ? 0.5 : 1), id = `${Object.values(spot).join("|")}|w`;
+              <div key={`${e.id}|${m}`} data-gear={`${e.id}|${m}`} onClick={everyone.some(c => c.can) ? ev => { if (ev.target === ev.currentTarget && !dragged.current) openGear(e.id, m); } : undefined} style={{ gridColumn: shown.length + 2 + x, gridRow: `${line(m)} / ${line(m + 30)}` }} className={`group relative grid min-w-0 content-center border-t border-[#DFE7EC] p-0.5 ${everyone.some(c => c.can) ? "cursor-cell hover:shadow-[inset_0_0_0_2px_#A9D3B6]" : ""} ${x ? "border-l" : "border-l-2 border-l-[#A9D3B6]"} ${drag?.cells?.includes(`${e.id}|${m}`) ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#2F7A4B]" : m >= lunch.from && m < lunch.to ? "bg-[#F8F6EF]" : "bg-[#FAFDFB]"}`}>
+                {inCell(e.id, m).map(u => {
+                  const at = gearSpots.get(e.id)!.get(u), anchor = min(u.time), blank = anchor < m || anchor >= m + 30, spot = { member: u.c.m.id, time: u.time, i: u.i };
+                  if (!at || !isWide(u, m)) return null;
+                  const cls = `${pieceCls(u.from >= m, u.to <= m + 30)} ${u.waiting ? "border-dashed" : ""} ${gearTone(u.p.type)} ${u.clash ? CLASH : ""} ${isCpt(u.p.name) ? CPT : ""} ${held(spot) ? "opacity-40" : ""}`, style = pieceAt(at), id = `${Object.values(spot).join("|")}|w`;
                   return !blank || !u.c.can ? <span key={id} aria-hidden="true" data-wide={u.p.name} className={`${cls} ${blank ? "" : "pointer-events-none"}`} style={style} />
                     : <span key={id} aria-hidden="true" data-wide={u.p.name} data-tip={`${hm(u.from)}~${hm(u.to)} ${e.name} ${u.p.name} (${u.c.m.name})`} className={`${cls} cursor-grab select-none`} style={style} onPointerDown={ev => grab(ev, spot, u.p, u.c)} onClick={() => { if (!dragged.current) setEdit({ from: spot, to: spot, patient: u.p, gear: e.id }); }} />;
                 })}
-                {inCell(e.id, m).map((u, _, here) => {
-                  // 같은 시간대의 환자는 한 줄에 두 명씩 좌우로 놓는다. 좁아서 이름이 길면 자르지 않고 줄을 바꾼다.
-                  const pair = beside(u, here);
-                  const anchor = min(u.time), blank = anchor < m || anchor >= m + 30, bare = !blank && here.length <= 2 && u.to - u.from > u.c.start.interval && (u.from < m || u.to > m + 30), late = anchor !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
+                {(here => { const lane = here.map(u => gearSpots.get(e.id)!.get(u)).find(Boolean); return here.length > 0 && <div style={lane && laneGrid(lane.n)} className={`relative grid min-w-0 gap-0.5 ${lane ? "" : "grid-cols-2 gap-x-1"} ${everyone.some(c => c.can) ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{here.map(u => {
+                  // 같은 시간대의 환자는 한 줄에 두 명씩 좌우로 놓는다. 좁아서 이름이 길면 자르지 않고 줄을 바꾼다. 확장한 빈 칸에는 이름을 적지 않는다.
+                  const at = gearSpots.get(e.id)!.get(u), pair = at ? at.span < at.n : beside(u, here), anchor = min(u.time);
+                  if (anchor < m || anchor >= m + 30) return null;
+                  const bare = isWide(u, m), late = anchor !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
                   const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.to - u.from > u.c.start.interval ? `${hm(u.from)}~${hm(u.to)}` : u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
-                  // 확장한 빈 칸에는 이름을 적지 않는다. 옆에 다른 환자가 있으면 자리만 지킨다.
-                  if (blank && here.length <= 2) return pair ? <i key={id} aria-hidden="true" className="min-h-5" /> : null;
-                  const cls = `relative block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : "col-span-2 truncate px-1 text-[13px] leading-5"} ${u.waiting ? "border-dashed" : ""} ${u.clash ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : gearTone(u.p.type)} ${isCpt(u.p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`, at = { member: u.c.m.id, time: u.time, i: u.i };
-                  return u.c.can ? <button key={id} type="button" data-chip={`g${Object.values(at).join("|")}`} data-tip={title} aria-label={`${title.split("\n")[0]} 고치기`} onPointerDown={ev => grab(ev, at, u.p, u.c)}
-                    onClick={() => { if (!dragged.current) setEdit({ from: at, to: at, patient: u.p, gear: e.id }); }}
-                    className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${held(at) ? "opacity-40" : ""}`}>{text}</button> : <span key={id} title={title} className={cls}>{text}</span>;
-                })}
+                  const cls = `relative block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : `${at ? "" : "col-span-2"} truncate px-1 text-[13px] leading-5`} ${u.waiting ? "border-dashed" : ""} ${gearTone(u.p.type)} ${u.clash && !bare ? CLASH : ""} ${isCpt(u.p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`, spot = { member: u.c.m.id, time: u.time, i: u.i };
+                  return u.c.can ? <button key={id} type="button" data-chip={`g${Object.values(spot).join("|")}`} data-tip={title} aria-label={`${title.split("\n")[0]} 고치기`} style={laneAt(at)} onPointerDown={ev => grab(ev, spot, u.p, u.c)}
+                    onClick={() => { if (!dragged.current) setEdit({ from: spot, to: spot, patient: u.p, gear: e.id }); }}
+                    className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${held(spot) ? "opacity-40" : ""}`}>{text}</button> : <span key={id} title={title} style={laneAt(at)} className={cls}>{text}</span>;
+                })}</div>; })(inCell(e.id, m))}
                 {everyone.some(c => c.can) && !gear.get(e.id)!.some(u => atCell(u, m)) && <button type="button" aria-label={`${e.name} ${hm(m)}에 환자 넣기`} onClick={() => openGear(e.id, m)}
                   className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded bg-[#2F7A4B] text-[12px] leading-none text-white opacity-0 focus:opacity-100 group-hover:opacity-100">+</button>}
               </div>
             )))}
-            {shown.map((c, x) => { const { pieces, side: sideOf } = spread(c); return c.slots.map(s => {
+            {shown.map((c, x) => { const { pieces, spots } = spread(c); return c.slots.map(s => {
               const from = min(s.time), key = `${c.m.id}|${s.time}`, shut = closed(c, s.time), open = c.can && !shut;
               // 쉬는 시간(휴가·반차)은 색만 다르고 칸은 열려 있다.
               const rest = s.part !== "lunch" && (c.off || halfOff(c.start, s.part));
-              const every = inSlot(c, s), list = every.filter(y => seen(y.p)), here = pieces.get(s.time) ?? [], hidden = every.filter(y => !seen(y.p)).length, side = sideOf(s.time);
+              const every = inSlot(c, s), list = every.filter(y => seen(y.p)), here = pieces.get(s.time) ?? [], hidden = every.filter(y => !seen(y.p)).length, laned = list.length ? spots.get(`${s.time}|${list[0].i}`) : undefined;
               // 두 명부터는 한 줄에 두 명씩 놓는다(1·2번째는 위, 3·4번째는 아래).
               const two = list.length > 1;
               const why = s.part === "lunch" ? "점심" : c.off ? "휴가" : s.part === "am" ? "오전반차" : "오후반차";
@@ -554,7 +555,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   {here.map(y => piece(c, y))}
                   {head && <span className={`pointer-events-none relative px-1 text-[12px] font-semibold ${s.part === "lunch" ? "text-[#A08F5C]" : "text-[#7A5200]"}`}>{why}</span>}
                   {c.start.interval === 20 && !shut && <span className="pointer-events-none px-0.5 text-[10.5px] leading-3 text-[#8FA3B0] tabular-nums">{s.time}</span>}
-                  {list.length > 0 && <div style={side ? { marginLeft: `${side * 100}%` } : undefined} className={`relative my-auto grid gap-0.5 ${two && !side ? "grid-cols-2" : ""} ${open ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{list.map(({ p, i }) => chip(c, s.time, i, p, two || !!side, here.some(y => y.own && y.i === i)))}</div>}
+                  {list.length > 0 && <div style={laned && laneGrid(laned.n)} className={`relative my-auto grid gap-0.5 ${two && !laned ? "grid-cols-2 gap-x-1" : ""} ${open ? "pointer-events-none [&>*]:pointer-events-auto" : ""}`}>{list.map(({ p, i }) => { const a = spots.get(`${s.time}|${i}`); return chip(c, s.time, i, p, a ? a.span < a.n : two, here.some(y => y.own && y.i === i && y.time === s.time), a); })}</div>}
                   {open && <button type="button" aria-label={`${c.m.name} ${s.time}에 환자 넣기`} onClick={() => setEdit({ from: null, to: { member: c.m.id, time: s.time, i: Number.MAX_SAFE_INTEGER }, patient: fresh() })}
                     className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded bg-[#0E6B78] text-[12px] leading-none text-white opacity-0 focus:opacity-100 group-hover:opacity-100">+</button>}
                 </div>
